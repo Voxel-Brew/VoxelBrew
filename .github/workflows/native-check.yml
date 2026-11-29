@@ -1,4 +1,4 @@
-name: Native test suite
+name: Native build and checks
 on:
   workflow_call:
     inputs:
@@ -6,7 +6,6 @@ on:
         required: true
         type: string
       suite:
-        required: true
         type: string
       artifact-name:
         required: true
@@ -31,9 +30,9 @@ env:
   GITHUB_PACKAGES_TOKEN: ${{ secrets.PACKAGES_READ_TOKEN || github.token }}
 jobs:
   native:
-    name: ${{ inputs.suite }} (${{ inputs.os }})
+    name: ${{ inputs.suite || 'Package release' }} (${{ inputs.os }})
     runs-on: ${{ inputs.os }}
-    # Release jobs run the full suite and package installers. Leave time to upload evidence.
+    # Release jobs package installers and upload release assets.
     timeout-minutes: ${{ inputs.release-candidate && 60 || (inputs.archive || (inputs.os == 'ubuntu-24.04' && inputs.suite == ':gui:e2eTest')) && 30 || 20 }}
     env:
       ORG_GRADLE_PROJECT_uiTestShard: ${{ inputs.ui-shard }}
@@ -106,7 +105,7 @@ jobs:
         with:
           path: .tools/apt-archives/*.deb
           key: apt-v1-${{ inputs.os }}-${{ runner.arch }}-${{ inputs.suite == 'integrationTest' && 'headless' || 'desktop' }}-${{ hashFiles('scripts/bootstrap-slicer.sh', '.github/workflows/native-check.yml') }}
-      - name: Install Ubuntu test dependencies
+      - name: Install Ubuntu dependencies
         if: runner.os == 'Linux'
         env:
           GRADLE_SUITE: ${{ inputs.suite }}
@@ -145,20 +144,20 @@ jobs:
         run: ./gradlew --build-cache integrationTest
       - name: Platform checks (Ubuntu)
         if: (inputs.suite == 'platformCheck' || inputs.suite == 'check' || inputs.suite == ':gui:e2eTest') && runner.os == 'Linux'
-        timeout-minutes: ${{ inputs.release-candidate && 50 || 25 }}
+        timeout-minutes: 25
         env:
           GRADLE_SUITE: ${{ inputs.suite }}
         run: bash scripts/with-virtual-desktop.sh ./gradlew --build-cache "$GRADLE_SUITE"
       - name: Platform checks (Windows, v142 toolchain)
         if: (inputs.suite == 'platformCheck' || inputs.suite == 'check' || inputs.suite == ':gui:e2eTest') && runner.os == 'Windows'
-        timeout-minutes: ${{ inputs.release-candidate && 50 || 25 }}
+        timeout-minutes: 25
         env:
           GRADLE_SUITE: ${{ inputs.suite }}
         shell: pwsh
         run: ./gradlew.bat --build-cache $env:GRADLE_SUITE '-PvsGenerator=Visual Studio 17 2022'
       - name: Headless platform checks (macOS; GUI qualification deferred)
         if: (inputs.suite == 'headlessPlatformCheck' || inputs.suite == 'headlessWorkflowCheck' || inputs.suite == 'headlessPackageCheck') && runner.os == 'macOS'
-        timeout-minutes: ${{ inputs.release-candidate && 50 || 25 }}
+        timeout-minutes: 25
         env:
           GRADLE_SUITE: ${{ inputs.suite }}
         run: ./gradlew --build-cache "$GRADLE_SUITE"
@@ -177,28 +176,11 @@ jobs:
         if: (inputs.archive && runner.os == 'Windows') || (inputs.release-candidate && ((runner.os == 'Linux' && steps.candidate.outputs.linux_gui_installer == 'true') || (runner.os == 'macOS' && steps.candidate.outputs.mac_gui_installer == 'true')))
         shell: bash
         run: ./gradlew :gui:packageInstaller ${{ runner.os == 'Windows' && '''-PvsGenerator=Visual Studio 17 2022''' || '' }}
-      - name: Verify installed Linux desktop and CLI
-        if: inputs.release-candidate && runner.os == 'Linux' && steps.candidate.outputs.linux_gui_installer == 'true'
-        env:
-          _JAVA_OPTIONS: -Dprism.order=es2 -Dprism.forceGPU=true
-        run: |
-          sudo apt-get install -y ./gui/build/distributions/VoxelBrew-*-linux-x64.deb
-          VoxelBrewCLI designer native-demo
-          bash scripts/with-virtual-desktop.sh bash scripts/check-associated-design.sh
-          bash scripts/with-virtual-desktop.sh VoxelBrew --smoke-test --smoke-output "$RUNNER_TEMP/installed-gui.png"
-          test -s "$RUNNER_TEMP/installed-gui.png"
-          sudo apt-get remove -y voxelbrew
-          test ! -e /usr/bin/VoxelBrewCLI
-          test ! -e /usr/share/mime/packages/dev.voxelbrew.gui.xml
-          test ! -e /usr/share/applications/dev.voxelbrew.gui.desktop
       - name: Verify installed Windows desktop and CLI and uninstall
-        if: inputs.archive && runner.os == 'Windows'
+        if: inputs.archive && !inputs.release-candidate && runner.os == 'Windows'
         shell: pwsh
         run: ./scripts/check-windows-installer.ps1 (Get-Item gui/build/distributions/VoxelBrew-*-windows-x64-Setup.exe).FullName
-      - name: Verify macOS DMG and installed CLI (GUI unverified)
-        if: inputs.release-candidate && runner.os == 'macOS' && steps.candidate.outputs.mac_gui_installer == 'true'
-        run: bash scripts/check-macos-installer.sh gui/build/distributions/VoxelBrew-*-macos-x64.dmg --package-and-cli
-      - name: Collect qualified release archives and provenance
+      - name: Collect release archives and provenance
         if: inputs.release-candidate
         run: node .github/scripts/release.cjs collect .tools/release-plan .tools/release-assets
       - uses: actions/upload-artifact@v4

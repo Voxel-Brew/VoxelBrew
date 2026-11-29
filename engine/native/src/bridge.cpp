@@ -44,6 +44,8 @@
 #include <OSD_Environment.hxx>
 #include <BRep_Tool.hxx>
 #include <Poly_Triangulation.hxx>
+#include <Precision.hxx>
+#include <ShapeFix_Shape.hxx>
 #include <TopoDS.hxx>
 #include <TopLoc_Location.hxx>
 #include <BRepBuilderAPI_MakePolygon.hxx>
@@ -121,9 +123,7 @@ std::shared_ptr<const TopoDS_Shape> lookup(jlong id) {
     return entry->second;
 }
 
-jlong own(const TopoDS_Shape& shape) {
-    if (shape.IsNull() || !BRepCheck_Analyzer(shape).IsValid())
-        throw std::runtime_error("result is not a valid B-rep");
+jlong ownValidBRep(const TopoDS_Shape& shape) {
     int solids = 0;
     for (TopExp_Explorer it(shape, TopAbs_SOLID); it.More(); it.Next()) ++solids;
     if (solids != 1)
@@ -134,6 +134,12 @@ jlong own(const TopoDS_Shape& shape) {
     const jlong id = nextId++;
     registry.emplace(id, std::move(owned));
     return id;
+}
+
+jlong own(const TopoDS_Shape& shape) {
+    if (shape.IsNull() || !BRepCheck_Analyzer(shape).IsValid())
+        throw std::runtime_error("result is not a valid B-rep");
+    return ownValidBRep(shape);
 }
 
 void requireFinite(double value) {
@@ -587,7 +593,17 @@ JNIEXPORT jlong JNICALL Java_dev_voxelbrew_engine_geometry_NativeKernel_edgeFini
             operation.Build();
             if (!operation.IsDone())
                 throw std::runtime_error("fillet could not be built at this radius");
-            return own(operation.Shape());
+            const auto& result = operation.Shape();
+            if (result.IsNull()) throw std::runtime_error("result is not a valid B-rep");
+            if (BRepCheck_Analyzer(result).IsValid()) return ownValidBRep(result);
+
+            // OCCT can leave a trimmed wire open at coincident sketch endpoints.
+            // Copy before healing because the result can share subshapes with the source.
+            BRepBuilderAPI_Copy copy(result);
+            ShapeFix_Shape fix(copy.Shape());
+            fix.SetMaxTolerance(Precision::Confusion());
+            fix.Perform();
+            return own(fix.Shape());
         }
         BRepFilletAPI_MakeChamfer operation(*source);
         for (auto index : indices) operation.Add(size, edges[index - 1]);

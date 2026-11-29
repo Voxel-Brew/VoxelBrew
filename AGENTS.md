@@ -89,6 +89,12 @@ and Pull requests write permissions to push workflow changes and open the PR.
 When a commit addresses a known GitHub issue, include the issue number in the
 commit subject as the scope, for example `feat(#1337): foo boo bar baz`.
 
+Check the GitHub issue's labels before choosing a base branch. A `release/*` label
+that matches an existing branch identifies the base for both the fix branch and its pull
+request. For example, an issue labeled `release/1.0.x` targets `release/1.0.x`. Default
+to `master` for issues without a release branch label. Follow the user's instructions
+when they specify a different base.
+
 When a pull request resolves a known GitHub issue, add `Closes #123` to the PR description,
 using the actual issue number. For an issue in another repository, use
 `Closes owner/repository#123`. Add the closing reference to the PR targeting

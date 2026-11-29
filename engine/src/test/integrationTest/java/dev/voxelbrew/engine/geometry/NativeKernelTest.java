@@ -3,6 +3,10 @@ package dev.voxelbrew.engine.geometry;
 import static org.assertj.core.api.Assertions.*;
 
 import dev.voxelbrew.api.model.geometry.Bounds;
+import dev.voxelbrew.api.model.geometry.PlanarProfile;
+import dev.voxelbrew.api.model.mesh.MeshOptions;
+import dev.voxelbrew.api.model.mesh.MeshValidation;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -63,6 +67,39 @@ class NativeKernelTest {
             assertThat(box.faceEdges().length >= 2).isTrue();
             assertThat(box.faceEdges().length % 2).isEqualTo(0);
             assertThat(box.edgeSamples().length % 4).isEqualTo(0);
+        }
+        assertThat(NativeKernel.liveHandles()).isEqualTo(before);
+    }
+
+    @Test
+    void filletClosesTrimmedWiresOnAnExtrudedSketchWithNearlyCoincidentEndpoints() {
+        // Concave and convex corners with the small endpoint residuals of a solved sketch.
+        var lines = List.of(
+                List.of(50.0, 0.0, 0.0, 0.0),
+                List.of(50.0, 25.00000009, 50.0, 0.0),
+                List.of(220.0, 25.00000009, 50.0, 25.00000009),
+                List.of(220.0, -24.99999991, 220.0, 25.00000009),
+                List.of(270.0, -24.99999992, 220.0, -24.99999991),
+                List.of(270.0, 125.00000008, 270.0, -24.99999992),
+                List.of(220.0, 125.00000009, 270.0, 125.00000008),
+                List.of(220.0, 75.00000009, 220.0, 125.00000009),
+                List.of(50.0, 75.00000009, 220.0, 75.00000009),
+                List.of(50.0, 100.00000010, 50.0, 75.00000009),
+                List.of(0.0, 100.00000010, 50.0, 100.00000010),
+                List.of(0.0, 0.0, 0.0, 100.00000011));
+        var outline = lines.stream()
+                .map(line -> new PlanarProfile.Segment(PlanarProfile.Kind.LINE, line, true))
+                .toList();
+        int[] verticalEdges = {1, 2, 5, 9, 13, 17, 21, 25, 29, 33, 37, 41};
+        int before = NativeKernel.liveHandles();
+        try (var plate = Solid.profilePrism(new PlanarProfile(List.of(outline)), 0, 5);
+                var rounded = plate.edgeFinish(true, 2, verticalEdges)) {
+            var report = MeshValidation.inspect(rounded.tessellate(MeshOptions.DEFAULT));
+            assertThat(report.closed()).as(report.toString()).isTrue();
+            // Eight convex corners remove material and four concave corners add it.
+            double expectedVolume = 105000 - 4 * (4 - Math.PI) * 5;
+            assertThat(rounded.volume()).isCloseTo(expectedVolume, within(VOLUME_TOLERANCE_MM3));
+            assertThat(plate.volume()).isCloseTo(105000, within(VOLUME_TOLERANCE_MM3));
         }
         assertThat(NativeKernel.liveHandles()).isEqualTo(before);
     }

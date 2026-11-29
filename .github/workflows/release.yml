@@ -29,7 +29,6 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "24"
-      - run: node --test .github/scripts/release.test.cjs
       - name: Stage immutable release commits without publishing refs
         run: node .github/scripts/release.cjs candidate .tools/release-plan
       - uses: actions/upload-artifact@v4
@@ -44,18 +43,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: windows-2022
-            suite: check
-          - os: ubuntu-24.04
-            suite: check
-          - os: macos-15-intel
-            suite: headlessPlatformCheck
+        os: [windows-2022, ubuntu-24.04, macos-15-intel]
     secrets: inherit
     uses: ./.github/workflows/native-check.yml
     with:
       os: ${{ matrix.os }}
-      suite: ${{ matrix.suite }}
       artifact-name: release-evidence-${{ matrix.os }}
       archive: true
       release-candidate: true

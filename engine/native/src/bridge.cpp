@@ -76,6 +76,8 @@
 #include <algorithm>
 
 namespace {
+constexpr const char* invalidBRepKey = "geometry.error.invalidBrep";
+
 std::mutex registryMutex;
 std::mutex stepMutex;
 std::unordered_map<jlong, std::shared_ptr<const TopoDS_Shape>> registry;
@@ -94,6 +96,10 @@ class PrismMeshFactory final : public BRepMesh_MeshAlgoFactory {
     }
 };
 
+struct LocalizedDiagnostic {
+    const char* key;
+};
+
 void diagnostic(JNIEnv* env, const char* operation, const char* message) {
     if (env->ExceptionCheck()) return;
     const std::string text =
@@ -102,10 +108,27 @@ void diagnostic(JNIEnv* env, const char* operation, const char* message) {
     if (type) env->ThrowNew(type, text.c_str());
 }
 
+void diagnostic(JNIEnv* env, const char* operation, LocalizedDiagnostic failure) {
+    if (env->ExceptionCheck()) return;
+    jclass type = env->FindClass("dev/voxelbrew/engine/geometry/GeometryException");
+    if (!type) return;
+    jmethodID constructor =
+        env->GetMethodID(type, "<init>", "(Ljava/lang/String;Ljava/lang/String;)V");
+    if (!constructor) return;
+    jstring name = env->NewStringUTF(operation);
+    if (!name) return;
+    jstring key = env->NewStringUTF(failure.key);
+    if (!key) return;
+    auto exception = static_cast<jthrowable>(env->NewObject(type, constructor, name, key));
+    if (exception) env->Throw(exception);
+}
+
 template <typename T, typename F>
 T guarded(JNIEnv* env, const char* operation, T fallback, F action) {
     try {
         return action();
+    } catch (const LocalizedDiagnostic& failure) {
+        diagnostic(env, operation, failure);
     } catch (const Standard_Failure& e) {
         diagnostic(env, operation, e.GetMessageString());
     } catch (const std::exception& e) {
@@ -138,7 +161,7 @@ jlong ownValidBRep(const TopoDS_Shape& shape) {
 
 jlong own(const TopoDS_Shape& shape) {
     if (shape.IsNull() || !BRepCheck_Analyzer(shape).IsValid())
-        throw std::runtime_error("result is not a valid B-rep");
+        throw LocalizedDiagnostic{invalidBRepKey};
     return ownValidBRep(shape);
 }
 
@@ -594,7 +617,7 @@ JNIEXPORT jlong JNICALL Java_dev_voxelbrew_engine_geometry_NativeKernel_edgeFini
             if (!operation.IsDone())
                 throw std::runtime_error("fillet could not be built at this radius");
             const auto& result = operation.Shape();
-            if (result.IsNull()) throw std::runtime_error("result is not a valid B-rep");
+            if (result.IsNull()) throw LocalizedDiagnostic{invalidBRepKey};
             if (BRepCheck_Analyzer(result).IsValid()) return ownValidBRep(result);
 
             // OCCT can leave a trimmed wire open at coincident sketch endpoints.

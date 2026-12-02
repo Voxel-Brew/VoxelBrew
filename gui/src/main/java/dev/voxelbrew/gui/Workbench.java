@@ -653,6 +653,7 @@ public final class Workbench extends BorderPane implements AutoCloseable {
         this.recentFiles = recentFiles;
         this.viewport = new Viewport(translations);
         this.viewport.setRendering(rendering.load());
+        this.viewport.showDrawingDimensions(rendering.loadDimensions());
         this.updates = updates;
         this.about = about;
         this.resources = resources;
@@ -3399,6 +3400,14 @@ public final class Workbench extends BorderPane implements AutoCloseable {
         var renderingMenu = new Menu(translations.translate("rendering.label"));
         renderingMenu.setId("menu-rendering");
         UiHelp.menu(renderingMenu, translations);
+        var dimensions = new CheckMenuItem(translations.translate("rendering.dimensions"));
+        dimensions.setId("rendering-dimensions");
+        dimensions.setSelected(viewport.drawingDimensionsShown());
+        UiHelp.menuItem(dimensions, translations.translate("help.rendering-dimensions"));
+        dimensions.setOnAction(event -> {
+            viewport.showDrawingDimensions(dimensions.isSelected());
+            rendering.saveDimensions(dimensions.isSelected());
+        });
         var renderingGroup = new ToggleGroup();
         for (var style : Rendering.Style.values()) {
             String name = style.name().toLowerCase(Locale.ROOT);
@@ -3407,6 +3416,11 @@ public final class Workbench extends BorderPane implements AutoCloseable {
             item.setToggleGroup(renderingGroup);
             item.setSelected(style == viewport.rendering());
             item.disableProperty().bind(disabledProperty());
+            if (style == Rendering.Style.TECHNICAL) {
+                dimensions
+                        .disableProperty()
+                        .bind(disabledProperty().or(item.selectedProperty().not()));
+            }
             UiHelp.menuItem(item, translations.translate("help.rendering-" + name));
             item.setOnAction(event -> {
                 viewport.setRendering(style);
@@ -3414,6 +3428,7 @@ public final class Workbench extends BorderPane implements AutoCloseable {
             });
             renderingMenu.getItems().add(item);
         }
+        renderingMenu.getItems().addAll(new SeparatorMenuItem(), dimensions);
         viewMenu.getItems().add(renderingMenu);
         return viewMenu;
     }

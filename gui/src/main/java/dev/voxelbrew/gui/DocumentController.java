@@ -145,7 +145,8 @@ public final class DocumentController implements AutoCloseable {
                             b.solid().volume(),
                             b.solid().planarFaces(),
                             b.solid().faceEdges(),
-                            b.solid().edgeSamples());
+                            b.solid().edgeSamples(),
+                            b.solid().bounds());
                 });
                 var result = build(evaluation, bodies);
                 documentId = document.id();
@@ -165,7 +166,8 @@ public final class DocumentController implements AutoCloseable {
             List<dev.voxelbrew.api.model.geometry.PlanarFace> planarFaces,
             TechnicalEdges edges,
             int[] faceEdges,
-            double[] edgeSamples) {
+            double[] edgeSamples,
+            dev.voxelbrew.api.model.geometry.Bounds bounds) {
         public Body(String id, Feature.BodyRef output, MeshData mesh, double volume) {
             this(id, output, mesh, volume, List.of());
         }
@@ -176,7 +178,15 @@ public final class DocumentController implements AutoCloseable {
                 MeshData mesh,
                 double volume,
                 List<dev.voxelbrew.api.model.geometry.PlanarFace> planarFaces) {
-            this(id, output, mesh, volume, planarFaces, TechnicalEdges.from(mesh), new int[0], new double[0]);
+            this(
+                    id,
+                    output,
+                    mesh,
+                    volume,
+                    planarFaces,
+                    new int[0],
+                    new double[0],
+                    dev.voxelbrew.api.model.printing.MeshGeometry.bounds(mesh));
         }
 
         public Body(
@@ -186,8 +196,9 @@ public final class DocumentController implements AutoCloseable {
                 double volume,
                 List<dev.voxelbrew.api.model.geometry.PlanarFace> planarFaces,
                 int[] faceEdges,
-                double[] edgeSamples) {
-            this(id, output, mesh, volume, planarFaces, TechnicalEdges.from(mesh), faceEdges, edgeSamples);
+                double[] edgeSamples,
+                dev.voxelbrew.api.model.geometry.Bounds bounds) {
+            this(id, output, mesh, volume, planarFaces, TechnicalEdges.from(mesh), faceEdges, edgeSamples, bounds);
         }
 
         public Body {

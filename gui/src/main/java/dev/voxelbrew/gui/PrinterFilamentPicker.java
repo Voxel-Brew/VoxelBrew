@@ -1,6 +1,7 @@
 package dev.voxelbrew.gui;
 
 import dev.voxelbrew.api.i18n.TranslationService;
+import dev.voxelbrew.printer.internal.FilamentRouting;
 import dev.voxelbrew.printer.internal.FilamentRouting.Source;
 import java.util.List;
 import javafx.geometry.Insets;
@@ -15,6 +16,7 @@ final class PrinterFilamentPicker extends VBox {
     private final TranslationService text;
     private final TilePane choices = new TilePane(8, 8);
     private final ToggleGroup group = new ToggleGroup();
+    private final Label slicedMaterial = new Label();
     private final Label hint = new Label();
     private final Button refresh;
 
@@ -40,11 +42,15 @@ final class PrinterFilamentPicker extends VBox {
         choices.setPrefTileWidth(218);
         choices.setTileAlignment(Pos.CENTER_LEFT);
         choices.managedProperty().bind(choices.visibleProperty());
+        slicedMaterial.getStyleClass().add("printer-source-hint");
+        slicedMaterial.managedProperty().bind(slicedMaterial.visibleProperty());
         hint.setWrapText(true);
         hint.getStyleClass().add("printer-source-hint");
         hint.managedProperty().bind(hint.visibleProperty());
-        getChildren().addAll(header, choices, hint);
-        group.selectedToggleProperty().addListener((o, previous, selected) -> selectionChanged.run());
+        getChildren().addAll(header, slicedMaterial, choices, hint);
+        group.selectedToggleProperty().addListener((o, previous, selected) -> {
+            if (selected != null) selectionChanged.run();
+        });
     }
 
     Source selected() {
@@ -71,9 +77,27 @@ final class PrinterFilamentPicker extends VBox {
         choices.setVisible(!sources.isEmpty());
     }
 
-    void updateControls(boolean locked, boolean routable, String message) {
+    boolean hasCompatibleSource(String material) {
+        return group.getToggles().stream()
+                .anyMatch(choice -> FilamentRouting.matchesMaterial(material, (Source) choice.getUserData()));
+    }
+
+    void updateAvailability(boolean locked, boolean routable, String material) {
+        slicedMaterial.setText(material.isBlank() ? "" : text.translate("device.slicedForMaterial", material));
+        slicedMaterial.setVisible(routable && !material.isBlank());
         choices.setDisable(locked || !routable || sourceCount() < 2);
         refresh.setDisable(locked);
+        for (var toggle : group.getToggles()) {
+            var choice = (RadioButton) toggle;
+            boolean compatible = FilamentRouting.matchesMaterial(material, (Source) choice.getUserData());
+            choice.setDisable(!compatible);
+            if (!compatible || sourceCount() == 1) {
+                choice.setSelected(compatible);
+            }
+        }
+    }
+
+    void setHint(String message) {
         hint.setText(message);
         hint.setVisible(!message.isEmpty());
     }

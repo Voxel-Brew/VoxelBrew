@@ -1613,8 +1613,11 @@
   -fx-background-color: -vb-source-accent;
   -fx-background-insets: 0;
 }
-.printer-source-only:disabled,
-.printer-source-only .label:disabled {
+.printer-source-option:disabled {
+  -fx-opacity: 0.65;
+}
+.printer-source-option .label:disabled,
+.printer-source-only:selected:disabled {
   -fx-opacity: 1;
 }
 .printer-source-name {

@@ -95,6 +95,22 @@ class BambuLabDriverTest {
     }
 
     @Test
+    void rejectsKnownMaterialMismatchBeforeOpeningTransport() {
+        var artifact = PrintArtifact.of(
+                "gcode.3mf", new byte[] {1}, Map.of("backend", "orca", "tool", "0", "material", "PLA"));
+        var source = new FilamentRouting.Source(FilamentRouting.Kind.AMS, 0, 2, "PETG", "#FF0000");
+        var driver = driver(config -> {
+            throw new AssertionError("Should reject incompatible filament before connecting");
+        });
+        assertThat(driver.print(config(), artifact, source))
+                .isInstanceOfSatisfying(Driver.PrintResult.Failure.class, failure -> {
+                    assertThat(failure.submissionUncertain()).isFalse();
+                    assertThat(failure.messages())
+                            .anySatisfy(message -> assertThat(message).contains("sliced for PLA"));
+                });
+    }
+
+    @Test
     void rejectsAStaleFilamentSelectionBeforeUpload() {
         var transport = new Fixture();
         var removedTray = new FilamentRouting.Source(FilamentRouting.Kind.AMS, 0, 2, "PETG", "#FF0000");

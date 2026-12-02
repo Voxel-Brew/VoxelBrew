@@ -164,18 +164,24 @@ class DeviceCommandsTest {
                         file -> {
                             var doc = CadDocument.empty();
                             var lines = List.of("G1 X1");
+                            var artifact = PrintTarget.attach(
+                                    null,
+                                    lines,
+                                    doc.printSetup()
+                                            .withPrintTarget(
+                                                    saved.isEmpty()
+                                                            ? "id"
+                                                            : saved.getFirst().id()));
+                            var metadata = new HashMap<>(artifact.metadata());
+                            metadata.put("filament.1.type", "PETG");
                             return doc.withGcode(Map.of("plate-1", lines))
                                     .withPrintArtifacts(Map.of(
                                             "plate-1",
-                                            PrintTarget.attach(
-                                                    null,
-                                                    lines,
-                                                    doc.printSetup()
-                                                            .withPrintTarget(
-                                                                    saved.isEmpty()
-                                                                            ? "id"
-                                                                            : saved.getFirst()
-                                                                                    .id()))));
+                                            new PrintArtifact(
+                                                    artifact.format(),
+                                                    artifact.base64(),
+                                                    artifact.sha256(),
+                                                    metadata)));
                         },
                         (d, file, overwrite) -> {},
                         catalog)
@@ -227,6 +233,8 @@ class DeviceCommandsTest {
     void listsEvenOneFilamentAndSubmitsOnlyAnAvailableExplicitSelection() {
         saved.add(new Printer("id", "Lab", "routing", new DriverConfiguration(Map.of()), profile()));
         var tray = new FilamentRouting.Source(FilamentRouting.Kind.AMS, 0, 2, "PETG", "#DB6B46");
+        var spool = new FilamentRouting.Source(FilamentRouting.Kind.EXTERNAL, 0, 0, "PLA", "#123456");
+        var sources = new ArrayList<>(List.of(tray));
         var submitted = new ArrayList<FilamentRouting.Source>();
         var driver = new FilamentRouting() {
             @Override
@@ -251,7 +259,7 @@ class DeviceCommandsTest {
 
             @Override
             public List<Source> readFilamentSources(DriverConfiguration configuration) {
-                return List.of(tray);
+                return List.copyOf(sources);
             }
 
             @Override
@@ -271,6 +279,10 @@ class DeviceCommandsTest {
         assertThat(runWithDriver(driver, "printer", "print", "unused.vxb", "--device", "Lab", "--filament", "ams-1-1"))
                 .isEqualTo(1);
         assertThat(output).contains("ams-1-1", "printer filaments");
+        sources.add(spool);
+        assertThat(runWithDriver(driver, "printer", "print", "unused.vxb", "--device", "Lab", "--filament", "external"))
+                .isEqualTo(1);
+        assertThat(output).contains("is PLA", "sliced for PETG");
         assertThat(submitted).isEmpty();
         assertThat(runWithDriver(driver, "printer", "print", "unused.vxb", "--device", "Lab", "--filament", "ams-1-3"))
                 .isZero();

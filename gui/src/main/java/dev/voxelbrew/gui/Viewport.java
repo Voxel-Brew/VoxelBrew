@@ -3,6 +3,7 @@ package dev.voxelbrew.gui;
 import dev.voxelbrew.api.i18n.TranslationService;
 import dev.voxelbrew.api.model.Feature;
 import dev.voxelbrew.api.model.Transform;
+import dev.voxelbrew.api.model.geometry.Bounds;
 import dev.voxelbrew.api.model.mesh.MeshData;
 import dev.voxelbrew.engine.model.BodyExtrusion;
 import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
@@ -17,6 +18,7 @@ import javafx.beans.property.ReadOnlyObjectWrapper;
 import javafx.geometry.Insets;
 import javafx.geometry.Point3D;
 import javafx.geometry.Pos;
+import javafx.geometry.Rectangle2D;
 import javafx.scene.*;
 import javafx.scene.input.MouseButton;
 import javafx.scene.input.MouseEvent;
@@ -62,6 +64,7 @@ public final class Viewport extends StackPane {
             new ReadOnlyObjectWrapper<>(ViewOrientation.HOME);
 
     private final ViewCube viewCube;
+    private final DrawingDimensions drawingDimensions;
 
     private final TranslationService translations;
 
@@ -87,6 +90,8 @@ public final class Viewport extends StackPane {
     private List<Path> profileCurves = List.of();
 
     private boolean dark, edgesPending;
+    private boolean showDrawingDimensions;
+    private Bounds modelBounds;
 
     private Map<String, MeshData> currentMeshes = Map.of();
 
@@ -298,7 +303,8 @@ public final class Viewport extends StackPane {
         }
         sketchCanvas.setManaged(false);
         sketchCanvas.setMouseTransparent(true);
-        getChildren().addAll(scene, sketchCanvas, axisOverlay, planeLabels);
+        drawingDimensions = new DrawingDimensions(translations.currentLocale());
+        getChildren().addAll(scene, sketchCanvas, drawingDimensions, axisOverlay, planeLabels);
         world.localToSceneTransformProperty().addListener((o, a, b) -> {
             positionPlaneLabels();
             requestLayout();
@@ -542,6 +548,26 @@ public final class Viewport extends StackPane {
         positionPlaneLabels();
         updateGrid();
         drawProfile();
+        drawDimensions();
+    }
+
+    private void drawDimensions() {
+        boolean visible = showDrawingDimensions && rendering == Rendering.Style.TECHNICAL && beforeProfileEdit == null;
+        drawingDimensions.setVisible(visible);
+        if (!visible) return;
+        var body = selected == null ? null : shownBodies.get(selected);
+        var bounds = body == null || body.mesh().vertexCount() == 0 ? modelBounds : body.bounds();
+        var cube = viewCube.getBoundsInParent();
+        drawingDimensions.resize(scene.getWidth(), scene.getHeight());
+        drawingDimensions.draw(
+                bounds,
+                orientation.get(),
+                model -> {
+                    if (!inFrontOfCamera(model)) return null;
+                    var screen = modelToScreen(model);
+                    return screen == null ? null : drawingDimensions.screenToLocal(screen);
+                },
+                new Rectangle2D(cube.getMinX(), cube.getMinY(), cube.getWidth(), cube.getHeight()));
     }
 
     private void drawProfile() {
@@ -825,6 +851,7 @@ public final class Viewport extends StackPane {
         viewCube.setVisible(!isolate);
         bodies.setMouseTransparent(isolate);
         construction.setVisible(!isolate);
+        requestLayout();
     }
 
     void frameProfile(Feature.Sketch sketch) {
@@ -975,6 +1002,15 @@ public final class Viewport extends StackPane {
         return rendering;
     }
 
+    boolean drawingDimensionsShown() {
+        return showDrawingDimensions;
+    }
+
+    void showDrawingDimensions(boolean show) {
+        showDrawingDimensions = show;
+        requestLayout();
+    }
+
     void setRendering(@NonNull Rendering.Style style) {
         rendering = style;
         boolean technical = style == Rendering.Style.TECHNICAL;
@@ -992,6 +1028,11 @@ public final class Viewport extends StackPane {
         var meshes = new LinkedHashMap<String, MeshData>();
         evaluated.forEach(body -> meshes.put(body.id(), body.mesh()));
         currentMeshes = Map.copyOf(meshes);
+        modelBounds = evaluated.stream()
+                .filter(body -> body.mesh().vertexCount() > 0)
+                .map(DocumentController.Body::bounds)
+                .reduce(DrawingDimensions::union)
+                .orElse(null);
         shownBodies.keySet().retainAll(meshes.keySet());
         bodyViews.keySet().retainAll(meshes.keySet());
         edgeViews.keySet().retainAll(meshes.keySet());
@@ -1121,6 +1162,7 @@ public final class Viewport extends StackPane {
 
     public void select(String id) {
         selected = id;
+        if (showDrawingDimensions && rendering == Rendering.Style.TECHNICAL) requestLayout();
         bodyViews.forEach((key, view) -> {
             var base = Color.web(bodyStyles
                     .getOrDefault(key, dev.voxelbrew.api.model.BodyStyle.DEFAULT)

@@ -7,6 +7,7 @@ import dev.voxelbrew.api.model.printing.PrintArtifact;
 import dev.voxelbrew.api.printer.*;
 import dev.voxelbrew.api.printer.driver.*;
 import dev.voxelbrew.importer.FilamentUsage;
+import dev.voxelbrew.printer.internal.FilamentRouting;
 import dev.voxelbrew.slicer.SliceService;
 import java.nio.file.*;
 import java.util.*;
@@ -40,6 +41,7 @@ final class PrinterPane extends VBox implements AutoCloseable {
     private final ExecutorService worker;
 
     private final ComboBox<Plate> plates = new ComboBox<>();
+    private final PrinterFilamentPicker filamentPicker;
 
     private final Label deviceName = new Label();
 
@@ -93,6 +95,7 @@ final class PrinterPane extends VBox implements AutoCloseable {
     private volatile boolean closed;
 
     private volatile boolean startPending;
+    private volatile boolean filamentSourcesFailed;
 
     private record Plate(String id, String name) {}
 
@@ -115,9 +118,17 @@ final class PrinterPane extends VBox implements AutoCloseable {
     }
 
     static Driver.PrintResult submitArtifact(Driver driver, Printer printer, PrintArtifact artifact) throws Exception {
+        return submitArtifact(driver, printer, artifact, null);
+    }
+
+    static Driver.PrintResult submitArtifact(
+            Driver driver, Printer printer, PrintArtifact artifact, FilamentRouting.Source source) throws Exception {
         var errors = printer.validateArtifact(artifact);
         if (!errors.isEmpty()) return new Driver.PrintResult.Failure(errors);
         synchronized (operationLock(printer)) {
+            if (source != null && driver instanceof FilamentRouting routing) {
+                return routing.print(printer.driverConfiguration(), artifact, source);
+            }
             return driver.print(printer.driverConfiguration(), artifact);
         }
     }
@@ -235,8 +246,10 @@ final class PrinterPane extends VBox implements AutoCloseable {
         var sendTitle = new Label(t("sendTitle"));
         sendTitle.getStyleClass().add("printer-section-title");
         var actions = new HBox(10, exportGcode, print);
-        actions.setAlignment(Pos.CENTER_LEFT);
-        var send = new VBox(12, sendTitle, details, actions, transfer, message);
+        actions.setAlignment(Pos.CENTER_RIGHT);
+        actions.getStyleClass().add("printer-send-actions");
+        filamentPicker = new PrinterFilamentPicker(text, this::refreshFilamentSources, this::update);
+        var send = new VBox(12, sendTitle, details, filamentPicker, actions, transfer, message);
         send.getStyleClass().add("printer-card");
         var monitorTitle = new Label(t("monitorTitle"));
         monitorTitle.getStyleClass().add("printer-section-title");
@@ -481,19 +494,19 @@ final class PrinterPane extends VBox implements AutoCloseable {
 
     private void update() {
         exportGcode.setDisable(busy || plates.getValue() == null);
-        boolean selected = plates.getValue() != null && selectedDevice != null;
-        boolean compatible = selected;
-        print.setDisable(busy || !selected || session == null || !current.canStart() || startPending);
+        var artifact = plates.getValue() != null && document != null
+                ? document.printArtifacts().get(plates.getValue().id())
+                : null;
+        updateSendControls(artifact);
         plates.setDisable(busy);
         if (plates.getValue() == null) details.setText(t("choose"));
         else if (selectedDevice == null) {
-            var artifact = document.printArtifacts().get(plates.getValue().id());
             details.setText(
                     artifact != null && "printer".equals(artifact.metadata().get("target_kind"))
                             ? t("missingDevice")
                             : t("profileOnly"));
         } else {
-            details.setText(compatible ? t("ready") : t("choose"));
+            details.setText(t("ready"));
         }
         print.setVisible(selectedDevice != null);
         print.setManaged(print.isVisible());
@@ -505,6 +518,34 @@ final class PrinterPane extends VBox implements AutoCloseable {
         nozzleValue.setText(number(current.nozzle(), 1, " °C"));
         bedValue.setText(number(current.bed(), 1, " °C"));
         remainingValue.setText(number(current.remainingSeconds(), 1.0 / 60, " min"));
+    }
+
+    private void updateSendControls(PrintArtifact artifact) {
+        boolean routing = session instanceof FilamentRouting;
+        boolean routable = artifact != null && FilamentRouting.canRoute(artifact);
+        boolean locked = busy || startPending;
+        String material = routable ? FilamentRouting.requiredMaterial(artifact) : "";
+        filamentPicker.setVisible(routing);
+        filamentPicker.updateAvailability(locked, routable, material);
+        var source = filamentPicker.selected();
+        filamentPicker.setHint(filamentHint(routable, material, source));
+        print.setDisable(locked
+                || artifact == null
+                || selectedDevice == null
+                || session == null
+                || !current.canStart()
+                || (routing && routable && source == null));
+    }
+
+    private String filamentHint(boolean routable, String material, FilamentRouting.Source source) {
+        if (!routable) return t("slicedFilamentRouting");
+        if (filamentSourcesFailed) return t("filamentSourcesUnavailable");
+        if (!busy && filamentPicker.sourceCount() == 0) return t("noFilamentSources");
+        if (filamentPicker.sourceCount() > 0 && !filamentPicker.hasCompatibleSource(material)) {
+            return t("noMatchingFilament");
+        }
+        if (source != null && source.kind() == FilamentRouting.Kind.MMU) return t("mmuFilamentRouting");
+        return filamentPicker.sourceCount() > 1 && source == null ? t("chooseFilamentSource") : "";
     }
 
     private String number(OptionalDouble value, double scale, String unit) {
@@ -536,6 +577,8 @@ final class PrinterPane extends VBox implements AutoCloseable {
         long token = generation.incrementAndGet();
         var device = selectedDevice;
         session = null;
+        filamentSourcesFailed = false;
+        filamentPicker.setSources(List.of(), null);
         current = DriverStatus.unknown(t("connecting"));
         update();
         if (device == null) return;
@@ -551,7 +594,8 @@ final class PrinterPane extends VBox implements AutoCloseable {
                     if (closed || token != generation.get()) return;
                     session = driver;
                     current = initial;
-                    update();
+                    if (driver instanceof FilamentRouting && initial.canStart()) refreshFilamentSources();
+                    else update();
                 });
             } catch (Exception failure) {
                 Platform.runLater(() -> {
@@ -561,6 +605,38 @@ final class PrinterPane extends VBox implements AutoCloseable {
                     update();
                 });
             }
+        });
+    }
+
+    private void refreshFilamentSources() {
+        if (closed || busy || !(session instanceof FilamentRouting routing)) return;
+        var previous = filamentPicker.selected();
+        var device = selectedDevice;
+        long token = generation.get();
+        busy = true;
+        update();
+        worker.submit(() -> {
+            List<FilamentRouting.Source> sources;
+            boolean failed;
+            try {
+                synchronized (operationLock(device)) {
+                    sources = routing.readFilamentSources(device.driverConfiguration());
+                }
+                failed = false;
+            } catch (Exception failure) {
+                sources = List.of();
+                failed = true;
+            }
+            var result = sources;
+            var unavailable = failed;
+            Platform.runLater(() -> {
+                if (closed || token != generation.get()) return;
+                filamentSourcesFailed = unavailable;
+                var selected = result.size() == 1 ? result.getFirst() : previous;
+                filamentPicker.setSources(result, selected);
+                busy = false;
+                update();
+            });
         });
     }
 
@@ -581,13 +657,15 @@ final class PrinterPane extends VBox implements AutoCloseable {
             Platform.runLater(() -> {
                 if (!closed && token == generation.get()) {
                     busy = false;
+                    boolean becameReady = !current.canStart() && result.canStart();
                     current = result;
                     if (current.state() == DriverStatus.State.PRINTING
                             || current.state() == DriverStatus.State.PAUSED
                             || current.state() == DriverStatus.State.COMPLETE) {
                         startPending = false;
                     }
-                    update();
+                    if (becameReady && connected instanceof FilamentRouting) refreshFilamentSources();
+                    else update();
                 }
             });
         });
@@ -642,7 +720,7 @@ final class PrinterPane extends VBox implements AutoCloseable {
     }
 
     private void submit() {
-        if (busy
+        if (print.isDisabled()
                 || session == null
                 || document == null
                 || plates.getValue() == null
@@ -654,6 +732,8 @@ final class PrinterPane extends VBox implements AutoCloseable {
         var plate = plates.getValue().id();
         var connected = session;
         var configuredPrinter = selectedDevice;
+        var artifact = job.printArtifacts().get(plate);
+        var source = artifact != null && FilamentRouting.canRoute(artifact) ? filamentPicker.selected() : null;
         long token = generation.get();
         busy = true;
         startPending = true;
@@ -662,8 +742,7 @@ final class PrinterPane extends VBox implements AutoCloseable {
         update();
         worker.submit(() -> {
             try {
-                var result = submitArtifact(
-                        connected, configuredPrinter, job.printArtifacts().get(plate));
+                var result = submitArtifact(connected, configuredPrinter, artifact, source);
                 Platform.runLater(() -> {
                     if (closed || token != generation.get()) return;
                     if (result instanceof Driver.PrintResult.Failure failure) {

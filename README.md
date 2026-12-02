@@ -151,4 +151,13 @@ Configure named physical printers with an embedded hardware profile and an insta
 
 Choose a saved printer by name when slicing, or select a standalone profile for artifact export. Missing devices or drivers require explicit reconfiguration. Submission success means acceptance; uncertain submissions are never retried automatically.
 
+In the CLI, list the printer's available filament sources, materials, and colors, then pass a source ID when submitting a single-filament job:
+
+```sh
+VoxelBrewCLI printer filaments --device "Lab printer"
+VoxelBrewCLI printer print model.vxb --device "Lab printer" --filament ams-1-3
+```
+
+Omit `--filament` to keep the job's existing routing. Selecting a Happy Hare gate updates the printer's T0 mapping, which print-start macros can override.
+
 See [driver and profile development](docs/DEV_README.md) for architecture, plugins, storage, and CLI examples.

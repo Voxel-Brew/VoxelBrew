@@ -3,6 +3,8 @@ package dev.voxelbrew.printer.moonraker;
 import com.google.gson.*;
 import dev.voxelbrew.api.printer.driver.*;
 import dev.voxelbrew.printer.internal.*;
+import dev.voxelbrew.printer.internal.FilamentRouting.Kind;
+import dev.voxelbrew.printer.internal.FilamentRouting.Source;
 import java.io.*;
 import java.net.*;
 import java.net.http.*;
@@ -22,6 +24,42 @@ final class MoonrakerSession implements DeviceTransport {
         if (object == null || !object.has(key) || object.get(key).isJsonNull()) return OptionalDouble.empty();
         double value = object.get(key).getAsDouble();
         return Double.isFinite(value) ? OptionalDouble.of(value) : OptionalDouble.empty();
+    }
+
+    private static List<Source> toolheads(JsonObject config) {
+        var materials = TransportValues.array(config.get("filament_type"));
+        var colors = TransportValues.array(config.get("filament_color_rgba"));
+        var loaded = TransportValues.array(config.get("filament_exist"));
+        var sources = new ArrayList<Source>();
+        for (int slot = 0; slot < Math.min(4, Math.max(materials.size(), loaded.size())); slot++) {
+            if ("false".equals(TransportValues.at(loaded, slot))) continue;
+            String material = TransportValues.at(materials, slot);
+            boolean identified = !material.isBlank() && !"NONE".equalsIgnoreCase(material);
+            sources.add(new Source(
+                    Kind.TOOLHEAD,
+                    0,
+                    slot,
+                    identified ? material : "",
+                    identified ? TransportValues.color(TransportValues.at(colors, slot)) : ""));
+        }
+        return List.copyOf(sources);
+    }
+
+    private static List<Source> gates(JsonObject mmu) {
+        var states = TransportValues.array(mmu.get("gate_status"));
+        var materials = TransportValues.array(mmu.get("gate_material"));
+        var colors = TransportValues.array(mmu.get("gate_color"));
+        var sources = new ArrayList<Source>();
+        for (int gate = 0; gate < states.size(); gate++) {
+            if ("0".equals(TransportValues.at(states, gate))) continue;
+            sources.add(new Source(
+                    Kind.MMU,
+                    0,
+                    gate,
+                    TransportValues.at(materials, gate),
+                    TransportValues.color(TransportValues.at(colors, gate))));
+        }
+        return List.copyOf(sources);
     }
 
     private static HttpRequest.BodyPublisher progress(HttpRequest.BodyPublisher source, DoubleConsumer progress) {
@@ -77,6 +115,15 @@ final class MoonrakerSession implements DeviceTransport {
         return send(builder.build());
     }
 
+    private JsonObject postJson(String endpoint, JsonObject body) throws IOException {
+        var builder = HttpRequest.newBuilder(URI.create(base + endpoint))
+                .timeout(Duration.ofSeconds(60))
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(body.toString()));
+        if (!device.secret().isEmpty()) builder.header("X-Api-Key", device.secret());
+        return send(builder.build());
+    }
+
     private JsonObject send(HttpRequest request) throws IOException {
         try {
             var response = client.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
@@ -123,6 +170,53 @@ final class MoonrakerSession implements DeviceTransport {
     }
 
     @Override
+    public List<Source> filamentSources() throws IOException {
+        var result =
+                TransportValues.object(request("/printer/objects/list", null).get("result"));
+        var objects = TransportValues.array(result.get("objects"));
+        if (objects.contains(new JsonPrimitive("print_task_config"))) {
+            return toolheads(queryObject("print_task_config"));
+        }
+        if (objects.contains(new JsonPrimitive("mmu"))) {
+            var mmu = queryObject("mmu");
+            if (!"false".equals(TransportValues.string(mmu.get("enabled")))) return gates(mmu);
+        }
+        return List.of(activeSpool());
+    }
+
+    private JsonObject queryObject(String name) throws IOException {
+        var result = TransportValues.object(
+                request("/printer/objects/query?" + name, null).get("result"));
+        var status = TransportValues.object(result.get("status"));
+        return TransportValues.object(status.get(name));
+    }
+
+    private Source activeSpool() {
+        try {
+            var result = TransportValues.object(
+                    request("/server/spoolman/spool_id", null).get("result"));
+            int spoolId = TransportValues.index(result.get("spool_id"));
+            if (spoolId > 0) {
+                var body = new JsonObject();
+                body.addProperty("request_method", "GET");
+                body.addProperty("path", "/v1/spool/" + spoolId);
+                var spool = TransportValues.object(
+                        postJson("/server/spoolman/proxy", body).get("result"));
+                var filament = TransportValues.object(spool.get("filament"));
+                return new Source(
+                        Kind.EXTRUDER,
+                        spoolId,
+                        0,
+                        TransportValues.string(filament.get("material")),
+                        TransportValues.color(TransportValues.string(filament.get("color_hex"))));
+            }
+        } catch (IOException ignored) {
+            // Spoolman is optional and may be unavailable even while Klipper is ready.
+        }
+        return new Source(Kind.EXTRUDER, 0, 0, "", "");
+    }
+
+    @Override
     public Upload upload(Path artifact, DoubleConsumer progress) throws IOException {
         if (!artifact.toString().endsWith(".gcode")) throw new IOException("Moonraker requires text G-code");
         String name = "voxelbrew-" + UUID.randomUUID() + ".gcode";
@@ -148,10 +242,47 @@ final class MoonrakerSession implements DeviceTransport {
 
     @Override
     public void start(Upload upload) throws IOException {
+        start(upload, null);
+    }
+
+    @Override
+    public void start(Upload upload, Source source) throws IOException {
         if (!status().canStart()) throw new IOException("Printer is not idle");
+        if (source != null && (source.kind() == Kind.TOOLHEAD || source.kind() == Kind.MMU)) {
+            startRouted(upload, source);
+            return;
+        }
+        startFile(upload);
+    }
+
+    private void startFile(Upload upload) throws IOException {
         request(
                 "/printer/print/start?filename=" + URLEncoder.encode(upload.filename(), StandardCharsets.UTF_8),
                 HttpRequest.BodyPublishers.noBody());
+    }
+
+    private void startRouted(Upload upload, Source source) throws IOException {
+        if (source.kind() == Kind.TOOLHEAD) {
+            if (!upload.filename().matches("[A-Za-z0-9._/-]+")) {
+                throw new JobRejectedException("Moonraker returned an invalid upload filename");
+            }
+            runScript("SDCARD_PRINT_FILE_WITH_PARAMETERS FILENAME=\"" + upload.filename() + "\" MAP_TABLE=[[0,"
+                    + source.slot() + "]]");
+        } else {
+            runScript("MMU_TTG_MAP TOOL=0 GATE=" + source.slot());
+            var mmu = queryObject("mmu");
+            if (!Integer.toString(source.slot())
+                    .equals(TransportValues.at(TransportValues.array(mmu.get("ttg_map")), 0))) {
+                throw new JobRejectedException("Happy Hare did not apply the requested filament gate");
+            }
+            startFile(upload);
+        }
+    }
+
+    private void runScript(String script) throws IOException {
+        var body = new JsonObject();
+        body.addProperty("script", script);
+        postJson("/printer/gcode/script", body);
     }
 
     @Override

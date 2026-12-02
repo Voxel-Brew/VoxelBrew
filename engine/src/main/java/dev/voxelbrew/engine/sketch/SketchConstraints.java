@@ -92,6 +92,19 @@ public final class SketchConstraints {
         return constraint;
     }
 
+    /** Choose the nearer sketch axis at creation time so later solves keep the same direction. */
+    public static Constraint createAxisAlignment(SketchGeometry geometry, String id, List<Ref> refs) {
+        var delta = alignmentDelta(geometry, refs);
+        var type = Math.abs(delta.x()) >= Math.abs(delta.y()) ? Type.HORIZONTAL : Type.VERTICAL;
+        return new Constraint(id, type, refs, List.of());
+    }
+
+    private static Vec alignmentDelta(SketchGeometry geometry, List<Ref> refs) {
+        if (refs.size() == 1) return direction(line(geometry, refs.getFirst()));
+        if (refs.size() != 2) throw new IllegalArgumentException(selectionHint(Type.HORIZONTAL));
+        return geometry.point(refs.getLast()).minus(geometry.point(refs.getFirst()));
+    }
+
     private static List<Double> tangentValues(SketchGeometry g, List<Ref> refs) {
         var a = g.entity(refs.get(0).entityId());
         var b = g.entity(refs.get(1).entityId());
@@ -157,12 +170,7 @@ public final class SketchConstraints {
         }
         switch (c.type()) {
             case HORIZONTAL, VERTICAL -> {
-                Vec delta;
-                if (n == 1) delta = direction(line(g, refs.getFirst()));
-                else {
-                    count(c, 2);
-                    delta = g.point(refs.get(1)).minus(g.point(refs.get(0)));
-                }
+                var delta = alignmentDelta(g, refs);
                 return new double[] {c.type() == Type.HORIZONTAL ? delta.y() : delta.x()};
             }
             case COINCIDENT -> {

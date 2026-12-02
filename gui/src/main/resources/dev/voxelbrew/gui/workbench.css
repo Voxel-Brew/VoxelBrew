@@ -1527,6 +1527,115 @@
   -fx-padding: 8 15;
   -fx-background-radius: 6;
 }
+.printer-source-heading {
+  -fx-font-size: 13px;
+  -fx-font-weight: bold;
+}
+.printer-source-hint,
+.printer-source-material {
+  -fx-font-size: 12px;
+  -fx-text-fill: derive(-fx-text-background-color, 30%);
+}
+.printer-card .printer-source-refresh {
+  -fx-padding: 5 8;
+  -fx-background-color: transparent;
+  -fx-border-radius: 6;
+  -fx-border-color: transparent;
+  -fx-text-fill: #5543b7;
+  -fx-cursor: hand;
+}
+.dark .printer-card .printer-source-refresh {
+  -fx-text-fill: #c4b8ff;
+}
+.printer-card .printer-source-refresh:hover {
+  -fx-background-color: derive(-fx-base, -7%);
+}
+.printer-card .printer-source-refresh:focused {
+  -fx-border-color: -fx-focus-color;
+}
+.printer-source-refresh-icon {
+  -fx-fill: transparent;
+  -fx-stroke: #5543b7;
+  -fx-stroke-width: 1.4;
+  -fx-stroke-line-cap: round;
+  -fx-stroke-line-join: round;
+}
+.dark .printer-source-refresh-icon {
+  -fx-stroke: #c4b8ff;
+}
+.printer-source-option {
+  -vb-source-surface: #f7f8fb;
+  -vb-source-hover: #f0eef9;
+  -vb-source-border: #dedfe8;
+  -vb-source-indicator: #9594a8;
+  -vb-source-selected: #eeeafb;
+  -vb-source-accent: #6954ca;
+  -fx-background-color: -vb-source-surface;
+  -fx-background-insets: 0;
+  -fx-background-radius: 9;
+  -fx-border-radius: 9;
+  -fx-border-color: -vb-source-border;
+  -fx-padding: 9 10;
+  -fx-graphic-text-gap: 9;
+  -fx-cursor: hand;
+}
+.dark .printer-source-option {
+  -vb-source-surface: #303139;
+  -vb-source-hover: #39344a;
+  -vb-source-border: #4a4b56;
+  -vb-source-indicator: #858497;
+  -vb-source-selected: #3c3255;
+  -vb-source-accent: #b7a4ff;
+}
+.printer-source-option:hover {
+  -fx-background-color: -vb-source-hover;
+}
+.printer-source-option:selected {
+  -fx-background-color: -vb-source-selected;
+  -fx-border-color: -vb-source-accent;
+}
+.printer-source-option:focused {
+  -fx-border-color: -fx-focus-color;
+  -fx-border-width: 2;
+  -fx-padding: 8 9;
+}
+.printer-source-option > .radio {
+  -fx-background-color: -vb-source-surface;
+  -fx-background-insets: 0;
+  -fx-border-color: -vb-source-indicator;
+  -fx-border-radius: 20;
+  -fx-padding: 3;
+}
+.printer-source-option:selected > .radio {
+  -fx-border-color: -vb-source-accent;
+}
+.printer-source-option:selected > .radio > .dot {
+  -fx-background-color: -vb-source-accent;
+  -fx-background-insets: 0;
+}
+.printer-source-option:disabled {
+  -fx-opacity: 0.65;
+}
+.printer-source-option .label:disabled,
+.printer-source-only:selected:disabled {
+  -fx-opacity: 1;
+}
+.printer-source-name {
+  -fx-font-weight: bold;
+}
+.printer-source-swatch {
+  -fx-stroke: rgba(31, 31, 44, 0.26);
+}
+.dark .printer-source-swatch {
+  -fx-stroke: rgba(255, 255, 255, 0.34);
+}
+.printer-send-actions {
+  -fx-border-color: #e2e4eb transparent transparent transparent;
+  -fx-padding: 13 0 0 0;
+}
+.dark .printer-send-actions {
+  -fx-border-color: #41444d transparent transparent transparent;
+}
 .printer-card .printer-danger {
   -fx-text-fill: #b03b3b;
 }

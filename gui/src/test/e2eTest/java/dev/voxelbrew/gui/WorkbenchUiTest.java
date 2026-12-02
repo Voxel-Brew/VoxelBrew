@@ -22,6 +22,7 @@ import dev.voxelbrew.importer.GcodeReader;
 import dev.voxelbrew.printer.DefaultPrinterProfileCatalog;
 import dev.voxelbrew.printer.FilePrinterStore;
 import dev.voxelbrew.printer.ProfileHardware;
+import dev.voxelbrew.printer.internal.FilamentRouting;
 import dev.voxelbrew.printer.moonraker.MoonrakerDriverGui;
 import dev.voxelbrew.slicer.SlicerInstallation;
 import dev.voxelbrew.slicer.SlicerInstallationStore;
@@ -48,6 +49,7 @@ import javafx.geometry.Point3D;
 import javafx.scene.*;
 import javafx.scene.control.*;
 import javafx.scene.input.*;
+import javafx.scene.layout.Pane;
 import javafx.scene.robot.Robot;
 import javafx.scene.shape.Polygon;
 import javafx.stage.*;
@@ -679,6 +681,18 @@ class WorkbenchUiTest {
     void printerWorkspaceShortcutsFollowEnabledTabOrder() throws Exception {
         ready();
         openPrepared("plate-5mm.vxb");
+        assertThat(fx(() -> ((TabPane) node("#workspaces"))
+                        .getTabs().stream().map(Tab::getText).toList()))
+                .satisfiesExactly(
+                        text -> assertThat(text).endsWith(" (F2)"),
+                        text -> assertThat(text).endsWith(" (F3)"),
+                        text -> assertThat(text).endsWith(" (F4)"));
+        key(KeyCode.F4);
+        assertThat(selectedWorkspace()).isEqualTo("workspace-design");
+        key(KeyCode.F3);
+        assertThat(selectedWorkspace()).isEqualTo("workspace-print");
+        key(KeyCode.F2);
+        assertThat(selectedWorkspace()).isEqualTo("workspace-design");
         shortcut(KeyCode.DIGIT3, false);
         assertThat(selectedWorkspace()).isEqualTo("workspace-design");
         shortcut(KeyCode.RIGHT, false);
@@ -694,6 +708,10 @@ class WorkbenchUiTest {
             ((TabPane) node("#workspaces")).requestFocus();
             return null;
         });
+        key(KeyCode.F4);
+        assertThat(selectedWorkspace()).isEqualTo("workspace-printer");
+        key(KeyCode.F2);
+        assertThat(selectedWorkspace()).isEqualTo("workspace-design");
         shortcut(KeyCode.DIGIT3, false);
         assertThat(selectedWorkspace()).isEqualTo("workspace-printer");
         shortcut(KeyCode.LEFT, false);
@@ -708,6 +726,11 @@ class WorkbenchUiTest {
         assertThat(selectedWorkspace()).isEqualTo("workspace-print");
         shortcut(KeyCode.RIGHT, false);
         assertThat(selectedWorkspace()).isEqualTo("workspace-printer");
+        fx(() -> {
+            Screenshot.save(
+                    stage.getScene(), Path.of(System.getProperty("voxelbrew.ui.artifacts"), "workspace-shortcuts.png"));
+            return null;
+        });
         fx(() -> {
             var extra = new Tab("Future workspace");
             extra.setId("workspace-future");
@@ -737,7 +760,12 @@ class WorkbenchUiTest {
         var submissionThread = new AtomicReference<Thread>();
         var transportOnFx = new AtomicBoolean();
         var submissions = new AtomicInteger();
-        var driver = new Driver() {
+        var spool = new FilamentRouting.Source(FilamentRouting.Kind.EXTERNAL, 0, 0, "PLA", "#3A78BB");
+        var tray = new FilamentRouting.Source(FilamentRouting.Kind.AMS, 0, 2, "PLA", "#DB6B46");
+        var incompatibleTray = new FilamentRouting.Source(FilamentRouting.Kind.AMS, 0, 3, "PETG", "#6F9D72");
+        var sources = new AtomicReference<>(List.of(spool));
+        var submittedSource = new AtomicReference<FilamentRouting.Source>();
+        var driver = new FilamentRouting() {
             @Override
             public String id() {
                 return "thread-fixture";
@@ -754,9 +782,22 @@ class WorkbenchUiTest {
             }
 
             @Override
-            public PrintResult print(DriverConfiguration configuration, PrintArtifact artifact) throws Exception {
+            public List<Source> readFilamentSources(DriverConfiguration configuration) {
+                transportOnFx.compareAndSet(false, Platform.isFxApplicationThread());
+                return sources.get();
+            }
+
+            @Override
+            public PrintResult print(DriverConfiguration configuration, PrintArtifact artifact) {
+                throw new AssertionError("Submission lost the selected filament");
+            }
+
+            @Override
+            public PrintResult print(DriverConfiguration configuration, PrintArtifact artifact, Source source)
+                    throws Exception {
                 transportOnFx.compareAndSet(false, Platform.isFxApplicationThread());
                 submissionThread.set(Thread.currentThread());
+                submittedSource.set(source);
                 submissions.incrementAndGet();
                 entered.countDown();
                 if (!release.await(10, TimeUnit.SECONDS)) throw new AssertionError("Submission was not released");
@@ -799,7 +840,13 @@ class WorkbenchUiTest {
                                         "target_id",
                                         printer.id(),
                                         "target_profile",
-                                        printer.profile().id()))));
+                                        printer.profile().id(),
+                                        "filament.1.type",
+                                        "PLA",
+                                        "filament.1.color",
+                                        "#3A78BB",
+                                        "material",
+                                        "PETG"))));
         try (var registry = new DriverRegistry() {
                     @Override
                     public DriverRegistry withDirectory(Path plugins) {
@@ -832,7 +879,10 @@ class WorkbenchUiTest {
                         new PrinterVisibility(configuration),
                         TranslationCatalogs.forLocale(Locale.ENGLISH, directory),
                         worker);
-                new Scene(created, 820, 650);
+                var root = new javafx.scene.layout.StackPane(created);
+                root.getStyleClass().add("light");
+                var scene = new Scene(root, 820, 970);
+                scene.getStylesheets().setAll(workbench.getStylesheets());
                 created.applyCss();
                 created.layout();
                 created.documentChanged(job, null);
@@ -843,7 +893,60 @@ class WorkbenchUiTest {
                 while (fx(() -> pane.lookup("#printer-print").isDisabled()) && System.nanoTime() < deadline) {
                     Thread.sleep(25);
                 }
+                var selector = fx(() -> pane.lookup("#printer-filament-source"));
                 fx(() -> {
+                    pane.applyCss();
+                    pane.layout();
+                    assertThat(selector.isVisible()).isTrue();
+                    var single = (RadioButton) selector.lookup(".printer-source-option");
+                    assertThat(single.isSelected()).isTrue();
+                    assertThat(single.isDisabled()).isTrue();
+                    assertThat(single.getAccessibleText()).isEqualTo("External spool, PLA, #3A78BB");
+                    assertThat(single.getAccessibleHelp()).isEqualTo(single.getAccessibleText());
+                    assertThat(single.lookup(".printer-source-swatch")).isNotNull();
+                    Screenshot.save(
+                            pane.getScene(),
+                            Path.of(System.getProperty("voxelbrew.ui.artifacts"), "printer-filament-single.png"));
+                    sources.set(List.of(spool, tray, incompatibleTray));
+                    var refresh = (Button) pane.lookup("#printer-refreshFilamentSources");
+                    assertThat(refresh.getAccessibleHelp()).isEqualTo("Refresh filament");
+                    assertThat(refresh.getTooltip().getText()).isEqualTo(refresh.getAccessibleHelp());
+                    refresh.fire();
+                    return null;
+                });
+                deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+                while (fx(() -> selector.lookupAll(".printer-source-option").size() < 3)
+                        && System.nanoTime() < deadline) {
+                    Thread.sleep(25);
+                }
+                fx(() -> {
+                    var options = selector.lookupAll(".printer-source-option").stream()
+                            .map(RadioButton.class::cast)
+                            .toList();
+                    var blocked = options.stream()
+                            .filter(option -> incompatibleTray.equals(option.getUserData()))
+                            .findFirst()
+                            .orElseThrow();
+                    assertThat(blocked.isDisabled()).isTrue();
+                    blocked.fire();
+                    assertThat(blocked.isSelected()).isFalse();
+                    var choice = options.stream()
+                            .filter(option -> tray.equals(option.getUserData()))
+                            .findFirst()
+                            .orElseThrow();
+                    assertThat(choice.isDisabled()).isFalse();
+                    choice.fire();
+                    pane.applyCss();
+                    pane.layout();
+                    assertThat(choice.isSelected()).isTrue();
+                    assertThat(choice.getAccessibleText()).isEqualTo("AMS 1, slot 3, PLA, #DB6B46");
+                    Screenshot.save(
+                            pane.getScene(),
+                            Path.of(System.getProperty("voxelbrew.ui.artifacts"), "printer-filament-source.png"));
+                    pane.getScene().getRoot().getStyleClass().setAll("root", "dark");
+                    Screenshot.save(
+                            pane.getScene(),
+                            Path.of(System.getProperty("voxelbrew.ui.artifacts"), "printer-filament-source-dark.png"));
                     var button = (Button) pane.lookup("#printer-print");
                     assertThat(button.isDisabled()).isFalse();
                     button.fire();
@@ -860,6 +963,7 @@ class WorkbenchUiTest {
                         .as("Submission and monitoring must stay off JavaFX")
                         .isFalse();
                 assertThat(submissions.get()).isEqualTo(1);
+                assertThat(submittedSource.get()).isEqualTo(tray);
                 assertThat(fx(() -> pane.lookup("#printer-print").isDisabled())).isTrue();
                 assertThat(release.getCount())
                         .as("Driver remains blocked during the responsiveness check")
@@ -3554,6 +3658,70 @@ class WorkbenchUiTest {
     }
 
     @Test
+    void sketchSettingsConvertLengthsAndToggleCanvasAnnotationsIndependently() throws Exception {
+        ready();
+        rectangleDraft(60, 40, 0);
+        click("sketch-tool-select");
+        click("sketch-dimension");
+        sketchClick(0, 0, false);
+        sketchClick(0, 40, false);
+
+        click("sketch-settings");
+        fx(() -> {
+            var units = (ComboBox<?>) node("#sketch-settings-length-unit");
+            assertThat(units.getValue()).isEqualTo(ParameterUnit.MM);
+            assertThat(units.getItems().stream().map(Object::toString).toList())
+                    .containsExactly("mm", "cm", "m", "in", "ft");
+            assertThat(((CheckBox) node("#sketch-settings-show-dimensions")).isSelected())
+                    .isTrue();
+            assertThat(((CheckBox) node("#sketch-settings-show-constraints")).isSelected())
+                    .isTrue();
+            Screenshot.save(
+                    stage.getScene(), Path.of(System.getProperty("voxelbrew.ui.artifacts"), "sketch-settings.png"));
+            units.getSelectionModel().select(1);
+            return null;
+        });
+        click("sketch-settings-confirm");
+        assertThat(fx(() -> ((FormulaField) node("#sketch-inline-dimension")).declaredValue()))
+                .isCloseTo(4, org.assertj.core.data.Offset.offset(1e-6));
+        text("sketch-inline-dimension", "=2 * 10");
+        assertThat(fx(() -> ((FormulaField) node("#sketch-inline-dimension")).value()))
+                .isEqualTo(20);
+        text("sketch-inline-dimension", "5");
+        key(KeyCode.ENTER);
+        sketchReady();
+        key(KeyCode.ESCAPE);
+        var geometry = sketchGeometry();
+        assertThat(geometry.constraints())
+                .filteredOn(c -> c.type() == SketchGeometry.Type.DISTANCE_Y)
+                .singleElement()
+                .satisfies(c -> assertThat(c.values().getFirst()).isEqualTo(50));
+        double x = fx(() -> {
+            var editor = (SketchEditor) node("#sketch-editor");
+            return 20
+                    / editor.modelToScreen(new SketchGeometry.Vec(1, 20))
+                            .distance(editor.modelToScreen(new SketchGeometry.Vec(0, 20)));
+        });
+        assertDimensionLineInk(x, 8, true);
+
+        click("sketch-settings");
+        click("sketch-settings-show-dimensions");
+        click("sketch-settings-confirm");
+        assertDimensionLineInk(x, 8, false);
+        click("sketch-settings");
+        assertThat(fx(() -> ((ComboBox<?>) node("#sketch-settings-length-unit")).getValue()))
+                .isEqualTo(ParameterUnit.CM);
+        assertThat(fx(() -> ((CheckBox) node("#sketch-settings-show-constraints")).isSelected()))
+                .isTrue();
+        click("sketch-settings-show-dimensions");
+        click("sketch-settings-show-constraints");
+        click("sketch-settings-confirm");
+        assertDimensionLineInk(x, 8, true);
+        assertThat(sketchGeometry()).isEqualTo(geometry);
+        click("constraint-cancel");
+    }
+
+    @Test
     void dimensionLabelsAndLinesDragWithoutChangingGeometryAndEscapeRestoresPlacement() throws Exception {
         ready();
         rectangleDraft(60, 40, 0);
@@ -3766,40 +3934,55 @@ class WorkbenchUiTest {
     }
 
     @Test
-    void axisConstraintButtonsAlignTheLineWithTheirScreenIcons() throws Exception {
+    void axisAlignmentToolChoosesTheNearestScreenAxisForALineOrTwoPoints() throws Exception {
         ready();
         click("constrained-sketch");
         click("choose-plane-xy");
         sketchReady();
-        click("sketch-tool-line");
-        sketchClick(10, 10, false);
-        sketchClick(35, 30, false);
-        key(KeyCode.ESCAPE);
-        sketchReady();
-        String id = sketchGeometry().entities().getFirst().id();
+        fx(() -> {
+            var menu = (MenuButton) node("#sketch-constraint-menu");
+            assertThat(menu.getItems())
+                    .extracting(MenuItem::getId)
+                    .contains("constraint-menu-alignment")
+                    .doesNotContain("constraint-menu-horizontal", "constraint-menu-vertical");
+            return null;
+        });
         for (boolean horizontal : List.of(true, false)) {
-            String button = horizontal ? "constraint-horizontal" : "constraint-vertical";
-            sketchReference(id);
-            click(button);
+            click("sketch-tool-line");
+            sketchClick(horizontal ? 10 : -25, 10, false);
+            sketchClick(horizontal ? 20 : 0, horizontal ? 35 : 20, false);
+            key(KeyCode.ESCAPE);
+            sketchReady();
+            var entity = sketchGeometry().entities().getLast();
+            if (horizontal) {
+                sketchReference(entity.id());
+                click("constraint-alignment");
+            } else {
+                click("constraint-alignment");
+                sketchReference(entity.ref(SketchGeometry.Part.START).toString());
+                assertThat(sketchGeometry().constraints()).hasSize(1);
+                sketchReference(entity.ref(SketchGeometry.Part.END).toString());
+            }
             sketchReady();
             fx(() -> {
                 var editor = (SketchEditor) node("#sketch-editor");
-                var line = editor.controller().definition().entity(id);
+                var line = editor.controller().definition().entity(entity.id());
                 var delta = editor.modelToScreen(line.at(1)).subtract(editor.modelToScreen(line.at(0)));
                 assertThat(horizontal ? delta.getY() : delta.getX()).isCloseTo(0, within(1e-4));
                 assertThat(Math.abs(horizontal ? delta.getX() : delta.getY())).isGreaterThan(1);
-                String icon = ((Button) node("#" + button)).getText();
-                assertThat(icon).isEqualTo(horizontal ? "—" : "│");
                 var list = (ListView<?>) node("#sketch-constraints");
                 assertThat(list.lookupAll(".list-cell").stream()
                                 .map(cell -> ((ListCell<?>) cell).getText())
                                 .filter(java.util.Objects::nonNull))
-                        .anyMatch(label -> label.startsWith(icon + (horizontal ? " Horizontal" : " Vertical")));
+                        .contains(horizontal ? "— Horizontal" : "│ Vertical");
                 return null;
             });
-            click("sketch-undo");
-            sketchReady();
         }
+        Path artifacts = Path.of(System.getProperty("voxelbrew.ui.artifacts"));
+        fx(() -> {
+            Screenshot.save(stage.getScene(), artifacts.resolve("sketch-axis-alignment.png"));
+            return null;
+        });
         click("constraint-cancel");
     }
 
@@ -4396,6 +4579,8 @@ class WorkbenchUiTest {
         open(file);
         var snapshot = fx(() -> workbench.controller().snapshot());
         var bytes = Files.readAllBytes(file);
+        assertThat(fx(() -> command(workbench, "rendering-dimensions").isDisable()))
+                .isTrue();
         renderStyle("technical");
         standardView(1);
         click("history-3");
@@ -4403,6 +4588,8 @@ class WorkbenchUiTest {
         fx(() -> {
             var view = workbench.viewport();
             assertThat(view.rendering()).isEqualTo(Rendering.Style.TECHNICAL);
+            assertThat(workbench.viewport().lookup("#drawing-dimensions").isVisible())
+                    .isFalse();
             var scene = (SubScene) node("#viewport-scene");
             assertThat(scene.getFill()).isEqualTo(javafx.scene.paint.Color.WHITE);
             var image = scene.snapshot(null, null);
@@ -4442,11 +4629,14 @@ class WorkbenchUiTest {
         });
         assertThat(fx(() -> workbench.controller().snapshot())).isEqualTo(snapshot);
         assertThat(fx(() -> workbench.controller().dirty())).isFalse();
+        click("menu-view");
+        click("menu-rendering");
+        click("rendering-dimensions");
         modelClick(35, 25, 8);
         assertThat(fx(() -> node("#body-material-name")))
-                .as("Visible solid remains pickable through its outlines")
+                .as("Visible solid remains pickable with dimensions enabled")
                 .isNotNull();
-        click("history-3");
+        assertThat(fx(this::drawingDimensionLabels)).containsExactlyInAnyOrder("60 mm", "40 mm");
         standardView(0);
         fx(() -> {
             var bounds = Screen.getPrimary().getVisualBounds();
@@ -4456,6 +4646,7 @@ class WorkbenchUiTest {
             return null;
         });
         Thread.sleep(250);
+        assertThat(fx(this::drawingDimensionLabels)).containsExactlyInAnyOrder("60 mm", "40 mm", "8 mm");
         for (int palette : List.of(1, 2)) {
             choice("appearance", palette);
             fx(() -> {
@@ -4467,6 +4658,8 @@ class WorkbenchUiTest {
                 return null;
             });
         }
+        click("history-3");
+        assertThat(fx(this::drawingDimensionLabels)).containsExactlyInAnyOrder("60 mm", "40 mm", "23 mm");
         // The normal creation path remains available while this style is active.
         click("constrained-sketch");
         click("choose-plane-xy");
@@ -4475,13 +4668,19 @@ class WorkbenchUiTest {
         assertThat(fx(() -> workbench.controller().snapshot())).isEqualTo(snapshot);
         renderStyle("shaded");
         assertThat(fx(() -> workbench.viewport().rendering())).isEqualTo(Rendering.Style.SHADED);
+        assertThat(fx(() -> workbench.viewport().lookup("#drawing-dimensions").isVisible()))
+                .isFalse();
         assertThat(fx(() -> ((javafx.scene.paint.PhongMaterial)
                                 findBodyView(workbench.viewport(), "body-thickness.body")
                                         .getMaterial())
                         .getDiffuseColor()))
                 .isEqualTo(javafx.scene.paint.Color.RED);
         renderStyle("technical");
+        assertThat(fx(() -> workbench.viewport().lookup("#drawing-dimensions").isVisible()))
+                .isTrue();
         assertThat(configuration.readUserConfig("rendering.style").orElse("")).isEqualTo("TECHNICAL");
+        assertThat(configuration.readUserConfig("rendering.dimensions").orElse(""))
+                .isEqualTo("true");
         assertThat(configuration.readUserConfig("external.setting").orElse("")).isEqualTo("preserve me");
         fx(() -> {
             workbench.close();
@@ -4503,7 +4702,25 @@ class WorkbenchUiTest {
         Thread.sleep(400);
         open(file);
         assertThat(fx(() -> workbench.viewport().rendering())).isEqualTo(Rendering.Style.TECHNICAL);
+        assertThat(fx(() -> workbench.viewport().lookup("#drawing-dimensions").isVisible()))
+                .isTrue();
+        click("menu-view");
+        click("menu-rendering");
+        click("rendering-dimensions");
+        assertThat(fx(() -> workbench.viewport().lookup("#drawing-dimensions").isVisible()))
+                .isFalse();
+        assertThat(configuration.readUserConfig("rendering.dimensions").orElse(""))
+                .isEqualTo("false");
         assertThat(Files.readAllBytes(file)).containsExactly(bytes);
+    }
+
+    private List<String> drawingDimensionLabels() {
+        var overlay = (Pane) workbench.viewport().lookup("#drawing-dimensions");
+        assertThat(overlay.isVisible()).isTrue();
+        return overlay.getChildren().stream()
+                .map(Group.class::cast)
+                .map(group -> ((javafx.scene.text.Text) group.getChildren().getLast()).getText())
+                .toList();
     }
 
     private TranslationService startupTranslations(UserConfigServiceImpl config, String fileName) {
@@ -6215,7 +6432,7 @@ class WorkbenchUiTest {
         assertShortcutCaption("sketch-tool-arc", "Łuk (A)", "A");
         saveShortcutLabels("pl-light");
         assertThat(fx(() -> ((Button) node("#constraint-finish")).getText())).isEqualTo("Zakończ szkic");
-        assertThat(fx(() -> ((Button) node("#constraint-horizontal"))
+        assertThat(fx(() -> ((Button) node("#constraint-alignment"))
                         .getTooltip()
                         .getText()
                         .contains("Wybierz linię")))

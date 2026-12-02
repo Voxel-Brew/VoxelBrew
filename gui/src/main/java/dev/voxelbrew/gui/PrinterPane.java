@@ -41,10 +41,7 @@ final class PrinterPane extends VBox implements AutoCloseable {
     private final ExecutorService worker;
 
     private final ComboBox<Plate> plates = new ComboBox<>();
-    private final ComboBox<FilamentRouting.Source> filamentSource = new ComboBox<>();
-    private final VBox filamentSourceField = new VBox(6);
-    private final Label filamentSourceHint = new Label();
-    private final Button refreshFilamentSources;
+    private final PrinterFilamentPicker filamentPicker;
 
     private final Label deviceName = new Label();
 
@@ -249,24 +246,10 @@ final class PrinterPane extends VBox implements AutoCloseable {
         var sendTitle = new Label(t("sendTitle"));
         sendTitle.getStyleClass().add("printer-section-title");
         var actions = new HBox(10, exportGcode, print);
-        actions.setAlignment(Pos.CENTER_LEFT);
-        var sourceLabel = new Label(t("filamentSource"));
-        sourceLabel.setLabelFor(filamentSource);
-        filamentSource.setId("printer-filament-source");
-        filamentSource.setPromptText(t("chooseFilamentSource"));
-        filamentSource.setMaxWidth(Double.MAX_VALUE);
-        filamentSource.setCellFactory(list -> filamentSourceCell());
-        filamentSource.setButtonCell(filamentSourceCell());
-        filamentSource.valueProperty().addListener((o, old, source) -> update());
-        refreshFilamentSources = button("refreshFilamentSources", this::refreshFilamentSources);
-        var sourceActions = new HBox(8, filamentSource, refreshFilamentSources);
-        HBox.setHgrow(filamentSource, Priority.ALWAYS);
-        filamentSourceHint.setWrapText(true);
-        filamentSourceHint.getStyleClass().add("printer-guidance");
-        filamentSourceHint.managedProperty().bind(filamentSourceHint.visibleProperty());
-        filamentSourceField.getChildren().addAll(sourceLabel, sourceActions, filamentSourceHint);
-        filamentSourceField.managedProperty().bind(filamentSourceField.visibleProperty());
-        var send = new VBox(12, sendTitle, details, filamentSourceField, actions, transfer, message);
+        actions.setAlignment(Pos.CENTER_RIGHT);
+        actions.getStyleClass().add("printer-send-actions");
+        filamentPicker = new PrinterFilamentPicker(text, this::refreshFilamentSources, this::update);
+        var send = new VBox(12, sendTitle, details, filamentPicker, actions, transfer, message);
         send.getStyleClass().add("printer-card");
         var monitorTitle = new Label(t("monitorTitle"));
         monitorTitle.getStyleClass().add("printer-section-title");
@@ -541,12 +524,9 @@ final class PrinterPane extends VBox implements AutoCloseable {
         boolean routing = session instanceof FilamentRouting;
         boolean routable = artifact != null && FilamentRouting.canRoute(artifact);
         boolean locked = busy || startPending;
-        var source = filamentSource.getValue();
-        filamentSourceField.setVisible(routing);
-        filamentSource.setDisable(
-                locked || !routable || filamentSource.getItems().size() < 2);
-        refreshFilamentSources.setDisable(locked);
-        updateFilamentSourceHint(routable, source);
+        var source = filamentPicker.selected();
+        filamentPicker.setVisible(routing);
+        filamentPicker.updateControls(locked, routable, filamentHint(routable, source));
         print.setDisable(locked
                 || artifact == null
                 || selectedDevice == null
@@ -555,54 +535,12 @@ final class PrinterPane extends VBox implements AutoCloseable {
                 || (routing && routable && source == null));
     }
 
-    private void updateFilamentSourceHint(boolean routable, FilamentRouting.Source source) {
-        String hint = "";
-        if (!routable) {
-            hint = t("slicedFilamentRouting");
-        } else if (filamentSourcesFailed) {
-            hint = t("filamentSourcesUnavailable");
-        } else if (!busy && filamentSource.getItems().isEmpty()) {
-            hint = t("noFilamentSources");
-        } else if (source != null && source.kind() == FilamentRouting.Kind.MMU) {
-            hint = t("mmuFilamentRouting");
-        }
-        filamentSourceHint.setText(hint);
-        filamentSourceHint.setVisible(!hint.isEmpty());
-    }
-
-    private ListCell<FilamentRouting.Source> filamentSourceCell() {
-        return new ListCell<>() {
-            @Override
-            protected void updateItem(FilamentRouting.Source source, boolean empty) {
-                super.updateItem(source, empty);
-                setText(null);
-                setGraphic(null);
-                if (empty || source == null) return;
-                String name = switch (source.kind()) {
-                    case EXTRUDER -> t("filamentExtruder");
-                    case EXTERNAL -> t("filamentExternal");
-                    case TOOLHEAD -> text.translate("device.filamentToolhead", source.slot());
-                    case MMU -> text.translate("device.filamentGate", source.slot());
-                    case AMS ->
-                        source.unit() >= 128
-                                ? text.translate("device.filamentAmsHt", source.unit() - 127)
-                                : text.translate("device.filamentAms", source.unit() + 1, source.slot() + 1);
-                };
-                String material = source.material().isBlank() ? t("unknown") : source.material();
-                String color = source.color().isBlank() ? t("unknown") : source.color();
-                setText(String.join(" · ", name, material, color));
-                if (!source.color().isBlank()) {
-                    try {
-                        var swatch =
-                                new javafx.scene.shape.Rectangle(14, 14, javafx.scene.paint.Color.web(source.color()));
-                        swatch.setStroke(javafx.scene.paint.Color.GRAY);
-                        setGraphic(swatch);
-                    } catch (IllegalArgumentException ignored) {
-                        // Keep the firmware's color label when JavaFX cannot render it.
-                    }
-                }
-            }
-        };
+    private String filamentHint(boolean routable, FilamentRouting.Source source) {
+        if (!routable) return t("slicedFilamentRouting");
+        if (filamentSourcesFailed) return t("filamentSourcesUnavailable");
+        if (!busy && filamentPicker.sourceCount() == 0) return t("noFilamentSources");
+        if (source != null && source.kind() == FilamentRouting.Kind.MMU) return t("mmuFilamentRouting");
+        return filamentPicker.sourceCount() > 1 && source == null ? t("chooseFilamentSource") : "";
     }
 
     private String number(OptionalDouble value, double scale, String unit) {
@@ -635,9 +573,7 @@ final class PrinterPane extends VBox implements AutoCloseable {
         var device = selectedDevice;
         session = null;
         filamentSourcesFailed = false;
-        filamentSource.getSelectionModel().clearSelection();
-        filamentSource.setValue(null);
-        filamentSource.getItems().clear();
+        filamentPicker.setSources(List.of(), null);
         current = DriverStatus.unknown(t("connecting"));
         update();
         if (device == null) return;
@@ -669,7 +605,7 @@ final class PrinterPane extends VBox implements AutoCloseable {
 
     private void refreshFilamentSources() {
         if (closed || busy || !(session instanceof FilamentRouting routing)) return;
-        var previous = filamentSource.getValue();
+        var previous = filamentPicker.selected();
         var device = selectedDevice;
         long token = generation.get();
         busy = true;
@@ -691,12 +627,8 @@ final class PrinterPane extends VBox implements AutoCloseable {
             Platform.runLater(() -> {
                 if (closed || token != generation.get()) return;
                 filamentSourcesFailed = unavailable;
-                filamentSource.getItems().setAll(result);
-                if (result.size() == 1) {
-                    filamentSource.setValue(result.getFirst());
-                } else {
-                    filamentSource.setValue(previous != null && result.contains(previous) ? previous : null);
-                }
+                var selected = result.size() == 1 ? result.getFirst() : previous;
+                filamentPicker.setSources(result, selected);
                 busy = false;
                 update();
             });
@@ -796,7 +728,7 @@ final class PrinterPane extends VBox implements AutoCloseable {
         var connected = session;
         var configuredPrinter = selectedDevice;
         var artifact = job.printArtifacts().get(plate);
-        var source = artifact != null && FilamentRouting.canRoute(artifact) ? filamentSource.getValue() : null;
+        var source = artifact != null && FilamentRouting.canRoute(artifact) ? filamentPicker.selected() : null;
         long token = generation.get();
         busy = true;
         startPending = true;

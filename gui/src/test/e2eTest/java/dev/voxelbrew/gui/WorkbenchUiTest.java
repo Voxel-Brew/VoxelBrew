@@ -852,7 +852,7 @@ class WorkbenchUiTest {
                         worker);
                 var root = new javafx.scene.layout.StackPane(created);
                 root.getStyleClass().add("light");
-                var scene = new Scene(root, 820, 900);
+                var scene = new Scene(root, 820, 970);
                 scene.getStylesheets().setAll(workbench.getStylesheets());
                 created.applyCss();
                 created.layout();
@@ -864,31 +864,47 @@ class WorkbenchUiTest {
                 while (fx(() -> pane.lookup("#printer-print").isDisabled()) && System.nanoTime() < deadline) {
                     Thread.sleep(25);
                 }
-                var selector = fx(() -> (ComboBox<?>) pane.lookup("#printer-filament-source"));
+                var selector = fx(() -> pane.lookup("#printer-filament-source"));
                 fx(() -> {
                     pane.applyCss();
                     pane.layout();
                     assertThat(selector.isVisible()).isTrue();
-                    assertThat(selector.isDisabled()).isTrue();
-                    assertThat(selector.getButtonCell().getText()).isEqualTo("External spool · PLA · #3A78BB");
-                    assertThat(selector.getButtonCell().getGraphic()).isNotNull();
+                    var single = (RadioButton) selector.lookup(".printer-source-option");
+                    assertThat(single.isSelected()).isTrue();
+                    assertThat(single.isDisabled()).isTrue();
+                    assertThat(single.getAccessibleText()).isEqualTo("External spool, PLA, #3A78BB");
+                    assertThat(single.lookup(".printer-source-swatch")).isNotNull();
+                    Screenshot.save(
+                            pane.getScene(),
+                            Path.of(System.getProperty("voxelbrew.ui.artifacts"), "printer-filament-single.png"));
                     sources.set(List.of(spool, tray));
                     ((Button) pane.lookup("#printer-refreshFilamentSources")).fire();
                     return null;
                 });
                 deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
-                while (fx(selector::isDisabled) && System.nanoTime() < deadline) {
+                while (fx(() -> selector.lookupAll(".printer-source-option").size() < 2)
+                        && System.nanoTime() < deadline) {
                     Thread.sleep(25);
                 }
                 fx(() -> {
-                    assertThat(selector.isDisabled()).isFalse();
-                    selector.getSelectionModel().select(1);
+                    var choice = selector.lookupAll(".printer-source-option").stream()
+                            .map(RadioButton.class::cast)
+                            .filter(option -> tray.equals(option.getUserData()))
+                            .findFirst()
+                            .orElseThrow();
+                    assertThat(choice.isDisabled()).isFalse();
+                    choice.fire();
                     pane.applyCss();
                     pane.layout();
-                    assertThat(selector.getButtonCell().getText()).isEqualTo("AMS 1, slot 3 · PETG · #DB6B46");
+                    assertThat(choice.isSelected()).isTrue();
+                    assertThat(choice.getAccessibleText()).isEqualTo("AMS 1, slot 3, PETG, #DB6B46");
                     Screenshot.save(
                             pane.getScene(),
                             Path.of(System.getProperty("voxelbrew.ui.artifacts"), "printer-filament-source.png"));
+                    pane.getScene().getRoot().getStyleClass().setAll("root", "dark");
+                    Screenshot.save(
+                            pane.getScene(),
+                            Path.of(System.getProperty("voxelbrew.ui.artifacts"), "printer-filament-source-dark.png"));
                     var button = (Button) pane.lookup("#printer-print");
                     assertThat(button.isDisabled()).isFalse();
                     button.fire();

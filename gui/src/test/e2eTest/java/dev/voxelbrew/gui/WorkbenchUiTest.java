@@ -679,6 +679,18 @@ class WorkbenchUiTest {
     void printerWorkspaceShortcutsFollowEnabledTabOrder() throws Exception {
         ready();
         openPrepared("plate-5mm.vxb");
+        assertThat(fx(() -> ((TabPane) node("#workspaces"))
+                        .getTabs().stream().map(Tab::getText).toList()))
+                .satisfiesExactly(
+                        text -> assertThat(text).endsWith(" (F2)"),
+                        text -> assertThat(text).endsWith(" (F3)"),
+                        text -> assertThat(text).endsWith(" (F4)"));
+        key(KeyCode.F4);
+        assertThat(selectedWorkspace()).isEqualTo("workspace-design");
+        key(KeyCode.F3);
+        assertThat(selectedWorkspace()).isEqualTo("workspace-print");
+        key(KeyCode.F2);
+        assertThat(selectedWorkspace()).isEqualTo("workspace-design");
         shortcut(KeyCode.DIGIT3, false);
         assertThat(selectedWorkspace()).isEqualTo("workspace-design");
         shortcut(KeyCode.RIGHT, false);
@@ -694,6 +706,10 @@ class WorkbenchUiTest {
             ((TabPane) node("#workspaces")).requestFocus();
             return null;
         });
+        key(KeyCode.F4);
+        assertThat(selectedWorkspace()).isEqualTo("workspace-printer");
+        key(KeyCode.F2);
+        assertThat(selectedWorkspace()).isEqualTo("workspace-design");
         shortcut(KeyCode.DIGIT3, false);
         assertThat(selectedWorkspace()).isEqualTo("workspace-printer");
         shortcut(KeyCode.LEFT, false);
@@ -708,6 +724,11 @@ class WorkbenchUiTest {
         assertThat(selectedWorkspace()).isEqualTo("workspace-print");
         shortcut(KeyCode.RIGHT, false);
         assertThat(selectedWorkspace()).isEqualTo("workspace-printer");
+        fx(() -> {
+            Screenshot.save(
+                    stage.getScene(), Path.of(System.getProperty("voxelbrew.ui.artifacts"), "workspace-shortcuts.png"));
+            return null;
+        });
         fx(() -> {
             var extra = new Tab("Future workspace");
             extra.setId("workspace-future");

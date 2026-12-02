@@ -35,4 +35,24 @@ final class Rendering {
             log.warn("Cannot save CAD rendering preference", failure);
         }
     }
+
+    boolean loadDimensions() {
+        try {
+            return configuration
+                    .readUserConfig("rendering.dimensions")
+                    .map(Boolean::parseBoolean)
+                    .orElse(false);
+        } catch (UserConfigException | SecurityException failure) {
+            log.warn("Cannot load drawing dimensions preference", failure);
+            return false;
+        }
+    }
+
+    void saveDimensions(boolean visible) {
+        try {
+            configuration.saveUserConfig("rendering.dimensions", Boolean.toString(visible));
+        } catch (UserConfigException | SecurityException failure) {
+            log.warn("Cannot save drawing dimensions preference", failure);
+        }
+    }
 }

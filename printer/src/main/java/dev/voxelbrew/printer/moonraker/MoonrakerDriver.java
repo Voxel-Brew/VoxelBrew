@@ -3,6 +3,7 @@ package dev.voxelbrew.printer.moonraker;
 import dev.voxelbrew.api.i18n.TranslationService;
 import dev.voxelbrew.api.model.printing.PrintArtifact;
 import dev.voxelbrew.api.printer.driver.*;
+import dev.voxelbrew.printer.internal.FilamentRouting;
 import dev.voxelbrew.printer.internal.JobRejectedException;
 import dev.voxelbrew.printer.internal.TransportFactory;
 import dev.voxelbrew.util.services.Services;
@@ -17,7 +18,7 @@ import lombok.extern.slf4j.Slf4j;
 
 /** Stateless integration; every operation closes its own connection. */
 @Slf4j
-public final class MoonrakerDriver implements Driver {
+public final class MoonrakerDriver implements FilamentRouting {
     private final TranslationService translations;
     private final TransportFactory transports;
 
@@ -110,7 +111,20 @@ public final class MoonrakerDriver implements Driver {
     }
 
     @Override
+    public List<Source> readFilamentSources(DriverConfiguration config) throws IOException {
+        validate(config);
+        try (var session = transports.open(config)) {
+            return session.filamentSources();
+        }
+    }
+
+    @Override
     public PrintResult print(DriverConfiguration config, PrintArtifact artifact) {
+        return print(config, artifact, null);
+    }
+
+    @Override
+    public PrintResult print(DriverConfiguration config, PrintArtifact artifact, Source source) {
         Path temporary = null;
         boolean submissionAttempted = false;
         boolean submitted = false;
@@ -119,15 +133,25 @@ public final class MoonrakerDriver implements Driver {
             if (!artifact.format().equals("gcode")) {
                 return new PrintResult.Failure(Set.of(translations.translate("printer.moonraker.format")));
             }
+            String required = FilamentRouting.requiredMaterial(artifact);
+            if (!FilamentRouting.matchesMaterial(required, source)) {
+                return new PrintResult.Failure(
+                        Set.of(translations.translate("printer.filament.materialMismatch", required)));
+            }
             temporary = Files.createTempFile("voxelbrew-job-", ".gcode");
             Files.write(temporary, artifact.bytes());
             try (var session = transports.open(config)) {
                 if (!session.status().canStart()) {
                     return new PrintResult.Failure(Set.of(translations.translate("printer.moonraker.busy")));
                 }
+                if (source != null
+                        && (!FilamentRouting.canRoute(artifact)
+                                || !session.filamentSources().contains(source))) {
+                    return new PrintResult.Failure(Set.of(translations.translate("printer.filament.changed")));
+                }
                 var uploaded = session.upload(temporary, progress -> {});
                 submissionAttempted = true;
-                session.start(uploaded);
+                session.start(uploaded, source);
                 submitted = true;
                 return PrintResult.Success.SUCCESS;
             }

@@ -26,7 +26,7 @@ record SketchViewBasis(Vec right, Vec up) {
         return new Vec(projected.x(), -projected.y());
     }
 
-    /** The same axis swap converts both toolbar commands to model constraints and model badges to screen symbols. */
+    /** Map stored axis constraints to screen labels and symbols. */
     Type mapAxisConstraint(Type type) {
         if (Math.abs(right.x()) >= Math.abs(right.y())) return type;
         return switch (type) {

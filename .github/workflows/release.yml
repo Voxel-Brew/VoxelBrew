@@ -12,7 +12,7 @@ permissions:
   contents: read
   packages: read
 concurrency:
-  group: release-mutations
+  group: ${{ github.event_name == 'workflow_dispatch' && !inputs.dry-run && 'release-mutations' || format('release-verification-{0}', github.run_id) }}
   cancel-in-progress: false
 jobs:
   candidate:

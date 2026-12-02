@@ -33,6 +33,8 @@ import javafx.stage.WindowEvent;
 final class SketchEditor extends BorderPane implements AutoCloseable {
     private static final PseudoClass ACTIVE_TOOL = PseudoClass.getPseudoClass("active-tool");
     private static final double TEXT_ROTATION_RADIUS = 34;
+    // Both stored axis types share this editor command.
+    private static final Type AXIS_ALIGNMENT_TOOL = Type.HORIZONTAL;
 
     private final SketchController controller;
 
@@ -86,7 +88,7 @@ final class SketchEditor extends BorderPane implements AutoCloseable {
 
     private final FormulaField dimensionValue, sides;
     private final ComboBox<SketchTools.Tool> polygonMode = new ComboBox<>();
-    private final CheckBox construction = new CheckBox(""), auto = new CheckBox(""), showBadges = new CheckBox("");
+    private final CheckBox construction = new CheckBox(""), auto = new CheckBox("");
     private final Label selected = new Label(""), status = new Label(""), error = new Label(), hint = new Label();
     private final Label valueCaption = new Label();
     private final Label profileWarning = new Label();
@@ -95,6 +97,7 @@ final class SketchEditor extends BorderPane implements AutoCloseable {
     private final Button finish, undo, redo;
 
     private final Map<String, Button> shortcutActions = new LinkedHashMap<>();
+    private final List<FormulaField> operationLengths = new ArrayList<>();
     private final FormulaField rotationInput;
     private final Label rotationDelta = new Label();
     private final HBox rotationEntry;
@@ -114,6 +117,8 @@ final class SketchEditor extends BorderPane implements AutoCloseable {
     private final boolean dark;
 
     private final Feature.Plane selectedPlane;
+
+    private SketchSettings settings = SketchSettings.DEFAULT;
 
     private SketchSnapping.Snap hoverSnap;
 
@@ -312,6 +317,10 @@ final class SketchEditor extends BorderPane implements AutoCloseable {
         };
     }
 
+    private static String constraintToolKey(Type type) {
+        return type == AXIS_ALIGNMENT_TOOL ? "ALIGNMENT" : type.name();
+    }
+
     private static double hintCoordinate(double position, double size, double limit) {
         return Math.max(
                 0, position + 16 + size <= limit ? position + 16 : Math.min(limit - size, position - size - 12));
@@ -363,7 +372,6 @@ final class SketchEditor extends BorderPane implements AutoCloseable {
         closedCurve.setText(translations.translate("gui.closed_curve"));
         construction.setText(translations.translate("gui.construction"));
         auto.setText(translations.translate("gui.auto_constraints"));
-        showBadges.setText(translations.translate("gui.show_badges"));
         selected.setText(translations.translate("gui.select_a_curve_or_point_shift_click_adds_to_the_selection"));
         status.setText(translations.translate("gui.solving"));
         finish.setText(translations.translate("gui.finish_sketch"));
@@ -395,7 +403,7 @@ final class SketchEditor extends BorderPane implements AutoCloseable {
         textSpacing = numeric("0", ParameterUnit.NUMBER).dragStep(0.01);
         pointX = numeric("0", ParameterUnit.MM);
         pointY = numeric("0", ParameterUnit.MM);
-        dimensionValue = FormulaField.number("10", this::formulaParameters, this::dimensionUnit, translations);
+        dimensionValue = dimensionInput("10");
         sides = numeric(polygonSides, ParameterUnit.NUMBER).dragStep(1);
         UiText.enums(dimension, translations, "constraint.");
         setId("sketch-editor");
@@ -412,6 +420,7 @@ final class SketchEditor extends BorderPane implements AutoCloseable {
                 10,
                 title,
                 button(translations.translate("action.parameters"), "sketch-parameters", this::parameters),
+                button(translations.translate("sketch.settings.title"), "sketch-settings", this::editSettings),
                 space,
                 finish,
                 button(translations.translate("action.cancel"), "constraint-cancel", () -> dismiss.run()));
@@ -491,20 +500,23 @@ final class SketchEditor extends BorderPane implements AutoCloseable {
         UiHelp.menu(menu, translations);
         var constraintBar = new FlowPane(4, 4, menu, auto);
         for (var type : Type.values()) {
-            if (type.dimension()) continue;
+            if (type.dimension() || type == Type.VERTICAL) continue;
+            String key = constraintToolKey(type);
+            String controlId = key.toLowerCase(Locale.ROOT);
             String label = type == Type.FIX
                     ? translations.translate("gui.fix_unfix")
-                    : translations.translate("constraint." + type.name());
+                    : translations.translate("constraint." + key);
+            String guidance = translations.translate("constraint.hint." + key);
             var item = new MenuItem(label);
-            item.setId("constraint-menu-" + type.name().toLowerCase(Locale.ROOT));
-            UiHelp.menuItem(item, translations.translate("constraint.hint." + type.name()));
+            item.setId("constraint-menu-" + controlId);
+            UiHelp.menuItem(item, guidance);
             item.setOnAction(e -> request(type));
             menu.getItems().add(item);
-            var action =
-                    button(symbol(type), "constraint-" + type.name().toLowerCase(Locale.ROOT), () -> request(type));
+            var action = button(
+                    type == AXIS_ALIGNMENT_TOOL ? "┼" : symbol(type), "constraint-" + controlId, () -> request(type));
             action.getStyleClass().add("constraint-icon");
             action.setAccessibleText(label);
-            UiHelp.describe(action, label + " · " + translations.translate("constraint.hint." + type.name()));
+            UiHelp.describe(action, label + " · " + guidance);
             constraintBar.getChildren().add(action);
         }
         hint.setWrapText(true);
@@ -735,7 +747,7 @@ final class SketchEditor extends BorderPane implements AutoCloseable {
                         label += " = " + dimensionLabel(value, controller.definition()) + "  "
                                 + translations.translate("sketch.referenceDimension");
                     } else if (value.type().dimension()) {
-                        label += " = " + number(value.values().getFirst());
+                        label += " = " + dimensionLabel(value, controller.definition());
                     }
                     setText(label);
                 }
@@ -759,14 +771,12 @@ final class SketchEditor extends BorderPane implements AutoCloseable {
                 String expression =
                         controller.parameters().binding(new ParameterSet.Target(featureId, "constraint:" + b.id()));
                 dimensionValue.setExpression(
-                        expression.isEmpty() ? number(dimensionValue(b, controller.definition())) : expression);
+                        expression.isEmpty()
+                                ? dimensionInputText(b.type(), dimensionValue(b, controller.definition()))
+                                : expression);
             }
             selectionChanged();
         });
-        showBadges.setSelected(true);
-        showBadges.setId("sketch-show-badges");
-        UiHelp.install(showBadges, translations);
-        showBadges.setOnAction(e -> draw());
         references.setMinWidth(0);
         HBox.setHgrow(references, Priority.ALWAYS);
         add.setMinWidth(Region.USE_PREF_SIZE);
@@ -799,8 +809,7 @@ final class SketchEditor extends BorderPane implements AutoCloseable {
         remove.managedProperty().bind(remove.visibleProperty());
         remove.disableProperty()
                 .bind(constraints.getSelectionModel().selectedItemProperty().isNull());
-        var constraintSection =
-                inspectorSection(sectionTitle("gui.constraints"), constraints, applyConstraint, remove, showBadges);
+        var constraintSection = inspectorSection(sectionTitle("gui.constraints"), constraints, applyConstraint, remove);
         var geometry = inspectorSection(
                 sectionTitle("formula.geometry"),
                 button(translations.translate("gui.edit_selected_text"), "sketch-edit-text", this::editText),
@@ -934,6 +943,7 @@ final class SketchEditor extends BorderPane implements AutoCloseable {
 
     private void showToolOptions() {
         toolOptions.getChildren().clear();
+        operationLengths.clear();
         boolean visible = tool == Draw.ADVANCED || tool == Draw.POLYGON;
         toolOptions.setVisible(visible);
         toolOptions.setManaged(visible);
@@ -1264,7 +1274,9 @@ final class SketchEditor extends BorderPane implements AutoCloseable {
         String expression = constraint
                 .map(c -> controller.parameters().binding(new ParameterSet.Target(featureId, "constraint:" + c.id())))
                 .orElse("");
-        return numeric(expression.isEmpty() ? Double.toString(currentValue) : expression, unit);
+        var field = numeric(Double.toString(currentValue), unit);
+        if (!expression.isEmpty()) field.setExpression(expression);
+        return field;
     }
 
     private TextEdit applyTextDimension(
@@ -1383,10 +1395,10 @@ final class SketchEditor extends BorderPane implements AutoCloseable {
         tool = Draw.SELECT;
         drawing.clear();
         snaps.clear();
-        activeConstraint = viewBasis.mapAxisConstraint(type);
-        hint.setText(translations.translate("constraint." + type.name())
-                + " · "
-                + translations.translate("constraint.hint." + type.name()));
+        activeConstraint = type;
+        String key = constraintToolKey(type);
+        hint.setText(
+                translations.translate("constraint." + key) + " · " + translations.translate("constraint.hint." + key));
         if (enough(activeConstraint)) apply(activeConstraint);
         draw();
     }
@@ -1395,8 +1407,7 @@ final class SketchEditor extends BorderPane implements AutoCloseable {
         int n = selection.size();
         return switch (type) {
             case FIX -> n == 1;
-            case HORIZONTAL, VERTICAL ->
-                n == 2 || (n == 1 && selection.getFirst().part() == Part.OBJECT);
+            case HORIZONTAL -> n == 2 || (n == 1 && selection.getFirst().part() == Part.OBJECT);
             case SYMMETRY -> n == 3;
             case POLYGON -> n >= 3;
             default -> n == 2;
@@ -1468,7 +1479,10 @@ final class SketchEditor extends BorderPane implements AutoCloseable {
                     return;
                 }
             }
-            var c = SketchConstraints.create(g, id("constraint"), type, refs, 0);
+            String constraintId = id("constraint");
+            var c = type == AXIS_ALIGNMENT_TOOL
+                    ? SketchConstraints.createAxisAlignment(g, constraintId, refs)
+                    : SketchConstraints.create(g, constraintId, type, refs, 0);
             activeConstraint = null;
             edit(g.add(c));
         } catch (RuntimeException failure) {
@@ -1498,7 +1512,7 @@ final class SketchEditor extends BorderPane implements AutoCloseable {
                     withReferences(controller.displayed(), selection), List.copyOf(selection), position);
             dimension.setValue(candidate.type());
             if (addReferenceDimension(candidate.type(), position)) return;
-            dimensionValue.setExpression(number(candidate.value()));
+            dimensionValue.setExpression(dimensionInputText(candidate.type(), candidate.value()));
             editDimensionValue(position);
         } catch (RuntimeException failure) {
             error.setText(translations.translate("gui.dimension_hint") + "\n" + failure.getMessage());
@@ -1517,8 +1531,7 @@ final class SketchEditor extends BorderPane implements AutoCloseable {
     private void editDimensionValue(Vec position) {
         closeDimensionEntry();
         dimensionEntryPosition = position;
-        var input = FormulaField.number(
-                dimensionValue.expression(), this::formulaParameters, this::dimensionUnit, translations);
+        var input = dimensionInput(dimensionValue.expression());
         input.setId("sketch-inline-dimension");
         input.setPrefColumnCount(14);
         input.setMinWidth(200);
@@ -1596,7 +1609,7 @@ final class SketchEditor extends BorderPane implements AutoCloseable {
 
     private void driveDimension(SketchGeometry g, Constraint chosen, Type type) {
         String expression = dimensionValue.expression().strip();
-        double value = controller.parameters().value(expression, FeatureDimensions.unit(type));
+        double value = dimensionValue.value();
         String id = chosen != null ? chosen.id() : id("dimension");
         SketchGeometry next;
         if (chosen != null) {
@@ -1616,9 +1629,7 @@ final class SketchEditor extends BorderPane implements AutoCloseable {
                 .parameters()
                 .bind(
                         new ParameterSet.Target(featureId, "constraint:" + id),
-                        expression.matches("[+-]?(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)(?:[eE][+-]?[0-9]+)?")
-                                ? ""
-                                : expression);
+                        Expressions.isNumber(expression) ? "" : expression);
         parameters.validate();
         error.setText("");
         dimensionValue.getStyleClass().remove("invalid");
@@ -1629,15 +1640,16 @@ final class SketchEditor extends BorderPane implements AutoCloseable {
         var chosen = constraints.getSelectionModel().getSelectedItem();
         boolean readOnly = chosen != null && SketchConstraints.referenceDimension(chosen);
         if (readOnly) {
-            dimensionValue.setExpression(number(SketchConstraints.measuredValue(controller.definition(), chosen)));
+            dimensionValue.setExpression(dimensionInputText(
+                    chosen.type(), SketchConstraints.measuredValue(controller.definition(), chosen)));
         } else if (chosen == null && fixedSelection()) {
             readOnly = true;
             try {
                 var g = withReferences(controller.displayed(), selection);
                 var type = dimension.getValue();
                 var refs = SketchDimensions.drivingReferences(g, List.copyOf(selection), type);
-                dimensionValue.setExpression(
-                        number(SketchConstraints.measuredValue(g, new Constraint("preview", type, refs, List.of()))));
+                dimensionValue.setExpression(dimensionInputText(
+                        type, SketchConstraints.measuredValue(g, new Constraint("preview", type, refs, List.of()))));
             } catch (IllegalArgumentException invalidSelection) {
                 dimensionValue.setExpression("");
             }
@@ -1770,6 +1782,7 @@ final class SketchEditor extends BorderPane implements AutoCloseable {
 
     private FormulaField operationField(String label, String initial, ParameterUnit unit) {
         var field = numeric(initial, unit);
+        if (unit == ParameterUnit.MM) operationLengths.add(field);
         field.setId("sketch-operation-" + label.substring(label.lastIndexOf('.') + 1));
         option(translations.translate(label), field);
         return field;
@@ -2236,7 +2249,7 @@ final class SketchEditor extends BorderPane implements AutoCloseable {
         dimensionHits.clear();
         drawEntities(graphics, g);
         drawDimensionPreview(g);
-        drawBadges(graphics, g);
+        drawAnnotations(graphics, g);
         drawSelectionOverlay(graphics);
         drawToolPreview(graphics);
         var selectedText = selectedTextAnchor(g);
@@ -2339,7 +2352,50 @@ final class SketchEditor extends BorderPane implements AutoCloseable {
     }
 
     private FormulaField numeric(String text, ParameterUnit unit) {
+        if (unit == ParameterUnit.MM) {
+            String displayed = settings.lengthUnit() == ParameterUnit.MM
+                    ? text
+                    : Double.toString(settings.displayLength(Double.parseDouble(text)));
+            return FormulaField.number(displayed, this::formulaParameters, () -> settings.lengthUnit(), translations)
+                    .useCanonicalLengthFormulas();
+        }
         return FormulaField.number(text, this::formulaParameters, unit, translations);
+    }
+
+    private FormulaField dimensionInput(String expression) {
+        return FormulaField.number(expression, this::formulaParameters, this::dimensionUnit, translations)
+                .useCanonicalLengthFormulas();
+    }
+
+    private void editSettings() {
+        settings.edit(getScene().getWindow(), translations).ifPresent(next -> {
+            if (next.lengthUnit() != settings.lengthUnit()) {
+                var fields = new ArrayList<>(List.of(toolRadius, textHeight, pointX, pointY));
+                fields.addAll(operationLengths);
+                if (dimensionUnit() == settings.lengthUnit()) {
+                    fields.add(dimensionValue);
+                    if (dimensionEntry != null) {
+                        fields.add((FormulaField) dimensionEntry.getChildren().getFirst());
+                    }
+                }
+                var previous = settings;
+                var expressions = fields.stream()
+                        .map(field -> previous.redisplay(field.expression(), next))
+                        .toList();
+                settings = next;
+                for (int i = 0; i < fields.size(); i++) {
+                    var field = fields.get(i);
+                    field.setExpression(expressions.get(i));
+                    field.refreshFormula();
+                }
+                pointerNumber.setMaximumFractionDigits(next.lengthUnit() == ParameterUnit.MM ? 2 : 6);
+                closeSizeEntry();
+                constraints.refresh();
+            } else {
+                settings = next;
+            }
+            draw();
+        });
     }
 
     private CheckBox mirrorOption(String axis, boolean edit, boolean selectedValue) {
@@ -2373,7 +2429,13 @@ final class SketchEditor extends BorderPane implements AutoCloseable {
     private ParameterUnit dimensionUnit() {
         var selected = constraints.getSelectionModel().getSelectedItem();
         var type = selected != null && selected.type().dimension() ? selected.type() : dimension.getValue();
-        return type == null ? ParameterUnit.MM : FeatureDimensions.unit(type);
+        var modelUnit = type == null ? ParameterUnit.MM : FeatureDimensions.unit(type);
+        return modelUnit == ParameterUnit.MM ? settings.lengthUnit() : modelUnit;
+    }
+
+    private String dimensionInputText(Type type, double modelValue) {
+        return number(
+                FeatureDimensions.unit(type) == ParameterUnit.MM ? settings.displayLength(modelValue) : modelValue);
     }
 
     private String textExpression(Entity entity, String property, String fallback) {
@@ -2483,6 +2545,7 @@ final class SketchEditor extends BorderPane implements AutoCloseable {
                 drawing.getFirst(),
                 cursor,
                 sizeShape(),
+                settings,
                 translations,
                 point -> {
                     cursor = point;
@@ -3027,7 +3090,9 @@ final class SketchEditor extends BorderPane implements AutoCloseable {
 
     private void drawDimensionPreview(SketchGeometry g) {
         positionDimensionEntry();
-        if (dimensionEntry != null && constraints.getSelectionModel().getSelectedItem() == null) {
+        if (settings.showDimensions()
+                && dimensionEntry != null
+                && constraints.getSelectionModel().getSelectedItem() == null) {
             try {
                 g = withReferences(g, selection);
                 var measurement = SketchDimensions.measure(g, List.copyOf(selection), dimensionEntryPosition);
@@ -3044,18 +3109,19 @@ final class SketchEditor extends BorderPane implements AutoCloseable {
         }
     }
 
-    private void drawBadges(GraphicsContext graphics, SketchGeometry g) {
+    private void drawAnnotations(GraphicsContext graphics, SketchGeometry g) {
         badges.clear();
-        if (showBadges.isSelected()) {
+        if (settings.showConstraints() || settings.showDimensions()) {
             graphics.setFont(Font.font(11));
             int index = 0;
             for (var c : g.constraints()) {
                 if (c.refs().isEmpty() || SketchCopies.linked(c)) continue;
                 try {
                     if (c.type().dimension()) {
-                        drawDimension(c, g);
+                        if (settings.showDimensions()) drawDimension(c, g);
                         continue;
                     }
+                    if (!settings.showConstraints()) continue;
                     var ref = c.refs().getFirst();
                     var p = ref.part() == Part.OBJECT ? g.entity(ref.entityId()).at(0.5) : g.point(ref);
                     var offset = viewBasis.screenOffset(14 + (index % 3) * 18, 14 + (index / 3 % 2) * 18);
@@ -3150,14 +3216,16 @@ final class SketchEditor extends BorderPane implements AutoCloseable {
 
     private String lengthInstruction(String label) {
         return translations.translate(label) + " · "
-                + pointerNumber.format(drawing.getFirst().distance(cursor)) + " mm";
+                + pointerNumber.format(settings.displayLength(drawing.getFirst().distance(cursor)))
+                + " " + settings.lengthUnit();
     }
 
     private String rectangleInstruction(boolean first) {
         if (first) return translations.translate("pointer.corner");
         var delta = cursor.minus(drawing.getFirst());
-        return translations.translate("gui.choose_opposite_corner") + " · " + pointerNumber.format(Math.abs(delta.x()))
-                + " × " + pointerNumber.format(Math.abs(delta.y())) + " mm";
+        return translations.translate("gui.choose_opposite_corner") + " · "
+                + pointerNumber.format(settings.displayLength(Math.abs(delta.x()))) + " × "
+                + pointerNumber.format(settings.displayLength(Math.abs(delta.y()))) + " " + settings.lengthUnit();
     }
 
     private String advancedInstruction(boolean first) {
@@ -3248,10 +3316,15 @@ final class SketchEditor extends BorderPane implements AutoCloseable {
             default -> "";
         };
         String expression = controller.parameters().binding(new ParameterSet.Target(featureId, "constraint:" + c.id()));
-        String text = (expression.isEmpty() ? "" : "fx: ")
-                + prefix
-                + String.format(Locale.ROOT, "%.2f", dimensionValue(c, g))
-                + (c.type() == Type.ANGLE ? "°" : "");
+        var unit = FeatureDimensions.unit(c.type());
+        double value = dimensionValue(c, g);
+        String quantity;
+        if (unit == ParameterUnit.MM) {
+            quantity = pointerNumber.format(settings.displayLength(value)) + " " + settings.lengthUnit();
+        } else {
+            quantity = String.format(Locale.ROOT, "%.2f", value) + (unit == ParameterUnit.DEG ? "°" : "");
+        }
+        String text = (expression.isEmpty() ? "" : "fx: ") + prefix + quantity;
         return SketchConstraints.referenceDimension(c) ? "(" + text + ")" : text;
     }
 

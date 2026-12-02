@@ -23,6 +23,7 @@ final class SketchSizeEntry extends HBox {
     private final Vec anchor;
     private final Vec direction;
     private final double rectangleFactor;
+    private final SketchSettings settings;
 
     private boolean firstEdited;
     private boolean secondEdited;
@@ -61,9 +62,9 @@ final class SketchSizeEntry extends HBox {
         return Math.toDegrees(Math.atan2(direction.y(), direction.x()));
     }
 
-    private static double readValue(TextField field, boolean validate, double minimum) {
+    private static double readValue(TextField field, boolean validate, double minimum, double scale) {
         try {
-            double value = DecimalInput.parse(field.getText());
+            double value = DecimalInput.parse(field.getText()) * scale;
             if (Double.isFinite(value) && value >= minimum) return value;
         } catch (NumberFormatException invalid) {
             // Select the invalid entry so the next keystroke replaces it.
@@ -81,12 +82,14 @@ final class SketchSizeEntry extends HBox {
             Vec anchor,
             Vec pointer,
             Shape shape,
+            SketchSettings settings,
             TranslationService translations,
             Consumer<Vec> preview,
             BiConsumer<Vec, Dimensions> finish) {
         super(5);
         this.anchor = anchor;
         this.shape = shape;
+        this.settings = settings;
         direction = pointer.minus(anchor);
         rectangleFactor = shape == Shape.CENTER_RECTANGLE ? 2 : 1;
         setId("sketch-size-entry");
@@ -94,25 +97,26 @@ final class SketchSizeEntry extends HBox {
         setManaged(false);
         switch (shape) {
             case LINE -> {
-                first = field("length", translations.translate("constraint.LENGTH"), direction.length());
-                getChildren().add(new Label("mm"));
+                first = lengthField("length", translations.translate("constraint.LENGTH"), direction.length());
+                getChildren().add(new Label(settings.lengthUnit().toString()));
                 second = field("angle", translations.translate("constraint.ANGLE"), angleDegrees(direction));
             }
             case CIRCLE -> {
-                first = field("radius", translations.translate("gui.radius"), direction.length());
+                first = lengthField("radius", translations.translate("gui.radius"), direction.length());
                 second = null;
             }
             case RECTANGLE, CENTER_RECTANGLE -> {
-                first = field(
+                first = lengthField(
                         "width", translations.translate("dimension.width"), Math.abs(direction.x()) * rectangleFactor);
-                second = field(
+                second = lengthField(
                         "height",
                         translations.translate("dimension.height"),
                         Math.abs(direction.y()) * rectangleFactor);
             }
             default -> throw new IllegalArgumentException("Unsupported sketch shape: " + shape);
         }
-        getChildren().add(new Label(shape == Shape.LINE ? "°" : "mm"));
+        getChildren()
+                .add(new Label(shape == Shape.LINE ? "°" : settings.lengthUnit().toString()));
         javafx.beans.InvalidationListener changed = ignored -> submit(false, (point, sizes) -> preview.accept(point));
         first.textProperty().addListener(ignored -> firstEdited = true);
         if (second != null) second.textProperty().addListener(ignored -> secondEdited = true);
@@ -130,11 +134,12 @@ final class SketchSizeEntry extends HBox {
     }
 
     private void submit(boolean validate, BiConsumer<Vec, Dimensions> accept) {
-        double size = readValue(first, validate, 1e-6);
+        double millimetersPerUnit = settings.modelLength(1);
+        double size = readValue(first, validate, 1e-6, millimetersPerUnit);
         if (!Double.isFinite(size)) return;
         Double firstValue = firstEdited || !secondEdited ? size : null;
         if (shape == Shape.LINE) {
-            double degrees = readValue(second, validate, Double.NEGATIVE_INFINITY);
+            double degrees = readValue(second, validate, Double.NEGATIVE_INFINITY, 1);
             if (Double.isFinite(degrees)) {
                 double radians = Math.toRadians(degrees % 360);
                 accept.accept(
@@ -145,7 +150,7 @@ final class SketchSizeEntry extends HBox {
             var axis = direction.length() > 0 ? direction.unit() : new Vec(1, 0);
             accept.accept(anchor.plus(axis.times(size)), new Dimensions(shape, size, null));
         } else {
-            double h = readValue(second, validate, 1e-6);
+            double h = readValue(second, validate, 1e-6, millimetersPerUnit);
             if (Double.isFinite(h)) {
                 accept.accept(
                         anchor.plus(new Vec(
@@ -154,6 +159,10 @@ final class SketchSizeEntry extends HBox {
                         new Dimensions(shape, firstValue, secondEdited ? h : null));
             }
         }
+    }
+
+    private TextField lengthField(String id, String caption, double millimeters) {
+        return field(id, caption, settings.displayLength(millimeters));
     }
 
     private TextField field(String id, String caption, double value) {

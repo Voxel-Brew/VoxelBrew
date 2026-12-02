@@ -180,7 +180,7 @@ test("published candidate uses tested commit, patch bump and version-preserving 
   assert.equal(publisher.remote("refs/heads/release/0.1.x"), m.next);
   assert.equal(publisher.remote("refs/heads/master"), preparation.next);
   assert.equal(publisher.git("rev-parse", "v0.1.0^{commit}"), m.release);
-  assert.throws(() => publisher.publish(m, f.assets), /advanced/);
+  assert.throws(() => publisher.publish(m, f.assets), /Tag or release already exists/);
   const head = publisher.mergeBack("release/0.1.x", m.next);
   assert.equal(head, "mb2m/release/0.1.x");
   const commit = publisher.fetch(head);
@@ -203,6 +203,75 @@ test("published candidate uses tested commit, patch bump and version-preserving 
   assert.equal(publisher.fetch(head), update);
   publisher.git("push", "origin", `${update}:refs/heads/master`);
   assert.equal(publisher.mergeBack("release/0.1.x", patch), false);
+});
+test("release keeps the tested tag and advances the latest branch tree after concurrent pushes", (t) => {
+  const f = fixture(t);
+  const { branch } = f.r.prepare("refs/heads/master", f.base);
+  const ref = `refs/heads/${branch}`;
+  const developer = clone(f, "developer");
+  developer.git("checkout", "--detach", f.base);
+  const advance = (file, contents) => {
+    fs.writeFileSync(path.join(developer.cwd, file), contents);
+    developer.git("add", file);
+    developer.git("commit", "-m", `Update ${file}`);
+    developer.git("push", "origin", `HEAD:${ref}`);
+    return developer.git("rev-parse", "HEAD");
+  };
+  advance("model.txt", "changed before candidate creation\n");
+  const m = f.r.candidate(branch, f.base, f.plan);
+  const publisher = clone(f, "publisher");
+  publisher.load(f.plan, f.base, branch);
+  assets(f.assets, m);
+
+  advance("model.txt", "changed while building\n");
+  const updatedProperties = "setting=false\nprojectVersion=0.1.0-SNAPSHOT\n\n";
+  let latest;
+  const run = publisher.run.bind(publisher);
+  publisher.run = (command, args, options) => {
+    if (command !== "gh") return run(command, args, options);
+    if (args[1] === "upload") advance("gradle.properties", updatedProperties);
+    return "";
+  };
+  const push = publisher.push.bind(publisher);
+  publisher.push = (updates) => {
+    if (!latest) latest = advance("late.txt", "changed during publication\n");
+    push(updates);
+  };
+
+  publisher.publish(m, f.assets);
+
+  const publishedTip = publisher.fetch(branch);
+  assert.equal(publisher.remote(`refs/tags/${m.tag}`), m.tagObject);
+  assert.equal(publisher.git("rev-parse", `${m.tag}^{commit}`), m.release);
+  assert.equal(publisher.git("rev-parse", "HEAD"), m.release);
+  assert.equal(publisher.git("show", `${m.release}:model.txt`), "initial model");
+  assert.deepEqual(publisher.git("show", "-s", "--format=%P", publishedTip).split(" "), [
+    latest,
+    m.next,
+  ]);
+  assert.equal(publisher.git("diff", "--name-only", latest, publishedTip), "gradle.properties");
+  assert.equal(
+    publisher.gitWithOptions(["show", `${publishedTip}:gradle.properties`], { trim: false }),
+    "setting=false\nprojectVersion=0.1.1-SNAPSHOT\n\n",
+  );
+  assert.equal(publisher.mergeBack(branch, m.next), `mb2m/${branch}`);
+});
+test("publication rejects a different branch version before creating a draft", (t) => {
+  const f = fixture(t);
+  const { branch } = f.r.prepare("refs/heads/master", f.base);
+  const m = f.r.candidate(branch, f.base, f.plan);
+  const publisher = clone(f, "publisher");
+  publisher.load(f.plan, f.base, branch);
+  f.r.git("checkout", "--detach", f.base);
+  const changed = f.r.commit("0.1.1-SNAPSHOT", "Change snapshot version");
+  f.r.git("push", "origin", `${changed}:refs/heads/${branch}`);
+  const run = publisher.run.bind(publisher);
+  publisher.run = (command, args, options) => {
+    assert.notEqual(command, "gh");
+    return run(command, args, options);
+  };
+  assert.throws(() => publisher.publish(m, f.assets), /Release branch version changed/);
+  assert.equal(publisher.remote(`refs/tags/${m.tag}`), "");
 });
 test("failed asset upload leaves tag and release branch unchanged", (t) => {
   const f = fixture(t);

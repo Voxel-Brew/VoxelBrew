@@ -7,6 +7,7 @@ import dev.voxelbrew.api.model.printing.*;
 import dev.voxelbrew.api.model.vui.*;
 import dev.voxelbrew.api.printer.*;
 import dev.voxelbrew.api.printer.driver.*;
+import dev.voxelbrew.printer.internal.FilamentRouting;
 import java.io.*;
 import java.nio.file.*;
 import java.util.*;
@@ -43,6 +44,10 @@ class DeviceCommandsTest {
     }
 
     int run(String... args) {
+        return runWithDriver(null, args);
+    }
+
+    int runWithDriver(Driver selectedDriver, String... args) {
         var root = new CommandLine(CommandLine.Model.CommandSpec.create().name("test"));
         var store = new PrinterStore() {
             @Override
@@ -61,7 +66,7 @@ class DeviceCommandsTest {
                 saved.removeIf(p -> p.id().equals(id));
             }
         };
-        var driver = new Driver() {
+        var fallbackDriver = new Driver() {
             @Override
             public String id() {
                 return "external";
@@ -106,6 +111,7 @@ class DeviceCommandsTest {
                 };
             }
         };
+        var driver = selectedDriver == null ? fallbackDriver : selectedDriver;
         var catalog = new PrinterProfileCatalog() {
             @Override
             public Path directory() {
@@ -158,18 +164,24 @@ class DeviceCommandsTest {
                         file -> {
                             var doc = CadDocument.empty();
                             var lines = List.of("G1 X1");
+                            var artifact = PrintTarget.attach(
+                                    null,
+                                    lines,
+                                    doc.printSetup()
+                                            .withPrintTarget(
+                                                    saved.isEmpty()
+                                                            ? "id"
+                                                            : saved.getFirst().id()));
+                            var metadata = new HashMap<>(artifact.metadata());
+                            metadata.put("filament.1.type", "PETG");
                             return doc.withGcode(Map.of("plate-1", lines))
                                     .withPrintArtifacts(Map.of(
                                             "plate-1",
-                                            PrintTarget.attach(
-                                                    null,
-                                                    lines,
-                                                    doc.printSetup()
-                                                            .withPrintTarget(
-                                                                    saved.isEmpty()
-                                                                            ? "id"
-                                                                            : saved.getFirst()
-                                                                                    .id()))));
+                                            new PrintArtifact(
+                                                    artifact.format(),
+                                                    artifact.base64(),
+                                                    artifact.sha256(),
+                                                    metadata)));
                         },
                         (d, file, overwrite) -> {},
                         catalog)
@@ -215,6 +227,66 @@ class DeviceCommandsTest {
         assertThat(statusCalls).isEqualTo(1);
         assertThat(run("printer", "print", "unused.vxb", "--device", "Renamed")).isEqualTo(1);
         assertThat(output).contains("Rejected by driver");
+    }
+
+    @Test
+    void listsEvenOneFilamentAndSubmitsOnlyAnAvailableExplicitSelection() {
+        saved.add(new Printer("id", "Lab", "routing", new DriverConfiguration(Map.of()), profile()));
+        var tray = new FilamentRouting.Source(FilamentRouting.Kind.AMS, 0, 2, "PETG", "#DB6B46");
+        var spool = new FilamentRouting.Source(FilamentRouting.Kind.EXTERNAL, 0, 0, "PLA", "#123456");
+        var sources = new ArrayList<>(List.of(tray));
+        var submitted = new ArrayList<FilamentRouting.Source>();
+        var driver = new FilamentRouting() {
+            @Override
+            public String id() {
+                return "routing";
+            }
+
+            @Override
+            public String name() {
+                return id();
+            }
+
+            @Override
+            public DriverGui gui() {
+                throw new UnsupportedOperationException();
+            }
+
+            @Override
+            public DriverStatus readPrinterStatus(DriverConfiguration configuration) {
+                throw new AssertionError("Should not request status for discovery or routing");
+            }
+
+            @Override
+            public List<Source> readFilamentSources(DriverConfiguration configuration) {
+                return List.copyOf(sources);
+            }
+
+            @Override
+            public PrintResult print(DriverConfiguration configuration, PrintArtifact artifact) {
+                throw new AssertionError("Explicit selection must use routed submission");
+            }
+
+            @Override
+            public PrintResult print(DriverConfiguration configuration, PrintArtifact artifact, Source source) {
+                submitted.add(source);
+                return PrintResult.Success.SUCCESS;
+            }
+        };
+        assertThat(runWithDriver(driver, "printer", "filaments", "--device", "Lab"))
+                .isZero();
+        assertThat(output.lines()).containsExactly("SOURCE\tMATERIAL\tCOLOR", "ams-1-3\tPETG\t#DB6B46");
+        assertThat(runWithDriver(driver, "printer", "print", "unused.vxb", "--device", "Lab", "--filament", "ams-1-1"))
+                .isEqualTo(1);
+        assertThat(output).contains("ams-1-1", "printer filaments");
+        sources.add(spool);
+        assertThat(runWithDriver(driver, "printer", "print", "unused.vxb", "--device", "Lab", "--filament", "external"))
+                .isEqualTo(1);
+        assertThat(output).contains("is PLA", "sliced for PETG");
+        assertThat(submitted).isEmpty();
+        assertThat(runWithDriver(driver, "printer", "print", "unused.vxb", "--device", "Lab", "--filament", "ams-1-3"))
+                .isZero();
+        assertThat(submitted).containsExactly(tray);
     }
 
     @Test

@@ -144,18 +144,25 @@ class Release {
     this.cwd = cwd;
     this.repo = repo;
   }
-  run(command, args, options = {}) {
-    return (
+  run(command, args, { trim = true, ...options } = {}) {
+    const output =
       execFileSync(command, args, {
         cwd: this.cwd,
         encoding: "utf8",
         stdio: ["pipe", "pipe", "pipe"],
         ...options,
-      }) || ""
-    ).trim();
+      }) || "";
+    return trim ? output.trim() : output;
   }
   git(...args) {
-    return this.run("git", ["-c", `safe.directory=${this.cwd.replaceAll("\\", "/")}`, ...args]);
+    return this.gitWithOptions(args);
+  }
+  gitWithOptions(args, options) {
+    return this.run(
+      "git",
+      ["-c", `safe.directory=${this.cwd.replaceAll("\\", "/")}`, ...args],
+      options,
+    );
   }
   read() {
     return fs.readFileSync(path.join(this.cwd, "gradle.properties"), "utf8");
@@ -238,9 +245,10 @@ class Release {
   candidate(branch, selected, directory, rehearsal = false) {
     this.clean();
     check(/^[a-f0-9]{40}$/.test(selected), "Expected a full source SHA.");
-    check(this.fetch(branch) === selected, "Selected branch advanced; dispatch the release again.");
+    const tip = this.fetch(branch);
+    const source = version(this.git("show", `${selected}:gradle.properties`));
+    this.checkReleaseTip(selected, tip, source.value);
     this.git("checkout", "--detach", selected);
-    const source = version(this.read());
     const releaseBranch =
       rehearsal && branch === "master" ? `release/${source.major}.${source.minor}.x` : branch;
     const v = releaseVersion(releaseBranch, this.read()),
@@ -341,6 +349,69 @@ class Release {
     this.git("checkout", "--detach", m.release);
     return m;
   }
+  checkReleaseTip(base, tip, expectedVersion) {
+    try {
+      this.git("merge-base", "--is-ancestor", base, tip);
+    } catch (error) {
+      if (error.status !== 1) throw error;
+      throw new Error("Release branch no longer contains the selected commit.");
+    }
+    check(
+      version(this.git("show", `${tip}:gradle.properties`)).value === expectedVersion,
+      "Release branch version changed; dispatch a release for the current version.",
+    );
+  }
+  nextOnTip(m, tip) {
+    if (tip === m.base) return m.next;
+
+    // The candidate's only changes set the version. Keep the live tree and record both parents.
+    const directory = fs.mkdtempSync(
+      path.join(require("node:os").tmpdir(), "voxelbrew-release-index-"),
+    );
+    try {
+      const env = { ...process.env, GIT_INDEX_FILE: path.join(directory, "index") };
+      const properties = this.gitWithOptions(["show", `${tip}:gradle.properties`], { trim: false });
+      const blob = this.gitWithOptions(["hash-object", "-w", "--stdin"], {
+        input: replaceVersion(properties, m.nextVersion),
+      });
+      const mode = this.git("ls-tree", tip, "--", "gradle.properties").split(" ")[0];
+      this.gitWithOptions(["read-tree", tip], { env });
+      this.gitWithOptions(["update-index", "--cacheinfo", mode, blob, "gradle.properties"], {
+        env,
+      });
+      const tree = this.gitWithOptions(["write-tree"], { env });
+      return this.git(
+        "commit-tree",
+        tree,
+        "-p",
+        tip,
+        "-p",
+        m.next,
+        "-m",
+        `Begin ${m.nextVersion} development`,
+      );
+    } finally {
+      cleanupTemporaryDirectory(directory);
+    }
+  }
+  publishRefs(m) {
+    const branchRef = `refs/heads/${m.branch}`;
+    const tagRef = `refs/tags/${m.tag}`;
+    for (let attempt = 1; ; attempt++) {
+      const tip = this.fetch(m.branch);
+      this.checkReleaseTip(m.base, tip, `${m.version}-SNAPSHOT`);
+      const next = this.nextOnTip(m, tip);
+      try {
+        this.push([
+          { ref: branchRef, expected: tip, commit: next },
+          { ref: tagRef, expected: "", commit: m.tagObject },
+        ]);
+        return;
+      } catch (error) {
+        if (attempt === 5 || this.remote(tagRef) || this.remote(branchRef) === tip) throw error;
+      }
+    }
+  }
   publish(m, directory) {
     check(!m.rehearsal && m.sourceBranch === m.branch, "A rehearsal cannot publish.");
     check(
@@ -349,13 +420,10 @@ class Release {
     );
     this.clean();
     check(
-      this.remote(`refs/heads/${m.branch}`) === m.base,
-      "Release branch advanced during the build; discard this candidate.",
-    );
-    check(
       !this.remote(`refs/tags/${m.tag}`) && !this.releases().some((r) => r.tag_name === m.tag),
       "Tag or release already exists; follow recovery instructions.",
     );
+    this.checkReleaseTip(m.base, this.fetch(m.branch), `${m.version}-SNAPSHOT`);
     const files = manifest(directory, m);
     const notes =
       `VoxelBrew ${m.version}\n\nSource: ${m.release} (base ${m.base}).\n\n` +
@@ -390,10 +458,7 @@ class Release {
       this.repo,
       ...files.map((file) => path.join(directory, file)),
     ]);
-    this.push([
-      { ref: `refs/heads/${m.branch}`, expected: m.base, commit: m.next },
-      { ref: `refs/tags/${m.tag}`, expected: "", commit: m.tagObject },
-    ]);
+    this.publishRefs(m);
     this.run("gh", [
       "release",
       "edit",

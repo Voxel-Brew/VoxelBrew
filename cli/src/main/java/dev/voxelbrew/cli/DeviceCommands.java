@@ -7,6 +7,7 @@ import dev.voxelbrew.api.printer.*;
 import dev.voxelbrew.api.printer.driver.*;
 import dev.voxelbrew.importer.DocumentSource;
 import dev.voxelbrew.printer.ProfileHardware;
+import dev.voxelbrew.printer.internal.FilamentRouting;
 import java.nio.file.*;
 import java.util.*;
 import picocli.CommandLine;
@@ -49,10 +50,69 @@ final class DeviceCommands {
     }
 
     static Driver.PrintResult submitArtifact(Driver driver, Printer printer, PrintArtifact artifact) throws Exception {
+        return submitArtifact(driver, printer, artifact, null);
+    }
+
+    private static Driver.PrintResult submitArtifact(
+            Driver driver, Printer printer, PrintArtifact artifact, String filamentId) throws Exception {
         var errors = printer.validateArtifact(artifact);
         if (!errors.isEmpty()) return new Driver.PrintResult.Failure(errors);
         synchronized (operationLock(printer)) {
+            if (filamentId != null) {
+                if (!FilamentRouting.canRoute(artifact)) {
+                    throw new IllegalArgumentException("--filament requires a single-filament job sliced for tool 0");
+                }
+                var routing = filamentRouting(driver);
+                var config = printer.driverConfiguration();
+                var source = routing.readFilamentSources(config).stream()
+                        .filter(candidate -> filamentId(candidate).equals(filamentId))
+                        .findFirst()
+                        .orElseThrow(() -> new IllegalArgumentException("Filament source '" + filamentId
+                                + "' is unavailable. Run printer filaments to list sources."));
+                String required = FilamentRouting.requiredMaterial(artifact);
+                if (!FilamentRouting.matchesMaterial(required, source)) {
+                    throw new IllegalArgumentException("Filament source '" + filamentId + "' is " + source.material()
+                            + ". This job was sliced for " + required + ".");
+                }
+                return routing.print(config, artifact, source);
+            }
             return driver.print(printer.driverConfiguration(), artifact);
+        }
+    }
+
+    private static FilamentRouting filamentRouting(Driver driver) {
+        if (driver instanceof FilamentRouting routing) return routing;
+        throw new IllegalArgumentException("Printer driver '" + driver.id() + "' does not support filament selection");
+    }
+
+    private static String filamentId(FilamentRouting.Source source) {
+        return switch (source.kind()) {
+            case EXTRUDER -> "extruder";
+            case EXTERNAL -> "external";
+            case AMS ->
+                source.unit() >= 128
+                        ? "ams-ht-" + (source.unit() - 127)
+                        : "ams-" + (source.unit() + 1) + "-" + (source.slot() + 1);
+            case TOOLHEAD -> "toolhead-" + source.slot();
+            case MMU -> "mmu-" + source.slot();
+        };
+    }
+
+    private static String filamentDetail(String detail) {
+        return detail.isBlank() ? "Unknown" : detail.replaceAll("[\\p{Cntrl}]", " ");
+    }
+
+    private static void listFilaments(CommandSpec spec, Driver driver, Printer printer) throws Exception {
+        List<FilamentRouting.Source> sources;
+        synchronized (operationLock(printer)) {
+            sources = filamentRouting(driver).readFilamentSources(printer.driverConfiguration());
+        }
+        var out = spec.commandLine().getOut();
+        out.println("SOURCE\tMATERIAL\tCOLOR");
+        for (var source : sources) {
+            out.printf(
+                    "%s\t%s\t%s%n",
+                    filamentId(source), filamentDetail(source.material()), filamentDetail(source.color()));
         }
     }
 
@@ -132,11 +192,14 @@ final class DeviceCommands {
                         "Driver setting key=path; UTF-8 file (repeatable)");
             }
         }
-        for (String action : List.of("status", "print")) {
+        for (String action : List.of("status", "filaments", "print")) {
             boolean send = action.equals("print");
             var spec = command(root, "printer " + action, s -> control(s, action), send);
             option(spec, "--device", String.class, true, null, "Saved printer name");
-            if (send) option(spec, "--plate", String.class, false, null, "Plate ID; defaults to active plate");
+            if (send) {
+                option(spec, "--plate", String.class, false, null, "Plate ID; defaults to active plate");
+                option(spec, "--filament", String.class, false, null, "Source ID from printer filaments");
+            }
             if (action.equals("status")) {
                 option(spec, "--watch", boolean.class, false, "false", "Poll status until interrupted");
             }
@@ -244,12 +307,14 @@ final class DeviceCommands {
                 var document = documents.load(file);
                 String plate = fallback(s, "--plate", document.printSetup().activePlateId());
                 var artifact = document.printArtifacts().get(plate);
-                var result = submitArtifact(driver, device, artifact);
+                var result = submitArtifact(driver, device, artifact, value(s, "--filament"));
                 if (result instanceof Driver.PrintResult.Failure failure) {
                     failure.messages().forEach(s.commandLine().getErr()::println);
                     return 1;
                 }
                 s.commandLine().getOut().println("Print start submitted");
+            } else if (action.equals("filaments")) {
+                listFilaments(s, driver, device);
             } else {
                 do {
                     var status = readStatus(driver, device);

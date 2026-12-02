@@ -52,6 +52,7 @@ final class FormulaField extends TextField {
     private java.util.function.Consumer<ParameterUnit> unitSelection;
 
     private Double dragStep;
+    private boolean canonicalLengthFormulas;
 
     @RequiredArgsConstructor
     enum ExpressionType {
@@ -162,7 +163,7 @@ final class FormulaField extends TextField {
         if (unit == null && !Expressions.isFormula(text)) return text;
         String normalized = DecimalInput.expression(text);
         if (enteredUnit != null
-                && enteredUnit != unit.get()
+                && (enteredUnit != unit.get() || canonicalLengthFormulas && isNonCanonicalLength(enteredUnit))
                 && declaredAtEntry == unit.get()
                 && Expressions.isNumber(normalized)) {
             return normalized.strip() + " " + enteredUnit;
@@ -196,10 +197,26 @@ final class FormulaField extends TextField {
         setAccessibleHelp(translations.translate(unit == null ? "formula.textSyntax" : "formula.numberSyntax"));
     }
 
+    FormulaField useCanonicalLengthFormulas() {
+        canonicalLengthFormulas = true;
+        refreshFormula();
+        return this;
+    }
+
+    private boolean isNonCanonicalLength(ParameterUnit selected) {
+        return selected != ParameterUnit.MM && selected.canonicalUnit().equals(Measurements.MILLIMETRE);
+    }
+
     double value() {
         if (unit == null) throw new IllegalStateException("This is a text field");
         var selected = Objects.requireNonNull(unit.get());
-        double result = parameters.get().value(expression(), selected);
+        String expression = expression();
+        // A stored sketch formula is always evaluated against the model's declared unit.
+        var evaluationUnit =
+                canonicalLengthFormulas && isNonCanonicalLength(selected) && !Expressions.isNumber(expression)
+                        ? ParameterUnit.MM
+                        : selected;
+        double result = parameters.get().value(expression, evaluationUnit);
         double displayed = selected.displayValue(Measurements.quantity(result, selected.canonicalUnit()));
         if (!bounds.get().accepts(displayed)) {
             throw new IllegalArgumentException(

@@ -653,6 +653,7 @@ public final class Workbench extends BorderPane implements AutoCloseable {
         this.recentFiles = recentFiles;
         this.viewport = new Viewport(translations);
         this.viewport.setRendering(rendering.load());
+        this.viewport.showDrawingDimensions(rendering.loadDimensions());
         this.updates = updates;
         this.about = about;
         this.resources = resources;
@@ -1025,9 +1026,7 @@ public final class Workbench extends BorderPane implements AutoCloseable {
                         "▣",
                         tab.disableProperty(),
                         workspaces.getSelectionModel().selectedItemProperty().isEqualTo(tab),
-                        () -> {
-                            if (!tab.isDisable()) workspaces.getSelectionModel().select(tab);
-                        }))
+                        () -> selectWorkspace(tab)))
                 .toList();
     }
 
@@ -1129,9 +1128,11 @@ public final class Workbench extends BorderPane implements AutoCloseable {
     private void selectWorkspaceNumber(KeyEvent event) {
         int index = event.getCode().getCode() - KeyCode.DIGIT1.getCode();
         if (index < 0 || index >= workspaces.getTabs().size()) return;
-        if (!workspaces.getTabs().get(index).isDisable()) {
-            workspaces.getSelectionModel().select(index);
-        }
+        selectWorkspace(workspaces.getTabs().get(index));
+    }
+
+    private void selectWorkspace(Tab tab) {
+        if (!tab.isDisable()) workspaces.getSelectionModel().select(tab);
     }
 
     private void refresh() {
@@ -3399,6 +3400,14 @@ public final class Workbench extends BorderPane implements AutoCloseable {
         var renderingMenu = new Menu(translations.translate("rendering.label"));
         renderingMenu.setId("menu-rendering");
         UiHelp.menu(renderingMenu, translations);
+        var dimensions = new CheckMenuItem(translations.translate("rendering.dimensions"));
+        dimensions.setId("rendering-dimensions");
+        dimensions.setSelected(viewport.drawingDimensionsShown());
+        UiHelp.menuItem(dimensions, translations.translate("help.rendering-dimensions"));
+        dimensions.setOnAction(event -> {
+            viewport.showDrawingDimensions(dimensions.isSelected());
+            rendering.saveDimensions(dimensions.isSelected());
+        });
         var renderingGroup = new ToggleGroup();
         for (var style : Rendering.Style.values()) {
             String name = style.name().toLowerCase(Locale.ROOT);
@@ -3407,6 +3416,11 @@ public final class Workbench extends BorderPane implements AutoCloseable {
             item.setToggleGroup(renderingGroup);
             item.setSelected(style == viewport.rendering());
             item.disableProperty().bind(disabledProperty());
+            if (style == Rendering.Style.TECHNICAL) {
+                dimensions
+                        .disableProperty()
+                        .bind(disabledProperty().or(item.selectedProperty().not()));
+            }
             UiHelp.menuItem(item, translations.translate("help.rendering-" + name));
             item.setOnAction(event -> {
                 viewport.setRendering(style);
@@ -3414,6 +3428,7 @@ public final class Workbench extends BorderPane implements AutoCloseable {
             });
             renderingMenu.getItems().add(item);
         }
+        renderingMenu.getItems().addAll(new SeparatorMenuItem(), dimensions);
         viewMenu.getItems().add(renderingMenu);
         return viewMenu;
     }
@@ -3520,10 +3535,13 @@ public final class Workbench extends BorderPane implements AutoCloseable {
     private void configureWorkspaceTabs() {
         for (int index = 0; index < workspaces.getTabs().size(); index++) {
             var tab = workspaces.getTabs().get(index);
-            var key = KeyCombination.keyCombination("Shortcut+" + (index + 1)).getDisplayText();
+            var functionKey = KeyboardShortcuts.primary(tab.getId()).getDisplayText();
+            var numberKey =
+                    KeyCombination.keyCombination("Shortcut+" + (index + 1)).getDisplayText();
+            tab.setText(tab.getText() + " (" + functionKey + ")");
             tab.setTooltip(UiHelp.tooltip(UiHelp.baseDescription(translations, tab.getId())
                     + "\n"
-                    + translations.translate("shortcuts.hint", key)));
+                    + translations.translate("shortcuts.hint", functionKey + " / " + numberKey)));
         }
         workspaces.setId("workspaces");
         workspaces.getSelectionModel().selectedItemProperty().addListener((o, a, b) -> {
@@ -3627,6 +3645,9 @@ public final class Workbench extends BorderPane implements AutoCloseable {
                     case "workspace-number" -> selectWorkspaceNumber(e);
                     case "workspace-previous" -> moveWorkspace(-1);
                     case "workspace-next" -> moveWorkspace(1);
+                    case "workspace-design" -> selectWorkspace(designTab);
+                    case "workspace-print" -> selectWorkspace(printTab);
+                    case "workspace-printer" -> selectWorkspace(printerTab);
                     case "context-help" -> {
                         showWorkspaceHelp();
                     }

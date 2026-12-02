@@ -3575,6 +3575,70 @@ class WorkbenchUiTest {
     }
 
     @Test
+    void sketchSettingsConvertLengthsAndToggleCanvasAnnotationsIndependently() throws Exception {
+        ready();
+        rectangleDraft(60, 40, 0);
+        click("sketch-tool-select");
+        click("sketch-dimension");
+        sketchClick(0, 0, false);
+        sketchClick(0, 40, false);
+
+        click("sketch-settings");
+        fx(() -> {
+            var units = (ComboBox<?>) node("#sketch-settings-length-unit");
+            assertThat(units.getValue()).isEqualTo(ParameterUnit.MM);
+            assertThat(units.getItems().stream().map(Object::toString).toList())
+                    .containsExactly("mm", "cm", "m", "in", "ft");
+            assertThat(((CheckBox) node("#sketch-settings-show-dimensions")).isSelected())
+                    .isTrue();
+            assertThat(((CheckBox) node("#sketch-settings-show-constraints")).isSelected())
+                    .isTrue();
+            Screenshot.save(
+                    stage.getScene(), Path.of(System.getProperty("voxelbrew.ui.artifacts"), "sketch-settings.png"));
+            units.getSelectionModel().select(1);
+            return null;
+        });
+        click("sketch-settings-confirm");
+        assertThat(fx(() -> ((FormulaField) node("#sketch-inline-dimension")).declaredValue()))
+                .isCloseTo(4, org.assertj.core.data.Offset.offset(1e-6));
+        text("sketch-inline-dimension", "=2 * 10");
+        assertThat(fx(() -> ((FormulaField) node("#sketch-inline-dimension")).value()))
+                .isEqualTo(20);
+        text("sketch-inline-dimension", "5");
+        key(KeyCode.ENTER);
+        sketchReady();
+        key(KeyCode.ESCAPE);
+        var geometry = sketchGeometry();
+        assertThat(geometry.constraints())
+                .filteredOn(c -> c.type() == SketchGeometry.Type.DISTANCE_Y)
+                .singleElement()
+                .satisfies(c -> assertThat(c.values().getFirst()).isEqualTo(50));
+        double x = fx(() -> {
+            var editor = (SketchEditor) node("#sketch-editor");
+            return 20
+                    / editor.modelToScreen(new SketchGeometry.Vec(1, 20))
+                            .distance(editor.modelToScreen(new SketchGeometry.Vec(0, 20)));
+        });
+        assertDimensionLineInk(x, 8, true);
+
+        click("sketch-settings");
+        click("sketch-settings-show-dimensions");
+        click("sketch-settings-confirm");
+        assertDimensionLineInk(x, 8, false);
+        click("sketch-settings");
+        assertThat(fx(() -> ((ComboBox<?>) node("#sketch-settings-length-unit")).getValue()))
+                .isEqualTo(ParameterUnit.CM);
+        assertThat(fx(() -> ((CheckBox) node("#sketch-settings-show-constraints")).isSelected()))
+                .isTrue();
+        click("sketch-settings-show-dimensions");
+        click("sketch-settings-show-constraints");
+        click("sketch-settings-confirm");
+        assertDimensionLineInk(x, 8, true);
+        assertThat(sketchGeometry()).isEqualTo(geometry);
+        click("constraint-cancel");
+    }
+
+    @Test
     void dimensionLabelsAndLinesDragWithoutChangingGeometryAndEscapeRestoresPlacement() throws Exception {
         ready();
         rectangleDraft(60, 40, 0);

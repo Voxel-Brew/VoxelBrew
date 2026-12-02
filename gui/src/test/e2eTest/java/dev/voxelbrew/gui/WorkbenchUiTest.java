@@ -4512,6 +4512,8 @@ class WorkbenchUiTest {
                 return null;
             });
         }
+        click("history-3");
+        assertThat(fx(this::drawingDimensionLabels)).containsExactlyInAnyOrder("60 mm", "40 mm", "23 mm");
         // The normal creation path remains available while this style is active.
         click("constrained-sketch");
         click("choose-plane-xy");

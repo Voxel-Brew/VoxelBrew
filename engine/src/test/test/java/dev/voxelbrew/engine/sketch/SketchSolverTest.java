@@ -37,6 +37,38 @@ class SketchSolverTest {
     }
 
     @Test
+    void axisAlignmentChoosesTheCloserAxisAndKeepsItThroughSolves() {
+        var a = line("a", 0, 0, -12, 4);
+        var b = line("b", 20, 20, 24, 8);
+        var g = geometry(a, b);
+        var horizontal = SketchConstraints.createAxisAlignment(g, "first", List.of(a.ref()));
+        var vertical = SketchConstraints.createAxisAlignment(g, "second", List.of(b.ref(Part.END), b.ref(Part.START)));
+        assertThat(horizontal.type()).isEqualTo(Type.HORIZONTAL);
+        assertThat(vertical.type()).isEqualTo(Type.VERTICAL);
+
+        var moved = g.replace(line("a", 0, 0, -4, 12));
+        var solved = solve(moved.add(horizontal).add(vertical));
+        var first = solved.entity(a.id());
+        var second = solved.entity(b.id());
+        assertThat(first.at(1).y()).isCloseTo(first.at(0).y(), within(1e-6));
+        assertThat(second.at(1).x()).isCloseTo(second.at(0).x(), within(1e-6));
+    }
+
+    @Test
+    void axisAlignmentUsesSketchXForTiesAndRequiresALineOrTwoPoints() {
+        var a = line("a", 0, 0, 10, 10);
+        var b = circle("b", 20, 20, 5);
+        var g = geometry(a, b);
+        assertThat(SketchConstraints.createAxisAlignment(g, "tie", List.of(ORIGIN, a.ref(Part.END)))
+                        .type())
+                .isEqualTo(Type.HORIZONTAL);
+        assertThatIllegalArgumentException()
+                .isThrownBy(() -> SketchConstraints.createAxisAlignment(g, "invalid", List.of(b.ref())));
+        assertThatIllegalArgumentException()
+                .isThrownBy(() -> SketchConstraints.createAxisAlignment(g, "invalid", List.of(a.ref(), b.ref())));
+    }
+
+    @Test
     void mobilityClassifiesIndividualPointsAndLinesInsteadOfOnlyWholeSketchDof() {
         var a = line("a", 10, 10, 30, 10);
         var free = line("free", 10, 30, 30, 30);

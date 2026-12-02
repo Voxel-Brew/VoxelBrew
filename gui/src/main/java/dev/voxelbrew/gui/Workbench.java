@@ -1025,9 +1025,7 @@ public final class Workbench extends BorderPane implements AutoCloseable {
                         "▣",
                         tab.disableProperty(),
                         workspaces.getSelectionModel().selectedItemProperty().isEqualTo(tab),
-                        () -> {
-                            if (!tab.isDisable()) workspaces.getSelectionModel().select(tab);
-                        }))
+                        () -> selectWorkspace(tab)))
                 .toList();
     }
 
@@ -1129,9 +1127,11 @@ public final class Workbench extends BorderPane implements AutoCloseable {
     private void selectWorkspaceNumber(KeyEvent event) {
         int index = event.getCode().getCode() - KeyCode.DIGIT1.getCode();
         if (index < 0 || index >= workspaces.getTabs().size()) return;
-        if (!workspaces.getTabs().get(index).isDisable()) {
-            workspaces.getSelectionModel().select(index);
-        }
+        selectWorkspace(workspaces.getTabs().get(index));
+    }
+
+    private void selectWorkspace(Tab tab) {
+        if (!tab.isDisable()) workspaces.getSelectionModel().select(tab);
     }
 
     private void refresh() {
@@ -3520,10 +3520,13 @@ public final class Workbench extends BorderPane implements AutoCloseable {
     private void configureWorkspaceTabs() {
         for (int index = 0; index < workspaces.getTabs().size(); index++) {
             var tab = workspaces.getTabs().get(index);
-            var key = KeyCombination.keyCombination("Shortcut+" + (index + 1)).getDisplayText();
+            var functionKey = KeyboardShortcuts.primary(tab.getId()).getDisplayText();
+            var numberKey =
+                    KeyCombination.keyCombination("Shortcut+" + (index + 1)).getDisplayText();
+            tab.setText(tab.getText() + " (" + functionKey + ")");
             tab.setTooltip(UiHelp.tooltip(UiHelp.baseDescription(translations, tab.getId())
                     + "\n"
-                    + translations.translate("shortcuts.hint", key)));
+                    + translations.translate("shortcuts.hint", functionKey + " / " + numberKey)));
         }
         workspaces.setId("workspaces");
         workspaces.getSelectionModel().selectedItemProperty().addListener((o, a, b) -> {
@@ -3627,6 +3630,9 @@ public final class Workbench extends BorderPane implements AutoCloseable {
                     case "workspace-number" -> selectWorkspaceNumber(e);
                     case "workspace-previous" -> moveWorkspace(-1);
                     case "workspace-next" -> moveWorkspace(1);
+                    case "workspace-design" -> selectWorkspace(designTab);
+                    case "workspace-print" -> selectWorkspace(printTab);
+                    case "workspace-printer" -> selectWorkspace(printerTab);
                     case "context-help" -> {
                         showWorkspaceHelp();
                     }

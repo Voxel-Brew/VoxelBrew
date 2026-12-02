@@ -95,6 +95,19 @@ class BambuLabDriverTest {
     }
 
     @Test
+    void rejectsAStaleFilamentSelectionBeforeUpload() {
+        var transport = new Fixture();
+        var removedTray = new FilamentRouting.Source(FilamentRouting.Kind.AMS, 0, 2, "PETG", "#FF0000");
+        assertThat(driver(c -> transport).print(config(), artifact(), removedTray))
+                .isInstanceOfSatisfying(Driver.PrintResult.Failure.class, failure -> {
+                    assertThat(failure.submissionUncertain()).isFalse();
+                    assertThat(failure.messages())
+                            .anySatisfy(message -> assertThat(message).contains("no longer available"));
+                });
+        assertThat(transport.calls).containsExactly("status", "close");
+    }
+
+    @Test
     void rejectsBusyJobsAndClosesResources() throws Exception {
         var transport = new Fixture();
         transport.busy = true;

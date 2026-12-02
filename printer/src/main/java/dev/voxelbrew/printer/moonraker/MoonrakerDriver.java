@@ -133,6 +133,11 @@ public final class MoonrakerDriver implements FilamentRouting {
             if (!artifact.format().equals("gcode")) {
                 return new PrintResult.Failure(Set.of(translations.translate("printer.moonraker.format")));
             }
+            String required = FilamentRouting.requiredMaterial(artifact);
+            if (!FilamentRouting.matchesMaterial(required, source)) {
+                return new PrintResult.Failure(
+                        Set.of(translations.translate("printer.filament.materialMismatch", required)));
+            }
             temporary = Files.createTempFile("voxelbrew-job-", ".gcode");
             Files.write(temporary, artifact.bytes());
             try (var session = transports.open(config)) {

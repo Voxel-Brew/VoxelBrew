@@ -760,7 +760,8 @@ class WorkbenchUiTest {
         var transportOnFx = new AtomicBoolean();
         var submissions = new AtomicInteger();
         var spool = new FilamentRouting.Source(FilamentRouting.Kind.EXTERNAL, 0, 0, "PLA", "#3A78BB");
-        var tray = new FilamentRouting.Source(FilamentRouting.Kind.AMS, 0, 2, "PETG", "#DB6B46");
+        var tray = new FilamentRouting.Source(FilamentRouting.Kind.AMS, 0, 2, "PLA", "#DB6B46");
+        var incompatibleTray = new FilamentRouting.Source(FilamentRouting.Kind.AMS, 0, 3, "PETG", "#6F9D72");
         var sources = new AtomicReference<>(List.of(spool));
         var submittedSource = new AtomicReference<FilamentRouting.Source>();
         var driver = new FilamentRouting() {
@@ -838,7 +839,13 @@ class WorkbenchUiTest {
                                         "target_id",
                                         printer.id(),
                                         "target_profile",
-                                        printer.profile().id()))));
+                                        printer.profile().id(),
+                                        "filament.1.type",
+                                        "PLA",
+                                        "filament.1.color",
+                                        "#3A78BB",
+                                        "material",
+                                        "PETG"))));
         try (var registry = new DriverRegistry() {
                     @Override
                     public DriverRegistry withDirectory(Path plugins) {
@@ -898,18 +905,27 @@ class WorkbenchUiTest {
                     Screenshot.save(
                             pane.getScene(),
                             Path.of(System.getProperty("voxelbrew.ui.artifacts"), "printer-filament-single.png"));
-                    sources.set(List.of(spool, tray));
+                    sources.set(List.of(spool, tray, incompatibleTray));
                     ((Button) pane.lookup("#printer-refreshFilamentSources")).fire();
                     return null;
                 });
                 deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
-                while (fx(() -> selector.lookupAll(".printer-source-option").size() < 2)
+                while (fx(() -> selector.lookupAll(".printer-source-option").size() < 3)
                         && System.nanoTime() < deadline) {
                     Thread.sleep(25);
                 }
                 fx(() -> {
-                    var choice = selector.lookupAll(".printer-source-option").stream()
+                    var options = selector.lookupAll(".printer-source-option").stream()
                             .map(RadioButton.class::cast)
+                            .toList();
+                    var blocked = options.stream()
+                            .filter(option -> incompatibleTray.equals(option.getUserData()))
+                            .findFirst()
+                            .orElseThrow();
+                    assertThat(blocked.isDisabled()).isTrue();
+                    blocked.fire();
+                    assertThat(blocked.isSelected()).isFalse();
+                    var choice = options.stream()
                             .filter(option -> tray.equals(option.getUserData()))
                             .findFirst()
                             .orElseThrow();
@@ -918,7 +934,7 @@ class WorkbenchUiTest {
                     pane.applyCss();
                     pane.layout();
                     assertThat(choice.isSelected()).isTrue();
-                    assertThat(choice.getAccessibleText()).isEqualTo("AMS 1, slot 3, PETG, #DB6B46");
+                    assertThat(choice.getAccessibleText()).isEqualTo("AMS 1, slot 3, PLA, #DB6B46");
                     Screenshot.save(
                             pane.getScene(),
                             Path.of(System.getProperty("voxelbrew.ui.artifacts"), "printer-filament-source.png"));

@@ -146,6 +146,11 @@ public final class BambuLabDriver implements FilamentRouting {
                     || !"0".equals(artifact.metadata().get("tool"))) {
                 return new PrintResult.Failure(Set.of(translations.translate("printer.bambulab.tool")));
             }
+            String required = FilamentRouting.requiredMaterial(artifact);
+            if (!FilamentRouting.matchesMaterial(required, source)) {
+                return new PrintResult.Failure(
+                        Set.of(translations.translate("printer.filament.materialMismatch", required)));
+            }
             temporary = Files.createTempFile("voxelbrew-job-", ".gcode.3mf");
             Files.write(temporary, artifact.bytes());
             try (var session = transports.open(config)) {

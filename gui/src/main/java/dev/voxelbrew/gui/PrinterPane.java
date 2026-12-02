@@ -524,9 +524,11 @@ final class PrinterPane extends VBox implements AutoCloseable {
         boolean routing = session instanceof FilamentRouting;
         boolean routable = artifact != null && FilamentRouting.canRoute(artifact);
         boolean locked = busy || startPending;
-        var source = filamentPicker.selected();
+        String material = routable ? FilamentRouting.requiredMaterial(artifact) : "";
         filamentPicker.setVisible(routing);
-        filamentPicker.updateControls(locked, routable, filamentHint(routable, source));
+        filamentPicker.updateAvailability(locked, routable, material);
+        var source = filamentPicker.selected();
+        filamentPicker.setHint(filamentHint(routable, material, source));
         print.setDisable(locked
                 || artifact == null
                 || selectedDevice == null
@@ -535,10 +537,13 @@ final class PrinterPane extends VBox implements AutoCloseable {
                 || (routing && routable && source == null));
     }
 
-    private String filamentHint(boolean routable, FilamentRouting.Source source) {
+    private String filamentHint(boolean routable, String material, FilamentRouting.Source source) {
         if (!routable) return t("slicedFilamentRouting");
         if (filamentSourcesFailed) return t("filamentSourcesUnavailable");
         if (!busy && filamentPicker.sourceCount() == 0) return t("noFilamentSources");
+        if (filamentPicker.sourceCount() > 0 && !filamentPicker.hasCompatibleSource(material)) {
+            return t("noMatchingFilament");
+        }
         if (source != null && source.kind() == FilamentRouting.Kind.MMU) return t("mmuFilamentRouting");
         return filamentPicker.sourceCount() > 1 && source == null ? t("chooseFilamentSource") : "";
     }

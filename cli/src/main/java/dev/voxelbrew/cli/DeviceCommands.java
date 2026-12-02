@@ -69,6 +69,11 @@ final class DeviceCommands {
                         .findFirst()
                         .orElseThrow(() -> new IllegalArgumentException("Filament source '" + filamentId
                                 + "' is unavailable. Run printer filaments to list sources."));
+                String required = FilamentRouting.requiredMaterial(artifact);
+                if (!FilamentRouting.matchesMaterial(required, source)) {
+                    throw new IllegalArgumentException("Filament source '" + filamentId + "' is " + source.material()
+                            + ". This job was sliced for " + required + ".");
+                }
                 return routing.print(config, artifact, source);
             }
             return driver.print(printer.driverConfiguration(), artifact);

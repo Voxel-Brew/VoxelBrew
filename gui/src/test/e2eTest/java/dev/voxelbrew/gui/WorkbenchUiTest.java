@@ -3787,40 +3787,55 @@ class WorkbenchUiTest {
     }
 
     @Test
-    void axisConstraintButtonsAlignTheLineWithTheirScreenIcons() throws Exception {
+    void axisAlignmentToolChoosesTheNearestScreenAxisForALineOrTwoPoints() throws Exception {
         ready();
         click("constrained-sketch");
         click("choose-plane-xy");
         sketchReady();
-        click("sketch-tool-line");
-        sketchClick(10, 10, false);
-        sketchClick(35, 30, false);
-        key(KeyCode.ESCAPE);
-        sketchReady();
-        String id = sketchGeometry().entities().getFirst().id();
+        fx(() -> {
+            var menu = (MenuButton) node("#sketch-constraint-menu");
+            assertThat(menu.getItems())
+                    .extracting(MenuItem::getId)
+                    .contains("constraint-menu-alignment")
+                    .doesNotContain("constraint-menu-horizontal", "constraint-menu-vertical");
+            return null;
+        });
         for (boolean horizontal : List.of(true, false)) {
-            String button = horizontal ? "constraint-horizontal" : "constraint-vertical";
-            sketchReference(id);
-            click(button);
+            click("sketch-tool-line");
+            sketchClick(horizontal ? 10 : -25, 10, false);
+            sketchClick(horizontal ? 20 : 0, horizontal ? 35 : 20, false);
+            key(KeyCode.ESCAPE);
+            sketchReady();
+            var entity = sketchGeometry().entities().getLast();
+            if (horizontal) {
+                sketchReference(entity.id());
+                click("constraint-alignment");
+            } else {
+                click("constraint-alignment");
+                sketchReference(entity.ref(SketchGeometry.Part.START).toString());
+                assertThat(sketchGeometry().constraints()).hasSize(1);
+                sketchReference(entity.ref(SketchGeometry.Part.END).toString());
+            }
             sketchReady();
             fx(() -> {
                 var editor = (SketchEditor) node("#sketch-editor");
-                var line = editor.controller().definition().entity(id);
+                var line = editor.controller().definition().entity(entity.id());
                 var delta = editor.modelToScreen(line.at(1)).subtract(editor.modelToScreen(line.at(0)));
                 assertThat(horizontal ? delta.getY() : delta.getX()).isCloseTo(0, within(1e-4));
                 assertThat(Math.abs(horizontal ? delta.getX() : delta.getY())).isGreaterThan(1);
-                String icon = ((Button) node("#" + button)).getText();
-                assertThat(icon).isEqualTo(horizontal ? "—" : "│");
                 var list = (ListView<?>) node("#sketch-constraints");
                 assertThat(list.lookupAll(".list-cell").stream()
                                 .map(cell -> ((ListCell<?>) cell).getText())
                                 .filter(java.util.Objects::nonNull))
-                        .anyMatch(label -> label.startsWith(icon + (horizontal ? " Horizontal" : " Vertical")));
+                        .contains(horizontal ? "— Horizontal" : "│ Vertical");
                 return null;
             });
-            click("sketch-undo");
-            sketchReady();
         }
+        Path artifacts = Path.of(System.getProperty("voxelbrew.ui.artifacts"));
+        fx(() -> {
+            Screenshot.save(stage.getScene(), artifacts.resolve("sketch-axis-alignment.png"));
+            return null;
+        });
         click("constraint-cancel");
     }
 
@@ -6236,7 +6251,7 @@ class WorkbenchUiTest {
         assertShortcutCaption("sketch-tool-arc", "Łuk (A)", "A");
         saveShortcutLabels("pl-light");
         assertThat(fx(() -> ((Button) node("#constraint-finish")).getText())).isEqualTo("Zakończ szkic");
-        assertThat(fx(() -> ((Button) node("#constraint-horizontal"))
+        assertThat(fx(() -> ((Button) node("#constraint-alignment"))
                         .getTooltip()
                         .getText()
                         .contains("Wybierz linię")))

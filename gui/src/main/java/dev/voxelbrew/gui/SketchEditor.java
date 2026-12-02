@@ -33,6 +33,8 @@ import javafx.stage.WindowEvent;
 final class SketchEditor extends BorderPane implements AutoCloseable {
     private static final PseudoClass ACTIVE_TOOL = PseudoClass.getPseudoClass("active-tool");
     private static final double TEXT_ROTATION_RADIUS = 34;
+    // Both stored axis types share this editor command.
+    private static final Type AXIS_ALIGNMENT_TOOL = Type.HORIZONTAL;
 
     private final SketchController controller;
 
@@ -312,6 +314,10 @@ final class SketchEditor extends BorderPane implements AutoCloseable {
         };
     }
 
+    private static String constraintToolKey(Type type) {
+        return type == AXIS_ALIGNMENT_TOOL ? "ALIGNMENT" : type.name();
+    }
+
     private static double hintCoordinate(double position, double size, double limit) {
         return Math.max(
                 0, position + 16 + size <= limit ? position + 16 : Math.min(limit - size, position - size - 12));
@@ -491,20 +497,23 @@ final class SketchEditor extends BorderPane implements AutoCloseable {
         UiHelp.menu(menu, translations);
         var constraintBar = new FlowPane(4, 4, menu, auto);
         for (var type : Type.values()) {
-            if (type.dimension()) continue;
+            if (type.dimension() || type == Type.VERTICAL) continue;
+            String key = constraintToolKey(type);
+            String controlId = key.toLowerCase(Locale.ROOT);
             String label = type == Type.FIX
                     ? translations.translate("gui.fix_unfix")
-                    : translations.translate("constraint." + type.name());
+                    : translations.translate("constraint." + key);
+            String guidance = translations.translate("constraint.hint." + key);
             var item = new MenuItem(label);
-            item.setId("constraint-menu-" + type.name().toLowerCase(Locale.ROOT));
-            UiHelp.menuItem(item, translations.translate("constraint.hint." + type.name()));
+            item.setId("constraint-menu-" + controlId);
+            UiHelp.menuItem(item, guidance);
             item.setOnAction(e -> request(type));
             menu.getItems().add(item);
-            var action =
-                    button(symbol(type), "constraint-" + type.name().toLowerCase(Locale.ROOT), () -> request(type));
+            var action = button(
+                    type == AXIS_ALIGNMENT_TOOL ? "┼" : symbol(type), "constraint-" + controlId, () -> request(type));
             action.getStyleClass().add("constraint-icon");
             action.setAccessibleText(label);
-            UiHelp.describe(action, label + " · " + translations.translate("constraint.hint." + type.name()));
+            UiHelp.describe(action, label + " · " + guidance);
             constraintBar.getChildren().add(action);
         }
         hint.setWrapText(true);
@@ -1383,10 +1392,10 @@ final class SketchEditor extends BorderPane implements AutoCloseable {
         tool = Draw.SELECT;
         drawing.clear();
         snaps.clear();
-        activeConstraint = viewBasis.mapAxisConstraint(type);
-        hint.setText(translations.translate("constraint." + type.name())
-                + " · "
-                + translations.translate("constraint.hint." + type.name()));
+        activeConstraint = type;
+        String key = constraintToolKey(type);
+        hint.setText(
+                translations.translate("constraint." + key) + " · " + translations.translate("constraint.hint." + key));
         if (enough(activeConstraint)) apply(activeConstraint);
         draw();
     }
@@ -1395,8 +1404,7 @@ final class SketchEditor extends BorderPane implements AutoCloseable {
         int n = selection.size();
         return switch (type) {
             case FIX -> n == 1;
-            case HORIZONTAL, VERTICAL ->
-                n == 2 || (n == 1 && selection.getFirst().part() == Part.OBJECT);
+            case HORIZONTAL -> n == 2 || (n == 1 && selection.getFirst().part() == Part.OBJECT);
             case SYMMETRY -> n == 3;
             case POLYGON -> n >= 3;
             default -> n == 2;
@@ -1468,7 +1476,10 @@ final class SketchEditor extends BorderPane implements AutoCloseable {
                     return;
                 }
             }
-            var c = SketchConstraints.create(g, id("constraint"), type, refs, 0);
+            String constraintId = id("constraint");
+            var c = type == AXIS_ALIGNMENT_TOOL
+                    ? SketchConstraints.createAxisAlignment(g, constraintId, refs)
+                    : SketchConstraints.create(g, constraintId, type, refs, 0);
             activeConstraint = null;
             edit(g.add(c));
         } catch (RuntimeException failure) {

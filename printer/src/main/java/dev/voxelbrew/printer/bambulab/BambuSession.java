@@ -3,6 +3,8 @@ package dev.voxelbrew.printer.bambulab;
 import com.google.gson.*;
 import dev.voxelbrew.api.printer.driver.*;
 import dev.voxelbrew.printer.internal.*;
+import dev.voxelbrew.printer.internal.FilamentRouting.Kind;
+import dev.voxelbrew.printer.internal.FilamentRouting.Source;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
@@ -21,6 +23,21 @@ final class BambuSession implements DeviceTransport {
     private volatile long lastReport;
     private volatile String commandFailure = "";
 
+    private static Source source(Kind kind, int unit, int slot, JsonObject tray) {
+        return new Source(
+                kind,
+                unit,
+                slot,
+                TransportValues.string(tray.get("tray_type")),
+                TransportValues.color(TransportValues.string(tray.get("tray_color"))));
+    }
+
+    private static boolean loaded(String occupied, Source source) {
+        if (!occupied.matches("(?i)[0-9a-f]{1,16}")) return !source.material().isBlank();
+        int bit = source.unit() < 128 ? source.unit() * 4 + source.slot() : source.unit() - 112;
+        return (Long.parseUnsignedLong(occupied, 16) & (1L << bit)) != 0;
+    }
+
     BambuSession(Connection device) throws IOException {
         this(device, new LibraryMqttPeer(device), () -> new FTPSClient(true));
     }
@@ -38,12 +55,17 @@ final class BambuSession implements DeviceTransport {
                     if (!message.has("print")) return;
                     synchronized (report) {
                         var delta = message.getAsJsonObject("print");
+                        if (delta.get("ams") instanceof JsonObject ams && report.get("ams") instanceof JsonObject old) {
+                            var merged = old.deepCopy();
+                            ams.entrySet().forEach(e -> merged.add(e.getKey(), e.getValue()));
+                            delta.add("ams", merged);
+                        }
                         delta.entrySet().forEach(e -> report.add(e.getKey(), e.getValue()));
                         if (delta.has("result")
                                 && "FAIL".equalsIgnoreCase(delta.get("result").getAsString())) {
                             commandFailure = "Printer rejected command; check LAN / Developer Mode and device display";
                         }
-                        lastReport = System.nanoTime();
+                        if (report.has("gcode_state")) lastReport = System.nanoTime();
                     }
                 } catch (JsonParseException | IllegalStateException ignored) {
                     /* Ignore non-status packets. */
@@ -105,6 +127,39 @@ final class BambuSession implements DeviceTransport {
     }
 
     @Override
+    public List<Source> filamentSources() throws IOException {
+        if (status().state() == DriverStatus.State.UNKNOWN) {
+            throw new IOException("Bambu did not report current filament sources");
+        }
+        synchronized (report) {
+            var sources = new ArrayList<Source>();
+            var ams = TransportValues.object(report.get("ams"));
+            String occupied = TransportValues.string(ams.get("tray_exist_bits"));
+            for (var unit : TransportValues.array(ams.get("ams"))) {
+                var details = TransportValues.object(unit);
+                int id = TransportValues.index(details.get("id"));
+                boolean standard = id >= 0 && id < 4;
+                boolean highTemperature = id >= 128 && id < 136;
+                if (!standard && !highTemperature) continue;
+                for (var item : TransportValues.array(details.get("tray"))) {
+                    var tray = TransportValues.object(item);
+                    int slot = TransportValues.index(tray.get("id"));
+                    if (slot < 0 || slot >= (standard ? 4 : 1)) continue;
+                    var source = source(Kind.AMS, id, slot, tray);
+                    if (loaded(occupied, source)) sources.add(source);
+                }
+            }
+            var external = TransportValues.object(report.get("vt_tray"));
+            for (var item : TransportValues.array(report.get("vir_slot"))) {
+                var tray = TransportValues.object(item);
+                if (TransportValues.index(tray.get("id")) == 255) external = tray;
+            }
+            sources.add(source(Kind.EXTERNAL, 0, 0, external));
+            return List.copyOf(sources);
+        }
+    }
+
+    @Override
     public Upload upload(Path artifact, DoubleConsumer progress) throws IOException {
         if (!artifact.toString().endsWith(".gcode.3mf")) {
             throw new IOException("Bambu requires a compatible sliced .gcode.3mf package");
@@ -146,6 +201,11 @@ final class BambuSession implements DeviceTransport {
 
     @Override
     public void start(Upload upload) throws IOException {
+        start(upload, null);
+    }
+
+    @Override
+    public void start(Upload upload, Source source) throws IOException {
         if (!status().canStart()) throw new IOException("Printer is not idle");
         commandFailure = "";
         var print = new JsonObject();
@@ -153,7 +213,19 @@ final class BambuSession implements DeviceTransport {
         print.addProperty("param", "Metadata/plate_1.gcode");
         print.addProperty("url", "ftp:///" + upload.filename());
         print.addProperty("subtask_name", upload.filename());
-        print.addProperty("use_ams", false);
+        boolean useAms = source != null && source.kind() == Kind.AMS;
+        print.addProperty("use_ams", useAms);
+        if (useAms) {
+            var mapping = new JsonArray();
+            mapping.add(source.unit() < 128 ? source.unit() * 4 + source.slot() : source.unit() + source.slot());
+            print.add("ams_mapping", mapping);
+            var tray = new JsonObject();
+            tray.addProperty("ams_id", source.unit());
+            tray.addProperty("slot_id", source.slot());
+            var mapping2 = new JsonArray();
+            mapping2.add(tray);
+            print.add("ams_mapping2", mapping2);
+        }
         print.addProperty("bed_leveling", true);
         print.addProperty("flow_cali", false);
         print.addProperty("vibration_cali", true);

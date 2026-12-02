@@ -4,6 +4,9 @@ import static org.assertj.core.api.Assertions.*;
 
 import com.sun.net.httpserver.HttpServer;
 import dev.voxelbrew.api.printer.*;
+import dev.voxelbrew.printer.internal.DeviceTransport;
+import dev.voxelbrew.printer.internal.FilamentRouting.Kind;
+import dev.voxelbrew.printer.internal.FilamentRouting.Source;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
@@ -14,6 +17,71 @@ import org.junit.jupiter.api.io.TempDir;
 class MoonrakerSessionTest {
     @TempDir
     Path directory;
+
+    @Test
+    void routesSnapmakerToolheadsAndHappyHareGatesUsingFirmwareCommands() throws Exception {
+        var mode = new java.util.concurrent.atomic.AtomicReference<>("print_task_config");
+        var commands = Collections.synchronizedList(new ArrayList<String>());
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/", exchange -> {
+            String path = exchange.getRequestURI().getPath();
+            String query = exchange.getRequestURI().getQuery();
+            String result = switch (path) {
+                case "/printer/objects/list" -> "{\"objects\":[\"" + mode.get() + "\"]}";
+                case "/printer/objects/query" ->
+                    switch (query) {
+                        case "print_task_config" -> """
+                            {"status":{"print_task_config":{"filament_type":["PLA","NONE","PETG"],
+                            "filament_color_rgba":["112233FF","FFFFFFFF","EE7711FF"],
+                            "filament_exist":[true,false,true]}}}
+                            """;
+                        case "mmu" -> """
+                            {"status":{"mmu":{"enabled":true,"gate_status":[0,1],"gate_material":["","PLA"],
+                            "gate_color":["","ff0000"],"ttg_map":[1,1]}}}
+                            """;
+                        default -> "{\"status\":{\"print_stats\":{\"state\":\"standby\"}}}";
+                    };
+                case "/printer/gcode/script" -> {
+                    String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+                    commands.add(com.google.gson.JsonParser.parseString(body)
+                            .getAsJsonObject()
+                            .get("script")
+                            .getAsString());
+                    yield "\"ok\"";
+                }
+                case "/printer/print/start" -> {
+                    commands.add(query);
+                    yield "\"ok\"";
+                }
+                default -> throw new AssertionError(path);
+            };
+            byte[] data = ("{\"result\":" + result + "}").getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, data.length);
+            try (var output = exchange.getResponseBody()) {
+                output.write(data);
+            }
+        });
+        server.start();
+        try (var session = new MoonrakerSession(
+                new Connection("http://127.0.0.1:" + server.getAddress().getPort(), "", ""))) {
+            var toolhead = new Source(Kind.TOOLHEAD, 0, 2, "PETG", "#EE7711");
+            assertThat(session.filamentSources())
+                    .containsExactly(new Source(Kind.TOOLHEAD, 0, 0, "PLA", "#112233"), toolhead);
+            var upload = new DeviceTransport.Upload("stored.gcode", "hash");
+            session.start(upload, toolhead);
+            mode.set("mmu");
+            var gate = new Source(Kind.MMU, 0, 1, "PLA", "#ff0000");
+            assertThat(session.filamentSources()).containsExactly(gate);
+            session.start(upload, gate);
+            assertThat(commands)
+                    .containsExactly(
+                            "SDCARD_PRINT_FILE_WITH_PARAMETERS FILENAME=\"stored.gcode\" MAP_TABLE=[[0,2]]",
+                            "MMU_TTG_MAP TOOL=0 GATE=1",
+                            "filename=stored.gcode");
+        } finally {
+            server.stop(0);
+        }
+    }
 
     @Test
     void definiteHttpRejectionAndMonitoringFailureAreCheckedWithoutRetry() throws Exception {

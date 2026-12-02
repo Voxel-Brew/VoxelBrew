@@ -22,6 +22,7 @@ import dev.voxelbrew.importer.GcodeReader;
 import dev.voxelbrew.printer.DefaultPrinterProfileCatalog;
 import dev.voxelbrew.printer.FilePrinterStore;
 import dev.voxelbrew.printer.ProfileHardware;
+import dev.voxelbrew.printer.internal.FilamentRouting;
 import dev.voxelbrew.printer.moonraker.MoonrakerDriverGui;
 import dev.voxelbrew.slicer.SlicerInstallation;
 import dev.voxelbrew.slicer.SlicerInstallationStore;
@@ -737,7 +738,11 @@ class WorkbenchUiTest {
         var submissionThread = new AtomicReference<Thread>();
         var transportOnFx = new AtomicBoolean();
         var submissions = new AtomicInteger();
-        var driver = new Driver() {
+        var spool = new FilamentRouting.Source(FilamentRouting.Kind.EXTERNAL, 0, 0, "PLA", "#3A78BB");
+        var tray = new FilamentRouting.Source(FilamentRouting.Kind.AMS, 0, 2, "PETG", "#DB6B46");
+        var sources = new AtomicReference<>(List.of(spool));
+        var submittedSource = new AtomicReference<FilamentRouting.Source>();
+        var driver = new FilamentRouting() {
             @Override
             public String id() {
                 return "thread-fixture";
@@ -754,9 +759,22 @@ class WorkbenchUiTest {
             }
 
             @Override
-            public PrintResult print(DriverConfiguration configuration, PrintArtifact artifact) throws Exception {
+            public List<Source> readFilamentSources(DriverConfiguration configuration) {
+                transportOnFx.compareAndSet(false, Platform.isFxApplicationThread());
+                return sources.get();
+            }
+
+            @Override
+            public PrintResult print(DriverConfiguration configuration, PrintArtifact artifact) {
+                throw new AssertionError("Submission lost the selected filament");
+            }
+
+            @Override
+            public PrintResult print(DriverConfiguration configuration, PrintArtifact artifact, Source source)
+                    throws Exception {
                 transportOnFx.compareAndSet(false, Platform.isFxApplicationThread());
                 submissionThread.set(Thread.currentThread());
+                submittedSource.set(source);
                 submissions.incrementAndGet();
                 entered.countDown();
                 if (!release.await(10, TimeUnit.SECONDS)) throw new AssertionError("Submission was not released");
@@ -832,7 +850,10 @@ class WorkbenchUiTest {
                         new PrinterVisibility(configuration),
                         TranslationCatalogs.forLocale(Locale.ENGLISH, directory),
                         worker);
-                new Scene(created, 820, 650);
+                var root = new javafx.scene.layout.StackPane(created);
+                root.getStyleClass().add("light");
+                var scene = new Scene(root, 820, 900);
+                scene.getStylesheets().setAll(workbench.getStylesheets());
                 created.applyCss();
                 created.layout();
                 created.documentChanged(job, null);
@@ -843,7 +864,31 @@ class WorkbenchUiTest {
                 while (fx(() -> pane.lookup("#printer-print").isDisabled()) && System.nanoTime() < deadline) {
                     Thread.sleep(25);
                 }
+                var selector = fx(() -> (ComboBox<?>) pane.lookup("#printer-filament-source"));
                 fx(() -> {
+                    pane.applyCss();
+                    pane.layout();
+                    assertThat(selector.isVisible()).isTrue();
+                    assertThat(selector.isDisabled()).isTrue();
+                    assertThat(selector.getButtonCell().getText()).isEqualTo("External spool · PLA · #3A78BB");
+                    assertThat(selector.getButtonCell().getGraphic()).isNotNull();
+                    sources.set(List.of(spool, tray));
+                    ((Button) pane.lookup("#printer-refreshFilamentSources")).fire();
+                    return null;
+                });
+                deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+                while (fx(selector::isDisabled) && System.nanoTime() < deadline) {
+                    Thread.sleep(25);
+                }
+                fx(() -> {
+                    assertThat(selector.isDisabled()).isFalse();
+                    selector.getSelectionModel().select(1);
+                    pane.applyCss();
+                    pane.layout();
+                    assertThat(selector.getButtonCell().getText()).isEqualTo("AMS 1, slot 3 · PETG · #DB6B46");
+                    Screenshot.save(
+                            pane.getScene(),
+                            Path.of(System.getProperty("voxelbrew.ui.artifacts"), "printer-filament-source.png"));
                     var button = (Button) pane.lookup("#printer-print");
                     assertThat(button.isDisabled()).isFalse();
                     button.fire();
@@ -860,6 +905,7 @@ class WorkbenchUiTest {
                         .as("Submission and monitoring must stay off JavaFX")
                         .isFalse();
                 assertThat(submissions.get()).isEqualTo(1);
+                assertThat(submittedSource.get()).isEqualTo(tray);
                 assertThat(fx(() -> pane.lookup("#printer-print").isDisabled())).isTrue();
                 assertThat(release.getCount())
                         .as("Driver remains blocked during the responsiveness check")

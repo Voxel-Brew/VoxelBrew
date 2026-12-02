@@ -135,6 +135,37 @@ class BambuSessionTest {
     }
 
     @Test
+    void reportsLoadedAmsAndExternalFilamentAndMapsSelectedTray() throws Exception {
+        var peer = new Peer();
+        try (var session = open(peer, new Transfer())) {
+            peer.reports.accept("""
+                    {"print":{"ams":{"tray_exist_bits":"40","ams":[{"id":"1","tray":[{"id":"0","tray_type":"ABS"},
+                      {"id":"2","tray_type":"PLA","tray_color":"123456FF"}]}]},
+                      "vt_tray":{"tray_type":"PETG","tray_color":"ABCDEF00"}}}
+                    """.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            peer.reports.accept("""
+                    {"print":{"ams":{"tray_now":"6"}}}
+                    """.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            var tray = new FilamentRouting.Source(FilamentRouting.Kind.AMS, 1, 2, "PLA", "#123456");
+            var external = new FilamentRouting.Source(FilamentRouting.Kind.EXTERNAL, 0, 0, "PETG", "#ABCDEF");
+            assertThat(session.filamentSources()).containsExactly(tray, external);
+            peer.reports.accept("""
+                    {"print":{"vir_slot":[{"id":"254","tray_type":"ABS","tray_color":"000000FF"},
+                      {"id":"255","tray_type":"PETG","tray_color":"ABCDEFFF"}]}}
+                    """.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            assertThat(session.filamentSources()).containsExactly(tray, external);
+            var upload = new DeviceTransport.Upload("job.gcode.3mf", "hash");
+            session.start(upload, tray);
+            assertThat(peer.command.get("use_ams").getAsBoolean()).isTrue();
+            assertThat(peer.command.get("ams_mapping").toString()).isEqualTo("[6]");
+            assertThat(peer.command.get("ams_mapping2").toString()).isEqualTo("[{\"ams_id\":1,\"slot_id\":2}]");
+            session.start(upload, external);
+            assertThat(peer.command.get("use_ams").getAsBoolean()).isFalse();
+            assertThat(peer.command.has("ams_mapping")).isFalse();
+        }
+    }
+
+    @Test
     void rejectedTransferDisconnectsFtpsAndClosesMqtt() throws Exception {
         var peer = new Peer();
         var transfer = new Transfer();

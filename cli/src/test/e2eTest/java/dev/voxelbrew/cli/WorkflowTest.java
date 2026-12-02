@@ -529,6 +529,32 @@ class WorkflowTest {
     }
 
     @Test
+    void sketchAlignmentChoosesAnAxisAndPersistsAcrossFreshProcesses() throws Exception {
+        String file = directory.resolve("sketch alignment.vxb").toString();
+        assertThat(run(0, "designer", "sketch", "constrain", "--help")).contains("ALIGNMENT");
+        run(0, "document", "new", file);
+        Path script = directory.resolve("alignment.json");
+        Files.writeString(script, """
+                [
+                  ["designer","sketch","begin"],
+                  ["designer","sketch","new","--id","outline"],
+                  ["designer","sketch","entity","--sketch","outline","--id","a","--kind","line","--values","0,0,12,4"],
+                  ["designer","sketch","entity","--sketch","outline","--id","b","--kind","line","--values","20,20,24,8"],
+                  ["designer","sketch","entity","--sketch","outline","--id","c","--kind","line","--values","30,0,34,12"],
+                  ["designer","sketch","constrain","--sketch","outline","--id","first","--type","alignment","--refs","a"],
+                  ["designer","sketch","constrain","--sketch","outline","--id","second","--type","alignment","--refs","b.start,b.end"],
+                  ["designer","sketch","constrain","--sketch","outline","--id","explicit","--type","horizontal","--refs","c"],
+                  ["designer","sketch","finish"],
+                  ["document","save"]
+                ]
+                """);
+        run(0, "--document", file, "session", "--script", script.toString());
+        assertThat(run(0, "designer", "sketch", "list", file, "--sketch", "outline"))
+                .contains(
+                        "CONSTRAINT first HORIZONTAL", "CONSTRAINT second VERTICAL", "CONSTRAINT explicit HORIZONTAL");
+    }
+
+    @Test
     void constrainedProfilesPersistAndRejectConflictsAcrossFreshProcesses() throws Exception {
         String file = directory.resolve("CLI constrained plate.vxb").toString();
         run(0, "document", "new", file);

@@ -74,7 +74,16 @@ class UiTextTest {
                 }
             }
             choices(t, "constraint.", SketchGeometry.Type.values());
-            choices(t, "constraint.hint.", SketchGeometry.Type.values());
+            choices(
+                    t,
+                    "constraint.hint.",
+                    Arrays.stream(SketchGeometry.Type.values())
+                            .filter(type ->
+                                    type != SketchGeometry.Type.HORIZONTAL && type != SketchGeometry.Type.VERTICAL)
+                            .toArray(SketchGeometry.Type[]::new));
+            assertThat(t.tryTranslate("constraint.ALIGNMENT").orElseThrow()).isNotBlank();
+            assertThat(t.tryTranslate("constraint.hint.ALIGNMENT").orElseThrow())
+                    .isNotBlank();
             choices(t, "tool.", SketchTools.Tool.values());
             choices(t, "tool.hint.", SketchTools.Tool.values());
             choices(t, "print.role.", GcodeJob.Role.values());

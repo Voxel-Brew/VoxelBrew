@@ -880,12 +880,16 @@ class WorkbenchUiTest {
                     assertThat(single.isSelected()).isTrue();
                     assertThat(single.isDisabled()).isTrue();
                     assertThat(single.getAccessibleText()).isEqualTo("External spool, PLA, #3A78BB");
+                    assertThat(single.getAccessibleHelp()).isEqualTo(single.getAccessibleText());
                     assertThat(single.lookup(".printer-source-swatch")).isNotNull();
                     Screenshot.save(
                             pane.getScene(),
                             Path.of(System.getProperty("voxelbrew.ui.artifacts"), "printer-filament-single.png"));
                     sources.set(List.of(spool, tray, incompatibleTray));
-                    ((Button) pane.lookup("#printer-refreshFilamentSources")).fire();
+                    var refresh = (Button) pane.lookup("#printer-refreshFilamentSources");
+                    assertThat(refresh.getAccessibleHelp()).isEqualTo("Refresh filament");
+                    assertThat(refresh.getTooltip().getText()).isEqualTo(refresh.getAccessibleHelp());
+                    refresh.fire();
                     return null;
                 });
                 deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);

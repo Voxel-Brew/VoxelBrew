@@ -36,6 +36,7 @@ final class PrinterFilamentPicker extends VBox {
         refresh = new Button(text.translate("device.refreshFilamentSources"), icon);
         refresh.setId("printer-refreshFilamentSources");
         refresh.getStyleClass().add("printer-source-refresh");
+        UiHelp.describe(refresh, refresh.getText());
         refresh.setOnAction(event -> reload.run());
         var header = new HBox(8, title, gap, refresh);
         header.setAlignment(Pos.CENTER_LEFT);
@@ -117,7 +118,7 @@ final class PrinterFilamentPicker extends VBox {
         var choice = new RadioButton();
         choice.setGraphic(row);
         choice.setAccessibleText(String.join(", ", name, material, color));
-        choice.setTooltip(new Tooltip(choice.getAccessibleText()));
+        UiHelp.describe(choice, choice.getAccessibleText());
         choice.setMaxWidth(Double.MAX_VALUE);
         choice.setMinWidth(0);
         choice.getStyleClass().add("printer-source-option");

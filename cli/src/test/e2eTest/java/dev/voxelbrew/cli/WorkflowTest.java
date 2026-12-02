@@ -540,18 +540,35 @@ class WorkflowTest {
                   ["designer","sketch","new","--id","outline"],
                   ["designer","sketch","entity","--sketch","outline","--id","a","--kind","line","--values","0,0,12,4"],
                   ["designer","sketch","entity","--sketch","outline","--id","b","--kind","line","--values","20,20,24,8"],
-                  ["designer","sketch","entity","--sketch","outline","--id","c","--kind","line","--values","30,0,34,12"],
                   ["designer","sketch","constrain","--sketch","outline","--id","first","--type","alignment","--refs","a"],
                   ["designer","sketch","constrain","--sketch","outline","--id","second","--type","alignment","--refs","b.start,b.end"],
-                  ["designer","sketch","constrain","--sketch","outline","--id","explicit","--type","horizontal","--refs","c"],
                   ["designer","sketch","finish"],
                   ["document","save"]
                 ]
                 """);
         run(0, "--document", file, "session", "--script", script.toString());
         assertThat(run(0, "designer", "sketch", "list", file, "--sketch", "outline"))
-                .contains(
-                        "CONSTRAINT first HORIZONTAL", "CONSTRAINT second VERTICAL", "CONSTRAINT explicit HORIZONTAL");
+                .contains("CONSTRAINT first HORIZONTAL", "CONSTRAINT second VERTICAL");
+        Path saved = Path.of(file);
+        byte[] before = Files.readAllBytes(saved);
+        for (String type : java.util.List.of("HORIZONTAL", "vertical")) {
+            assertThat(run(
+                            2,
+                            "designer",
+                            "sketch",
+                            "constrain",
+                            file,
+                            "--sketch",
+                            "outline",
+                            "--id",
+                            "rejected",
+                            "--type",
+                            type,
+                            "--refs",
+                            "a"))
+                    .contains("Use ALIGNMENT for horizontal or vertical constraints");
+        }
+        assertThat(Files.readAllBytes(saved)).isEqualTo(before);
     }
 
     @Test

@@ -358,8 +358,12 @@ final class SketchCommands implements Runnable {
                 if (text.equalsIgnoreCase("ALIGNMENT")) {
                     return (geometry, id, refs, value) -> SketchConstraints.createAxisAlignment(geometry, id, refs);
                 }
+                String normalized = text.replace('-', '_');
                 for (var type : Type.values()) {
-                    if (type.name().equalsIgnoreCase(text.replace('-', '_'))) {
+                    if (type.name().equalsIgnoreCase(normalized)) {
+                        if (type == Type.HORIZONTAL || type == Type.VERTICAL) {
+                            throw new TypeConversionException("Use ALIGNMENT for horizontal or vertical constraints");
+                        }
                         return (geometry, id, refs, value) -> SketchConstraints.create(geometry, id, type, refs, value);
                     }
                 }

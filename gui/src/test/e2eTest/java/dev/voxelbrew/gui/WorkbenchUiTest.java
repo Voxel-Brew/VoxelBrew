@@ -48,6 +48,7 @@ import javafx.geometry.Point3D;
 import javafx.scene.*;
 import javafx.scene.control.*;
 import javafx.scene.input.*;
+import javafx.scene.layout.Pane;
 import javafx.scene.robot.Robot;
 import javafx.scene.shape.Polygon;
 import javafx.stage.*;
@@ -4432,6 +4433,8 @@ class WorkbenchUiTest {
         open(file);
         var snapshot = fx(() -> workbench.controller().snapshot());
         var bytes = Files.readAllBytes(file);
+        assertThat(fx(() -> command(workbench, "rendering-dimensions").isDisable()))
+                .isTrue();
         renderStyle("technical");
         standardView(1);
         click("history-3");
@@ -4439,6 +4442,8 @@ class WorkbenchUiTest {
         fx(() -> {
             var view = workbench.viewport();
             assertThat(view.rendering()).isEqualTo(Rendering.Style.TECHNICAL);
+            assertThat(workbench.viewport().lookup("#drawing-dimensions").isVisible())
+                    .isFalse();
             var scene = (SubScene) node("#viewport-scene");
             assertThat(scene.getFill()).isEqualTo(javafx.scene.paint.Color.WHITE);
             var image = scene.snapshot(null, null);
@@ -4478,11 +4483,14 @@ class WorkbenchUiTest {
         });
         assertThat(fx(() -> workbench.controller().snapshot())).isEqualTo(snapshot);
         assertThat(fx(() -> workbench.controller().dirty())).isFalse();
+        click("menu-view");
+        click("menu-rendering");
+        click("rendering-dimensions");
         modelClick(35, 25, 8);
         assertThat(fx(() -> node("#body-material-name")))
-                .as("Visible solid remains pickable through its outlines")
+                .as("Visible solid remains pickable with dimensions enabled")
                 .isNotNull();
-        click("history-3");
+        assertThat(fx(this::drawingDimensionLabels)).containsExactlyInAnyOrder("60 mm", "40 mm");
         standardView(0);
         fx(() -> {
             var bounds = Screen.getPrimary().getVisualBounds();
@@ -4492,6 +4500,7 @@ class WorkbenchUiTest {
             return null;
         });
         Thread.sleep(250);
+        assertThat(fx(this::drawingDimensionLabels)).containsExactlyInAnyOrder("60 mm", "40 mm", "8 mm");
         for (int palette : List.of(1, 2)) {
             choice("appearance", palette);
             fx(() -> {
@@ -4511,13 +4520,19 @@ class WorkbenchUiTest {
         assertThat(fx(() -> workbench.controller().snapshot())).isEqualTo(snapshot);
         renderStyle("shaded");
         assertThat(fx(() -> workbench.viewport().rendering())).isEqualTo(Rendering.Style.SHADED);
+        assertThat(fx(() -> workbench.viewport().lookup("#drawing-dimensions").isVisible()))
+                .isFalse();
         assertThat(fx(() -> ((javafx.scene.paint.PhongMaterial)
                                 findBodyView(workbench.viewport(), "body-thickness.body")
                                         .getMaterial())
                         .getDiffuseColor()))
                 .isEqualTo(javafx.scene.paint.Color.RED);
         renderStyle("technical");
+        assertThat(fx(() -> workbench.viewport().lookup("#drawing-dimensions").isVisible()))
+                .isTrue();
         assertThat(configuration.readUserConfig("rendering.style").orElse("")).isEqualTo("TECHNICAL");
+        assertThat(configuration.readUserConfig("rendering.dimensions").orElse(""))
+                .isEqualTo("true");
         assertThat(configuration.readUserConfig("external.setting").orElse("")).isEqualTo("preserve me");
         fx(() -> {
             workbench.close();
@@ -4539,7 +4554,25 @@ class WorkbenchUiTest {
         Thread.sleep(400);
         open(file);
         assertThat(fx(() -> workbench.viewport().rendering())).isEqualTo(Rendering.Style.TECHNICAL);
+        assertThat(fx(() -> workbench.viewport().lookup("#drawing-dimensions").isVisible()))
+                .isTrue();
+        click("menu-view");
+        click("menu-rendering");
+        click("rendering-dimensions");
+        assertThat(fx(() -> workbench.viewport().lookup("#drawing-dimensions").isVisible()))
+                .isFalse();
+        assertThat(configuration.readUserConfig("rendering.dimensions").orElse(""))
+                .isEqualTo("false");
         assertThat(Files.readAllBytes(file)).containsExactly(bytes);
+    }
+
+    private List<String> drawingDimensionLabels() {
+        var overlay = (Pane) workbench.viewport().lookup("#drawing-dimensions");
+        assertThat(overlay.isVisible()).isTrue();
+        return overlay.getChildren().stream()
+                .map(Group.class::cast)
+                .map(group -> ((javafx.scene.text.Text) group.getChildren().getLast()).getText())
+                .toList();
     }
 
     private TranslationService startupTranslations(UserConfigServiceImpl config, String fileName) {

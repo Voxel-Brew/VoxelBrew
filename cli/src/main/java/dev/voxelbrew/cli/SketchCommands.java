@@ -325,8 +325,13 @@ final class SketchCommands implements Runnable {
         @Option(names = "--id", required = true)
         String id;
 
-        @Option(names = "--type", required = true)
-        Type type;
+        @Option(
+                names = "--type",
+                required = true,
+                converter = ConstraintTypeConverter.class,
+                paramLabel = "<type>",
+                description = "Constraint type. Use ALIGNMENT for the nearest axis of a line or two points.")
+        ConstraintFactory constraintFactory;
 
         @Option(names = "--refs", required = true, split = ",")
         List<String> refs;
@@ -342,6 +347,26 @@ final class SketchCommands implements Runnable {
             INTERNAL
         }
 
+        @FunctionalInterface
+        interface ConstraintFactory {
+            Constraint create(SketchGeometry geometry, String id, List<Ref> refs, double value);
+        }
+
+        static final class ConstraintTypeConverter implements ITypeConverter<ConstraintFactory> {
+            @Override
+            public ConstraintFactory convert(String text) {
+                if (text.equalsIgnoreCase("ALIGNMENT")) {
+                    return (geometry, id, refs, value) -> SketchConstraints.createAxisAlignment(geometry, id, refs);
+                }
+                for (var type : Type.values()) {
+                    if (type.name().equalsIgnoreCase(text.replace('-', '_'))) {
+                        return (geometry, id, refs, value) -> SketchConstraints.create(geometry, id, type, refs, value);
+                    }
+                }
+                throw new TypeConversionException("Unknown Type: " + text);
+            }
+        }
+
         Constrain(DocumentSource documents, DocumentSave documentWriter) {
             super(documents, documentWriter);
         }
@@ -350,10 +375,10 @@ final class SketchCommands implements Runnable {
         public Integer call() throws Exception {
             var session = session();
             var g = geometry(session);
-            var constraint = SketchConstraints.create(
-                    g, id, type, refs.stream().map(Ref::parse).toList(), value);
+            var constraint = constraintFactory.create(
+                    g, id, refs.stream().map(Ref::parse).toList(), value);
             if (tangency != null) {
-                if (type != Type.TANGENT
+                if (constraint.type() != Type.TANGENT
                         || constraint.refs().size() != 2
                         || constraint.refs().stream()
                                 .anyMatch(r -> r.part() != Part.OBJECT

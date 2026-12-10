@@ -3573,7 +3573,7 @@ public final class Workbench extends BorderPane implements AutoCloseable {
                 configurationActions);
         left.getStyleClass().add("side-panel");
         tree.setPrefWidth(200);
-        left.setMinWidth(Region.USE_PREF_SIZE);
+        left.setMinWidth(0);
         VBox.setVgrow(tree, Priority.ALWAYS);
         return left;
     }

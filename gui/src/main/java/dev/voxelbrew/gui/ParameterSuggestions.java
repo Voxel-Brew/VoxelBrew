@@ -44,7 +44,8 @@ final class ParameterSuggestions {
                 .map(ParameterSet.Parameter::name)
                 .filter(name -> type == FormulaField.ExpressionType.STRING || !BuiltinParameters.isString(name))
                 .filter(name -> name.startsWith(prefix))
-                .sorted(Comparator.comparing((String name) -> name.startsWith("vb.")).thenComparing(name -> name))
+                .sorted(Comparator.comparing((String name) -> name.startsWith("vb."))
+                        .thenComparing(name -> name))
                 .toList();
     }
 

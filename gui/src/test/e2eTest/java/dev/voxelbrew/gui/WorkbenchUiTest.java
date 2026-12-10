@@ -9642,10 +9642,14 @@ class WorkbenchUiTest {
                 .as("Single-click still picks a face")
                 .isTrue();
         var saved = fx(() -> workbench.controller().snapshot());
-        primaryDrag(fx(() -> workbench.viewport().modelToScreen(new Point3D(30, 20, 5))), 40, 24);
-        assertThat(fx(() -> workbench.viewport().orientationProperty().get()))
-                .as("Dragging from a body does not orbit, even when leaving its surface")
-                .isEqualTo(ViewOrientation.HOME);
+        var facePoint = new Point3D(30, 20, 5);
+        var facePress = fx(() -> workbench.viewport().modelToScreen(facePoint));
+        primaryDrag(facePress, 40, 24);
+        assertOrbit(ViewOrientation.HOME.dragged(40, 24), "Dragging from a body rotates the view");
+        assertThat(fx(() -> workbench.viewport().modelToScreen(facePoint).distance(facePress)))
+                .as("The pressed face point stays fixed during the orbit")
+                .isLessThan(2);
+        click("view-cube-home");
         primaryDrag(fx(() -> workbench.viewport().modelToScreen(new Point3D(-15, 10, 0))), 40, 24);
         assertOrbit(ViewOrientation.HOME.dragged(40, 24), "Grid rotation also works with a model present");
         assertThat(fx(() -> ((Label) workbench.lookup(".selection-title")).getText()))
@@ -10027,9 +10031,10 @@ class WorkbenchUiTest {
 
     private void assertOrbit(ViewOrientation expected, String message) throws Exception {
         var actual = fx(() -> workbench.viewport().orientationProperty().get());
-        // Native mouse coordinates can accumulate sub-pixel floating-point rounding.
-        assertThat(actual.tilt()).isCloseTo(expected.tilt(), org.assertj.core.data.Offset.offset(1e-9));
-        assertThat(actual.orbit()).isCloseTo(expected.orbit(), org.assertj.core.data.Offset.offset(1e-9));
+        // Robot rounds the drag endpoints to native pixels, including on scaled displays.
+        var tolerance = org.assertj.core.data.Offset.offset(1.0);
+        assertThat(actual.tilt()).as(message).isCloseTo(expected.tilt(), tolerance);
+        assertThat(actual.orbit()).as(message).isCloseTo(expected.orbit(), tolerance);
     }
 
     private void primaryDrag(Point2D start, double dx, double dy) throws Exception {

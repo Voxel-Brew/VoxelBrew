@@ -763,6 +763,8 @@ class WorkbenchUiTest {
         var spool = new FilamentRouting.Source(FilamentRouting.Kind.EXTERNAL, 0, 0, "PLA", "#3A78BB");
         var tray = new FilamentRouting.Source(FilamentRouting.Kind.AMS, 0, 2, "PLA", "#DB6B46");
         var incompatibleTray = new FilamentRouting.Source(FilamentRouting.Kind.AMS, 0, 3, "PETG", "#6F9D72");
+        var firstToolhead = new FilamentRouting.Source(FilamentRouting.Kind.TOOLHEAD, 0, 0, "PLA", "#8A74D3");
+        var thirdToolhead = new FilamentRouting.Source(FilamentRouting.Kind.TOOLHEAD, 0, 2, "PLA", "#DCB44A");
         var sources = new AtomicReference<>(List.of(spool));
         var submittedSource = new AtomicReference<FilamentRouting.Source>();
         var driver = new FilamentRouting() {
@@ -907,7 +909,7 @@ class WorkbenchUiTest {
                     Screenshot.save(
                             pane.getScene(),
                             Path.of(System.getProperty("voxelbrew.ui.artifacts"), "printer-filament-single.png"));
-                    sources.set(List.of(spool, tray, incompatibleTray));
+                    sources.set(List.of(spool, tray, incompatibleTray, firstToolhead, thirdToolhead));
                     var refresh = (Button) pane.lookup("#printer-refreshFilamentSources");
                     assertThat(refresh.getAccessibleHelp()).isEqualTo("Refresh filament");
                     assertThat(refresh.getTooltip().getText()).isEqualTo(refresh.getAccessibleHelp());
@@ -915,7 +917,8 @@ class WorkbenchUiTest {
                     return null;
                 });
                 deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
-                while (fx(() -> selector.lookupAll(".printer-source-option").size() < 3)
+                while (fx(() -> selector.lookupAll(".printer-source-option").size()
+                                < sources.get().size())
                         && System.nanoTime() < deadline) {
                     Thread.sleep(25);
                 }
@@ -923,6 +926,11 @@ class WorkbenchUiTest {
                     var options = selector.lookupAll(".printer-source-option").stream()
                             .map(RadioButton.class::cast)
                             .toList();
+                    assertThat(options)
+                            .filteredOn(option -> option.getUserData().equals(firstToolhead)
+                                    || option.getUserData().equals(thirdToolhead))
+                            .extracting(RadioButton::getAccessibleText)
+                            .containsExactlyInAnyOrder("Toolhead T1, PLA, #8A74D3", "Toolhead T3, PLA, #DCB44A");
                     var blocked = options.stream()
                             .filter(option -> incompatibleTray.equals(option.getUserData()))
                             .findFirst()

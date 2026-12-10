@@ -640,9 +640,9 @@ class WorkbenchUiTest {
         var prepared = PreparedDocuments.copy("plate-5mm.vxb", directory);
         fx(() -> workbench.controller().open(prepared)).get(20, TimeUnit.SECONDS);
         ready();
+        click("workspace-print");
+        click("print-tab-process");
         fx(() -> {
-            ((TabPane) node("#workspaces")).getSelectionModel().select(1);
-            ((TabPane) node("#print-controls")).getSelectionModel().select(1);
             var nozzle = (FormulaField) node("#print-nozzle");
             assertThat(nozzle.getText()).isEqualTo("0.4");
             var plate =
@@ -669,11 +669,8 @@ class WorkbenchUiTest {
         ready();
         assertThat(document().printSetup().printerSnapshot().printer().nozzleMm())
                 .isCloseTo(0.6, org.assertj.core.data.Offset.offset(0.0001));
-        fx(() -> {
-            ((TabPane) node("#workspaces")).getSelectionModel().select(1);
-            ((TabPane) node("#print-controls")).getSelectionModel().select(1);
-            return null;
-        });
+        click("workspace-print");
+        click("print-tab-process");
         assertThat(fx(() -> ((FormulaField) node("#print-nozzle")).getText())).isEqualTo("0.6");
     }
 

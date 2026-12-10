@@ -234,10 +234,17 @@ final class MoonrakerSession implements DeviceTransport {
                 .POST(body);
         if (!device.secret().isEmpty()) builder.header("X-Api-Key", device.secret());
         progress.accept(0);
-        var result = send(builder.build()).getAsJsonObject("result");
+        var response = send(builder.build());
+        // The upload endpoint returns a bare object. Also accept result-wrapped responses.
+        var result = response.has("result") ? TransportValues.object(response.get("result")) : response;
+        var path = TransportValues.object(result.get("item")).get("path");
+        if (!(path instanceof JsonPrimitive filename)
+                || !filename.isString()
+                || filename.getAsString().isBlank()) {
+            throw new IOException("Moonraker did not return an upload path");
+        }
         progress.accept(1);
-        String remote = result.getAsJsonObject("item").get("path").getAsString();
-        return new Upload(remote, ArtifactChecks.sha256(artifact));
+        return new Upload(filename.getAsString(), ArtifactChecks.sha256(artifact));
     }
 
     @Override

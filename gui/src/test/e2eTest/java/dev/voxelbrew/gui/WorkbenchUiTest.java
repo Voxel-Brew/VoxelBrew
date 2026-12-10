@@ -271,7 +271,7 @@ class WorkbenchUiTest {
             var model = (javafx.scene.layout.Region) split.getItems().getFirst();
             double initialPosition = split.getDividerPositions()[0];
             double initialWidth = model.getWidth();
-            assertThat(initialWidth).isPositive();
+            assertThat(initialWidth).isGreaterThanOrEqualTo(model.prefWidth(-1));
 
             split.setDividerPosition(0, 0.08);
             split.layout();

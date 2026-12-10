@@ -904,7 +904,16 @@ public final class Workbench extends BorderPane implements AutoCloseable {
         inspector.getChildren().addAll(header, scroll, error, toolActions);
         var center = new BorderPane(viewport);
         center.getStyleClass().add("viewport-panel");
-        var split = new SplitPane(left, center, inspector);
+        var split = new SplitPane(left, center, inspector) {
+            @Override
+            protected void layoutChildren() {
+                super.layoutChildren();
+                if (left.getMinWidth() == Region.USE_PREF_SIZE && left.getWidth() > 0) {
+                    // Use the preferred width for the initial layout, then let the divider collapse the pane.
+                    left.setMinWidth(0);
+                }
+            }
+        };
         split.setDividerPositions(0.18, 0.78);
         var design = new BorderPane(split);
         design.setId("design-workspace");
@@ -3573,7 +3582,7 @@ public final class Workbench extends BorderPane implements AutoCloseable {
                 configurationActions);
         left.getStyleClass().add("side-panel");
         tree.setPrefWidth(200);
-        left.setMinWidth(0);
+        left.setMinWidth(Region.USE_PREF_SIZE);
         VBox.setVgrow(tree, Priority.ALWAYS);
         return left;
     }

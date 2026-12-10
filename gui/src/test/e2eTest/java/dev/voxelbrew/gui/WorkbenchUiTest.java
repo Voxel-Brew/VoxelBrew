@@ -4431,6 +4431,10 @@ class WorkbenchUiTest {
         assertThat(fx(() -> ((Label) node("#sketch-error")).getText().isBlank()))
                 .isFalse();
         focus(stage);
+        text("sketch-inline-dimension", "=$");
+        assertThat(completionNames())
+                .containsExactly("plateWidth", "vb.project.version", "vb.slicer.layer_height", "vb.slicer.nozzle_diameter");
+        completionScreenshot("inline-dimension-parameter-order.png");
         text("sketch-inline-dimension", "=$plateW");
         key(KeyCode.TAB);
         assertThat(fx(() -> ((TextField) field).getText())).isEqualTo("=$plateWidth");

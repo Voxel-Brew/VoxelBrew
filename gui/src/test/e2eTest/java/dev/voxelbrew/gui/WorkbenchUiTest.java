@@ -4630,6 +4630,52 @@ class WorkbenchUiTest {
     }
 
     @Test
+    void designerOrbitsAroundBodyAndBackgroundPresses() throws Exception {
+        ready();
+        var mesh = new dev.voxelbrew.api.model.mesh.MeshData(
+                new double[] {100, 60, 0, 130, 60, 0, 130, 80, 0, 100, 80, 0},
+                new int[] {0, 1, 2, 0, 2, 3},
+                new int[] {1, 1});
+        var body = new DocumentController.Body("plate", new Feature.BodyRef("plate", "body"), mesh, 0);
+        var view = workbench.viewport();
+        var witness = new Point3D(126, 76, 0);
+        var selectedBody = new AtomicReference<String>();
+        fx(() -> {
+            view.showBodies(List.of(body));
+            view.onSelection((id, face) -> selectedBody.set(id));
+            return null;
+        });
+        for (var pivot : List.of(new Point3D(107, 67, 0), new Point3D(95, 70, 0))) {
+            var start = fx(() -> {
+                view.standardView("Top");
+                view.fit(Map.of("plate", mesh));
+                return view.modelToScreen(pivot);
+            });
+            var before = fx(() -> view.modelToScreen(witness));
+            primaryDrag(start, 65, -38);
+            assertThat(fx(() -> view.modelToScreen(pivot).distance(start)))
+                    .as("The point under the pointer stays fixed for a press at %s", pivot)
+                    .isLessThan(2);
+            assertThat(fx(() -> view.modelToScreen(witness).distance(before)))
+                    .as("The view rotated around the press")
+                    .isGreaterThan(5);
+            assertThat(selectedBody.get()).as("A drag does not select the body").isNull();
+        }
+        fx(() -> {
+            Screenshot.save(
+                    stage.getScene(), Path.of(System.getProperty("voxelbrew.ui.artifacts"), "designer-orbit.png"));
+            view.standardView("Top");
+            view.fit(Map.of("plate", mesh));
+            return null;
+        });
+        modelClick(107, 67, 0);
+        assertThat(selectedBody.get())
+                .as("A plain click still selects the body")
+                .isEqualTo("plate");
+        assertThat(fx(() -> view.orientationProperty().get())).isEqualTo(ViewOrientation.named("Top"));
+    }
+
+    @Test
     void shadedDesignerDrawsFaceBoundariesWithoutTriangulationLines() throws Exception {
         var mesh = new dev.voxelbrew.api.model.mesh.MeshData(
                 new double[] {0, 0, 0, 30, 0, 0, 30, 20, 0, 0, 20, 0}, new int[] {0, 1, 2, 0, 2, 3}, new int[] {1, 1});

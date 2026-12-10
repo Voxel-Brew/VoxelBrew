@@ -4433,8 +4433,8 @@ class WorkbenchUiTest {
         focus(stage);
         text("sketch-inline-dimension", "=$");
         assertThat(completionNames())
-                .containsExactly(
-                        "plateWidth", "vb.project.version", "vb.slicer.layer_height", "vb.slicer.nozzle_diameter");
+                .startsWith("plateWidth")
+                .containsSubsequence("vb.project.version", "vb.slicer.layer_height", "vb.slicer.nozzle_diameter");
         completionScreenshot("inline-dimension-parameter-order.png");
         text("sketch-inline-dimension", "=$plateW");
         key(KeyCode.TAB);

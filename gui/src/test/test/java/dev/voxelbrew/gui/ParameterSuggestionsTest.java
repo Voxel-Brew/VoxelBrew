@@ -77,11 +77,11 @@ class ParameterSuggestionsTest {
 
     @Test
     void numericFieldsSortUserParametersBeforeBuiltinsAndExcludeStringBuiltins() {
-        var parameters = ParameterSet.empty()
-                .put("width", ParameterUnit.MM, "10", "")
-                .put("height", ParameterUnit.MM, "5", "");
+        var parameters =
+                ParameterSet.empty().put("width", ParameterUnit.MM, "10", "").put("height", ParameterUnit.MM, "5", "");
         assertThat(ParameterSuggestions.matches(parameters, "", FormulaField.ExpressionType.NUMBER))
-                .containsExactly("height", "width", "vb.project.version", "vb.slicer.layer_height", "vb.slicer.nozzle_diameter");
+                .containsExactly(
+                        "height", "width", "vb.project.version", "vb.slicer.layer_height", "vb.slicer.nozzle_diameter");
         assertThat(ParameterSuggestions.matches(parameters, "vb.project.", FormulaField.ExpressionType.NUMBER))
                 .isEqualTo(List.of("vb.project.version"));
         assertThat(ParameterSuggestions.matches(parameters, "vb.os.", FormulaField.ExpressionType.NUMBER))

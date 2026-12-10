@@ -263,6 +263,35 @@ class WorkbenchUiTest {
     }
 
     @Test
+    void designerModelPaneCanCollapseAndReopen() throws Exception {
+        ready();
+        fx(() -> {
+            var design = (javafx.scene.layout.BorderPane) node("#design-workspace");
+            var split = (SplitPane) design.getCenter();
+            var model = (javafx.scene.layout.Region) split.getItems().getFirst();
+            double initialPosition = split.getDividerPositions()[0];
+            double initialWidth = model.getWidth();
+            assertThat(initialWidth).isPositive();
+
+            split.setDividerPosition(0, 0.08);
+            split.layout();
+            assertThat(model.getWidth()).isBetween(1.0, initialWidth);
+            Screenshot.save(
+                    stage.getScene(),
+                    Path.of(System.getProperty("voxelbrew.ui.artifacts"), "designer-narrow-model-pane.png"));
+
+            split.setDividerPosition(0, 0);
+            split.layout();
+            assertThat(model.getWidth()).isZero();
+
+            split.setDividerPosition(0, initialPosition);
+            split.layout();
+            assertThat(model.getWidth()).isCloseTo(initialWidth, within(1.0));
+            return null;
+        });
+    }
+
+    @Test
     void readmeLightSketchScreenshots() throws Exception {
         ready();
         choice("appearance", 1);

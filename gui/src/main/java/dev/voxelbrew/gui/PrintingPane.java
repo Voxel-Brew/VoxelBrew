@@ -2781,9 +2781,9 @@ final class PrintingPane extends BorderPane implements AutoCloseable {
         }
     }
 
-    void exportDefaultPrinters() {
-        var selected = PrinterExportDialog.choose(
-                getScene().getWindow(), translations, printers.load().entries());
+    void exportDefaultPrinters(javafx.stage.Window owner) {
+        var selected =
+                PrinterExportDialog.choose(owner, translations, printers.load().entries());
         if (selected.isEmpty()) return;
         try {
             int count = printers.exportDefaults(selected);
@@ -2795,7 +2795,7 @@ final class PrintingPane extends BorderPane implements AutoCloseable {
                             count,
                             printers.directory().toString()),
                     ButtonType.OK);
-            alert.initOwner(getScene().getWindow());
+            alert.initOwner(owner);
             alert.setTitle(translations.translate("print.exportPrinters"));
             alert.setHeaderText(null);
             Dialogs.showStandalone(alert);
@@ -2809,11 +2809,10 @@ final class PrintingPane extends BorderPane implements AutoCloseable {
                 || !hiddenPrinters.contains(entry.definition().printer().id());
     }
 
-    void manageVisiblePrinters() {
+    void manageVisiblePrinters(javafx.stage.Window owner) {
         try {
             var entries = printers.load().entries();
-            var visible = PrinterExportDialog.manageVisible(
-                    getScene().getWindow(), translations, entries, printerVisibility.hidden());
+            var visible = PrinterExportDialog.manageVisible(owner, translations, entries, printerVisibility.hidden());
             if (visible.isEmpty()) return;
             printerVisibility.saveVisible(entries, visible.get());
             reloadPrinters();

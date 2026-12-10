@@ -193,7 +193,7 @@ public final class DefaultGuiFactory implements GuiComponent.Factory {
                         mcpServerHost(),
                         resources().exporters,
                         files.importers(),
-                        printingPane(),
+                        this::printingPane,
                         printerPane(),
                         slicerSettings(),
                         appearance(),

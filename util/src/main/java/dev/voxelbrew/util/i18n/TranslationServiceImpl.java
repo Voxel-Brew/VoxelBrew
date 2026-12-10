@@ -27,8 +27,11 @@ public final class TranslationServiceImpl implements TranslationService {
                     .map(Locale::forLanguageTag)
                     .toList();
 
+    private static final Map<Locale, Map<String, String>> BUNDLED_TRANSLATIONS = loadBundledTranslations();
+
     private final Locale locale;
 
+    // Providers, user catalogs, and runtime registrations stay local to each service.
     private final Map<Locale, Map<String, String>> translations = new ConcurrentHashMap<>();
 
     private record Startup(Locale locale, Path directory, String source) {}
@@ -87,6 +90,54 @@ public final class TranslationServiceImpl implements TranslationService {
         }
     }
 
+    private static Map<Locale, Map<String, String>> loadBundledTranslations() {
+        var translations = new HashMap<Locale, Map<String, String>>();
+        var loader = TranslationServiceImpl.class.getClassLoader();
+        var control = ResourceBundle.Control.getNoFallbackControl(ResourceBundle.Control.FORMAT_PROPERTIES);
+        try {
+            var indexes = loader.getResources("META-INF/voxelbrew/translations");
+            while (indexes.hasMoreElements()) {
+                loadBundledIndex(indexes.nextElement(), loader, control, translations);
+            }
+        } catch (IOException failure) {
+            throw new UncheckedIOException("Cannot read bundled translation indexes", failure);
+        }
+        translations.replaceAll((locale, messages) -> Map.copyOf(messages));
+        return Map.copyOf(translations);
+    }
+
+    private static void loadBundledIndex(
+            URL index,
+            ClassLoader loader,
+            ResourceBundle.Control control,
+            Map<Locale, Map<String, String>> translations)
+            throws IOException {
+        try (var reader = new BufferedReader(new InputStreamReader(index.openStream(), StandardCharsets.UTF_8))) {
+            reader.lines()
+                    .map(String::strip)
+                    .filter(catalog -> !catalog.isEmpty() && !catalog.startsWith("#"))
+                    .forEachOrdered(catalog -> registerBundledCatalog(catalog, loader, control, translations));
+        }
+    }
+
+    private static void registerBundledCatalog(
+            String catalog,
+            ClassLoader loader,
+            ResourceBundle.Control control,
+            Map<Locale, Map<String, String>> translations) {
+        for (Locale language : BUNDLED_LOCALES) {
+            String resource = control.toResourceName(control.toBundleName(catalog, language), "properties");
+            if (loader.getResource(resource) == null) continue;
+            var bundle = ResourceBundle.getBundle(catalog, language, loader, control);
+            var messages = translations.computeIfAbsent(language, ignored -> new HashMap<>());
+            bundle.keySet().forEach(key -> messages.put(key, bundle.getString(key)));
+        }
+    }
+
+    private static String bundledTranslation(Locale language, String key) {
+        return BUNDLED_TRANSLATIONS.getOrDefault(language, Map.of()).get(key);
+    }
+
     public TranslationServiceImpl() {
         this(startup(Services.load(UserConfigService.class)));
     }
@@ -113,15 +164,18 @@ public final class TranslationServiceImpl implements TranslationService {
                     .orElse(null);
         }
         if (external != null) return Locale.forLanguageTag(external.getProperty("language.i18n"));
-        if (translations.containsKey(locale)) return locale;
+        if (supports(locale)) return locale;
         Locale language = Locale.forLanguageTag(locale.getLanguage());
         // Older system locale settings use the Norwegian macrolanguage tag for Bokmål.
         if (language.getLanguage().equals("no")) return Locale.forLanguageTag("nb");
-        return translations.containsKey(language) ? language : Locale.ENGLISH;
+        return supports(language) ? language : Locale.ENGLISH;
+    }
+
+    private boolean supports(Locale language) {
+        return BUNDLED_TRANSLATIONS.containsKey(language) || translations.containsKey(language);
     }
 
     private Map<String, Properties> loadCatalogs(Path directory) {
-        loadBundledTranslations();
         for (var provider : ServiceLoader.load(TranslationProvider.class)) {
             provider.getTranslations()
                     .forEach((language, messages) ->
@@ -153,46 +207,17 @@ public final class TranslationServiceImpl implements TranslationService {
                 .forEach(key -> registerTranslation(language, key, properties.getProperty(key)));
     }
 
-    private void loadBundledTranslations() {
-        var loader = TranslationServiceImpl.class.getClassLoader();
-        var control = ResourceBundle.Control.getNoFallbackControl(ResourceBundle.Control.FORMAT_PROPERTIES);
-        try {
-            var indexes = loader.getResources("META-INF/voxelbrew/translations");
-            while (indexes.hasMoreElements()) {
-                loadBundledIndex(indexes.nextElement(), loader, control);
-            }
-        } catch (IOException failure) {
-            throw new UncheckedIOException("Cannot read bundled translation indexes", failure);
-        }
-    }
-
-    private void loadBundledIndex(URL index, ClassLoader loader, ResourceBundle.Control control) throws IOException {
-        try (var reader = new BufferedReader(new InputStreamReader(index.openStream(), StandardCharsets.UTF_8))) {
-            reader.lines()
-                    .map(String::strip)
-                    .filter(catalog -> !catalog.isEmpty() && !catalog.startsWith("#"))
-                    .forEachOrdered(catalog -> registerBundledCatalog(catalog, loader, control));
-        }
-    }
-
-    private void registerBundledCatalog(String catalog, ClassLoader loader, ResourceBundle.Control control) {
-        for (Locale language : BUNDLED_LOCALES) {
-            String resource = control.toResourceName(control.toBundleName(catalog, language), "properties");
-            if (loader.getResource(resource) == null) continue;
-            var bundle = ResourceBundle.getBundle(catalog, language, loader, control);
-            bundle.keySet().forEach(key -> registerTranslation(language, key, bundle.getString(key)));
-        }
-    }
-
     private String lookup(Locale language, String key) {
-        return translations.getOrDefault(language, Map.of()).get(key);
+        var override = translations.getOrDefault(language, Map.of()).get(key);
+        return override == null ? bundledTranslation(language, key) : override;
     }
 
     @Override
     public String registerTranslation(@NonNull Locale locale, @NonNull String key, @NonNull String text) {
-        return translations
+        var previous = translations
                 .computeIfAbsent(locale, ignored -> new ConcurrentHashMap<>())
                 .put(key, text);
+        return previous == null ? bundledTranslation(locale, key) : previous;
     }
 
     @Override
@@ -202,7 +227,9 @@ public final class TranslationServiceImpl implements TranslationService {
 
     @Override
     public Set<Locale> supportedLocales() {
-        return Set.copyOf(translations.keySet());
+        var locales = new HashSet<>(BUNDLED_TRANSLATIONS.keySet());
+        locales.addAll(translations.keySet());
+        return Set.copyOf(locales);
     }
 
     @Override
@@ -219,16 +246,18 @@ public final class TranslationServiceImpl implements TranslationService {
     @Override
     public Map<String, String> languages() {
         var names = new TreeMap<String, String>();
-        var catalogs = Map.copyOf(translations);
-        catalogs.forEach((language, messages) -> {
-            String tag = messages.getOrDefault("language.i18n", language.toLanguageTag());
+        var locales = supportedLocales();
+        for (Locale language : locales) {
+            String tag = Objects.requireNonNullElse(lookup(language, "language.i18n"), language.toLanguageTag());
             Locale taggedLocale = Locale.forLanguageTag(tag);
             // A catalog alias must not hide a separately registered locale.
-            if (!language.equals(taggedLocale) && catalogs.containsKey(taggedLocale)) {
+            if (!language.equals(taggedLocale) && locales.contains(taggedLocale)) {
                 tag = language.toLanguageTag();
             }
-            names.put(tag, messages.getOrDefault("language.name", language.getDisplayName(language)));
-        });
+            names.put(
+                    tag,
+                    Objects.requireNonNullElse(lookup(language, "language.name"), language.getDisplayName(language)));
+        }
         return Collections.unmodifiableMap(names);
     }
 

@@ -681,6 +681,10 @@ class WorkbenchUiTest {
     void printerWorkspaceShortcutsFollowEnabledTabOrder() throws Exception {
         ready();
         openPrepared("plate-5mm.vxb");
+        var slicerTab = fx(() -> ((TabPane) node("#workspaces")).getTabs().get(1));
+        assertThat(fx(slicerTab::getContent))
+                .as("Opening a model in Designer leaves the Slicer workspace uninitialized")
+                .isNull();
         assertThat(fx(() -> ((TabPane) node("#workspaces"))
                         .getTabs().stream().map(Tab::getText).toList()))
                 .satisfiesExactly(
@@ -691,6 +695,7 @@ class WorkbenchUiTest {
         assertThat(selectedWorkspace()).isEqualTo("workspace-design");
         key(KeyCode.F3);
         assertThat(selectedWorkspace()).isEqualTo("workspace-print");
+        assertThat(fx(slicerTab::getContent)).isInstanceOf(PrintingPane.class);
         key(KeyCode.F2);
         assertThat(selectedWorkspace()).isEqualTo("workspace-design");
         shortcut(KeyCode.DIGIT3, false);

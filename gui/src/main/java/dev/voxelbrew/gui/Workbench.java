@@ -164,6 +164,7 @@ public final class Workbench extends BorderPane implements AutoCloseable {
 
     private long appearanceRequest;
 
+    private GCodeWindow gcodeWindow;
     private boolean closed, refreshing;
 
     private Popup exportNotification;
@@ -711,6 +712,7 @@ public final class Workbench extends BorderPane implements AutoCloseable {
         var fileMenu = menu("menu-file");
         var newItem = menuItem(translations.translate("action.new"), "new", true, this::newDocument);
         var openItem = menuItem(translations.translate("action.open"), "open", true, this::open);
+        var gcodeItem = menuItem(translations.translate("gcode.editor"), "gcode-editor", false, this::openGCodeEditor);
         var recentMenu = recentMenu();
         var saveItem = menuItem(translations.translate("action.save"), "save", true, () -> save(false));
         var importItem = menuItem(
@@ -724,6 +726,7 @@ public final class Workbench extends BorderPane implements AutoCloseable {
                 .addAll(
                         newItem,
                         openItem,
+                        gcodeItem,
                         recentMenu,
                         importItem,
                         new SeparatorMenuItem(),
@@ -3306,6 +3309,18 @@ public final class Workbench extends BorderPane implements AutoCloseable {
         }
         viewport.setDark(dark);
         if (printing != null) printing.setDark(dark);
+        if (gcodeWindow != null) gcodeWindow.setDark(dark);
+    }
+
+    private void openGCodeEditor() {
+        if (gcodeWindow != null) {
+            gcodeWindow.toFront();
+            return;
+        }
+        var editorWindow = new GCodeWindow(stage, translations, getStyleClass().contains("dark"));
+        gcodeWindow = editorWindow;
+        editorWindow.addEventHandler(javafx.stage.WindowEvent.WINDOW_HIDDEN, event -> gcodeWindow = null);
+        editorWindow.show();
     }
 
     /**
@@ -3322,6 +3337,7 @@ public final class Workbench extends BorderPane implements AutoCloseable {
         closed = true;
         stage.getProperties().remove(Workbench.class);
         backupTimer.stop();
+        if (gcodeWindow != null) gcodeWindow.close();
         if (exportNotification != null) exportNotification.hide();
         quickMenus.forEach(QuickMenu::close);
         if (mcpServer != null) mcpServer.close();

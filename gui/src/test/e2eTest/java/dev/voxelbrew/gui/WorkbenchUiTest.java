@@ -1160,6 +1160,7 @@ class WorkbenchUiTest {
                             Path.of(System.getProperty("voxelbrew.ui.artifacts"), "printer-filament-source-dark.png"));
                     var button = (Button) pane.lookup("#printer-print");
                     assertThat(button.isDisabled()).isFalse();
+                    assertThat(pane.lookup("#printer-transfer").isManaged()).isFalse();
                     button.fire();
                     return null;
                 });
@@ -1179,6 +1180,28 @@ class WorkbenchUiTest {
                 assertThat(release.getCount())
                         .as("Driver remains blocked during the responsiveness check")
                         .isEqualTo(1);
+                fx(() -> {
+                    var transfer = pane.lookup("#printer-transfer");
+                    assertThat(transfer.isVisible()).isTrue();
+                    assertThat(transfer.isManaged()).isTrue();
+                    assertThat(((Label) transfer.lookup(".label")).getText()).isEqualTo("Sending job…");
+                    var scene = pane.getScene();
+                    var artifacts = Path.of(System.getProperty("voxelbrew.ui.artifacts"));
+                    Screenshot.save(scene, artifacts.resolve("printer-sending-dark.png"));
+                    scene.getRoot().getStyleClass().setAll("root", "light");
+                    Screenshot.save(scene, artifacts.resolve("printer-sending-light.png"));
+                    return null;
+                });
+                release.countDown();
+                worker.submit(() -> {}).get(5, TimeUnit.SECONDS);
+                fx(() -> {
+                    var transfer = pane.lookup("#printer-transfer");
+                    assertThat(transfer.isVisible()).isFalse();
+                    assertThat(transfer.isManaged()).isFalse();
+                    assertThat(((Label) pane.lookup("#printer-message")).getText())
+                            .startsWith("Start requested.");
+                    return null;
+                });
             } finally {
                 release.countDown();
                 fx(() -> {

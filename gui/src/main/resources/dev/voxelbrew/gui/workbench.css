@@ -1865,6 +1865,45 @@
   -fx-text-fill: white;
 }
 
+.device-workspace .device-light-toggle {
+  -fx-background-color: transparent;
+  -fx-background-insets: 0;
+  -fx-background-radius: 7;
+  -fx-border-radius: 7;
+  -fx-text-fill: -device-ink;
+  -fx-alignment: center-left;
+  -fx-padding: 4;
+  -fx-graphic-text-gap: 8;
+  -fx-cursor: hand;
+}
+
+.device-workspace .device-light-toggle:focused {
+  -fx-border-color: -fx-focus-color;
+}
+
+.device-light-track {
+  -fx-min-width: 34;
+  -fx-min-height: 20;
+  -fx-background-color: -device-muted;
+  -fx-background-radius: 10;
+  -fx-padding: 3;
+  -fx-alignment: center-left;
+}
+
+.device-light-thumb {
+  -fx-min-width: 14;
+  -fx-min-height: 14;
+  -fx-max-width: 14;
+  -fx-max-height: 14;
+  -fx-background-color: white;
+  -fx-background-radius: 7;
+}
+
+.device-light-toggle:selected .device-light-track {
+  -fx-background-color: -device-action;
+  -fx-alignment: center-right;
+}
+
 .device-viewfinder {
   -fx-background-color: #131925;
   -fx-background-radius: 9;

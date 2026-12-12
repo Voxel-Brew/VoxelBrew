@@ -12,7 +12,9 @@ import dev.voxelbrew.printer.internal.JobRejectedException;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
@@ -48,8 +50,9 @@ final class DevicePane extends BorderPane implements AutoCloseable {
     private final ComboBox<String> lights = new ComboBox<>();
     private final ComboBox<Camera> cameras = new ComboBox<>();
     private final List<Button> motionButtons = new ArrayList<>();
-    private final Button lightOn;
-    private final Button lightOff;
+    private final ToggleButton lightToggle = new ToggleButton();
+    private final Map<String, LightState> reportedLights = new HashMap<>();
+    private final Map<String, LightState> acknowledgedLights = new HashMap<>();
     private final Button startVideo;
     private final Button stopVideo;
     private final ImageView video = new ImageView();
@@ -108,6 +111,14 @@ final class DevicePane extends BorderPane implements AutoCloseable {
         };
     }
 
+    private static StackPane lightSwitch() {
+        var thumb = new Region();
+        thumb.getStyleClass().add("device-light-thumb");
+        var track = new StackPane(thumb);
+        track.getStyleClass().add("device-light-track");
+        return track;
+    }
+
     private static VBox card(javafx.scene.Node... nodes) {
         var card = new VBox(12, nodes);
         card.getStyleClass().add("device-card");
@@ -142,6 +153,7 @@ final class DevicePane extends BorderPane implements AutoCloseable {
         var manage = new Button(text.translate("device.configure"));
         manage.setId("device-manage");
         manage.getStyleClass().add("device-primary");
+        UiHelp.describe(manage, text.translate("help.printers-configure-devices"));
         manage.setOnAction(
                 event -> this.configure.show(getScene().getWindow(), List.copyOf(printers.getItems()), this::reload));
         var refresh = button("refresh", this::reload);
@@ -177,8 +189,11 @@ final class DevicePane extends BorderPane implements AutoCloseable {
         lights.setConverter(display(this::lightName));
         lights.setId("device-light-target");
         lights.setAccessibleText(t("light"));
-        lightOn = button("on", () -> execute(new Light(lights.getValue(), true)));
-        lightOff = button("off", () -> execute(new Light(lights.getValue(), false)));
+        lightToggle.setId("device-light-toggle");
+        lightToggle.getStyleClass().add("device-light-toggle");
+        lightToggle.setAccessibleText(t("light"));
+        lightToggle.setGraphic(lightSwitch());
+        lightToggle.setOnAction(event -> execute(new Light(lights.getValue(), lightToggle.isSelected())));
         lights.valueProperty().addListener((o, previous, value) -> updateControls());
 
         cameras.setConverter(
@@ -221,8 +236,12 @@ final class DevicePane extends BorderPane implements AutoCloseable {
         var stepRow = new HBox(8, stepLabel, step);
         stepRow.setAlignment(javafx.geometry.Pos.CENTER_LEFT);
         var motion = card(section("controls"), jogs, stepRow, home, motionStatus);
+        lights.setMinWidth(0);
         lights.setMaxWidth(Double.MAX_VALUE);
-        var lamp = card(section("light"), lights, new HBox(6, lightOn, lightOff), lightStatus);
+        HBox.setHgrow(lights, Priority.ALWAYS);
+        var lightRow = new HBox(8, lights, lightToggle);
+        lightRow.setAlignment(javafx.geometry.Pos.CENTER_LEFT);
+        var lamp = card(section("light"), lightRow, lightStatus);
         var controls = new VBox(12, motion, lamp, message);
         controls.setMinWidth(220);
         var cameraActions = new FlowPane(8, 8, cameras, startVideo, stopVideo);
@@ -282,7 +301,9 @@ final class DevicePane extends BorderPane implements AutoCloseable {
         var button = new Button(positive ? "+" : "−");
         button.getStyleClass().add("device-jog");
         button.setId("device-jog-" + axis.name().toLowerCase(java.util.Locale.ROOT) + (positive ? "-plus" : "-minus"));
-        button.setAccessibleText(text.translate("device.live.jog", direction));
+        String description = text.translate("device.live.jog", direction);
+        button.setAccessibleText(description);
+        UiHelp.describe(button, description);
         button.setOnAction(event -> execute(new Jog(axis, step.getValue(), positive)));
         motionButtons.add(button);
         return button;
@@ -291,6 +312,7 @@ final class DevicePane extends BorderPane implements AutoCloseable {
     private Button button(String id, Runnable action) {
         var button = new Button(t(id));
         button.setId("device-" + id);
+        UiHelp.describe(button, button.getText());
         button.setOnAction(event -> action.run());
         return button;
     }
@@ -381,6 +403,8 @@ final class DevicePane extends BorderPane implements AutoCloseable {
         capabilities = null;
         reading = false;
         commanding = false;
+        reportedLights.clear();
+        acknowledgedLights.clear();
         lights.getItems().clear();
         cameras.getItems().clear();
         lightStatus.setText("");
@@ -402,40 +426,60 @@ final class DevicePane extends BorderPane implements AutoCloseable {
                 DriverStatus next;
                 synchronized (PrinterPane.operationLock(printer)) {
                     if (generation.get() != revision) return;
-                    if (inspect && selected instanceof DeviceControls controls) {
-                        discovered = controls.inspect(printer);
+                    if (selected instanceof DeviceControls controls) {
+                        discovered = controls.inspect(printer, inspect);
                         next = discovered.status();
                     } else {
                         next = selected.readPrinterStatus(printer.driverConfiguration());
                     }
                 }
                 Capabilities ready = discovered;
-                Platform.runLater(() -> acceptStatus(revision, next, ready));
+                Platform.runLater(() -> acceptStatus(revision, next, ready, inspect));
             } catch (Exception failure) {
-                Platform.runLater(() -> acceptStatus(revision, null, null));
+                Platform.runLater(() -> acceptStatus(revision, null, null, inspect));
             }
         });
     }
 
-    private void acceptStatus(long revision, DriverStatus next, Capabilities discovered) {
+    private void acceptStatus(long revision, DriverStatus next, Capabilities discovered, boolean inspect) {
         if (generation.get() != revision) return;
         reading = false;
         observation = next;
         status.setText(next == null ? t("offline") : t("state." + next.state().name()));
         if (discovered != null) {
-            capabilities = discovered;
-            lights.getItems().setAll(discovered.lights());
-            lights.getSelectionModel().selectFirst();
-            cameras.getItems().setAll(discovered.cameras());
-            cameras.getSelectionModel().selectFirst();
+            acceptLights(discovered.lights());
+            if (inspect) {
+                capabilities = discovered;
+                cameras.getItems().setAll(discovered.cameras());
+                cameras.getSelectionModel().selectFirst();
+            }
         }
-        if (playing == null && (discovered != null || capabilities == null)) {
+        if (playing == null && (inspect || capabilities == null)) {
             cameraStatus.setText(
                     capabilities != null && !capabilities.cameras().isEmpty()
                             ? t("cameraStopped")
                             : t("cameraUnavailable"));
         }
         updateControls();
+    }
+
+    private void acceptLights(List<LightTarget> targets) {
+        reportedLights.clear();
+        for (var light : targets) {
+            reportedLights.put(light.name(), light.state());
+            if (light.state() != LightState.UNKNOWN) acknowledgedLights.remove(light.name());
+        }
+        acknowledgedLights.keySet().retainAll(reportedLights.keySet());
+        var names = targets.stream().map(LightTarget::name).toList();
+        if (!lights.getItems().equals(names)) {
+            String selected = lights.getValue();
+            lights.getItems().setAll(names);
+            if (selected != null && names.contains(selected)) {
+                lights.setValue(selected);
+            } else {
+                lights.getSelectionModel().selectFirst();
+            }
+        }
     }
 
     private void execute(Command command) {
@@ -449,11 +493,13 @@ final class DevicePane extends BorderPane implements AutoCloseable {
         worker.execute(() -> {
             if (generation.get() != revision) return;
             String result;
+            boolean accepted = false;
             try {
                 synchronized (PrinterPane.operationLock(printer)) {
                     if (generation.get() != revision) return;
                     controls.execute(printer, command);
                 }
+                accepted = true;
                 result = t("commandAccepted");
             } catch (UnconfirmedCommandException failure) {
                 result = t("commandUnconfirmed");
@@ -463,14 +509,27 @@ final class DevicePane extends BorderPane implements AutoCloseable {
                 result = t("commandFailed");
             }
             String outcome = result;
+            boolean confirmed = accepted;
             Platform.runLater(() -> {
                 if (generation.get() != revision) return;
+                if (command instanceof Light light) recordLightCommand(light, confirmed);
                 commanding = false;
                 message.setText(outcome);
                 updateControls();
                 pollStatus();
             });
         });
+    }
+
+    private void recordLightCommand(Light light, boolean accepted) {
+        if (accepted) {
+            var state = light.on() ? LightState.ON : LightState.OFF;
+            acknowledgedLights.put(light.target(), state);
+            reportedLights.put(light.target(), state);
+        } else {
+            acknowledgedLights.remove(light.target());
+            reportedLights.put(light.target(), LightState.UNKNOWN);
+        }
     }
 
     private void updateControls() {
@@ -487,15 +546,31 @@ final class DevicePane extends BorderPane implements AutoCloseable {
         motionButtons.forEach(button -> button.setDisable(motionDisabled));
         step.setDisable(motionDisabled);
         motionStatus.setText(motionMessage(motion));
-        boolean hasLights = lights.getValue() != null;
-        boolean lightsDisabled = !ready || !hasLights || commanding;
-        lights.setDisable(lightsDisabled);
-        lightOn.setDisable(lightsDisabled);
-        lightOff.setDisable(lightsDisabled);
-        lightStatus.setText(capabilities != null && !hasLights ? t("lightUnavailable") : "");
+        updateLightControl(ready);
         startVideo.setDisable(!ready || cameras.getValue() == null);
         startVideo.setVisible(playing == null);
         stopVideo.setVisible(playing != null);
+    }
+
+    private void updateLightControl(boolean ready) {
+        String target = lights.getValue();
+        boolean available = target != null;
+        boolean disabled = !ready || !available || commanding;
+        lights.setDisable(disabled);
+        lightToggle.setDisable(disabled);
+        lightToggle.setVisible(available);
+        lightToggle.setManaged(available);
+        var state = reportedLights.getOrDefault(target, LightState.UNKNOWN);
+        if (state == LightState.UNKNOWN) {
+            state = acknowledgedLights.getOrDefault(target, LightState.UNKNOWN);
+        }
+        lightToggle.setSelected(state == LightState.ON);
+        UiHelp.describe(lightToggle, t(state == LightState.ON ? "off" : "on"));
+        if (capabilities != null && !available) {
+            lightStatus.setText(t("lightUnavailable"));
+        } else {
+            lightStatus.setText(available && state == LightState.UNKNOWN ? t("state.UNKNOWN") : "");
+        }
     }
 
     private String motionMessage(boolean motion) {

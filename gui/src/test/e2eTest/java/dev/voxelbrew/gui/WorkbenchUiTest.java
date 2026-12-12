@@ -962,6 +962,7 @@ class WorkbenchUiTest {
     void deviceWorkspaceConnectsToSavedPrinterAndStopsVideoOnSwitch() throws Exception {
         var server = com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("127.0.0.1", 0), 0);
         var streamEnded = new CountDownLatch(1);
+        var lampOn = new AtomicBoolean(true);
         var motion = new AtomicReference<String>();
         var jpeg = new java.io.ByteArrayOutputStream();
         var sample = new java.awt.image.BufferedImage(320, 180, java.awt.image.BufferedImage.TYPE_INT_RGB);
@@ -1005,8 +1006,8 @@ class WorkbenchUiTest {
                 String result = switch (exchange.getRequestURI().getPath()) {
                     case "/printer/objects/query" -> """
                             {"status":{"print_stats":{"state":"standby"},"webhooks":{"state":"ready"},
-                            "toolhead":{"homed_axes":"xyz"}}}
-                            """;
+                            "toolhead":{"homed_axes":"xyz"},"neopixel enclosure":{"color_data":[[%d,0,0,0]]}}}
+                            """.formatted(lampOn.get() ? 1 : 0);
                     case "/printer/objects/list" -> """
                             {"objects":["neopixel enclosure"]}
                             """;
@@ -1014,8 +1015,13 @@ class WorkbenchUiTest {
                             {"webcams":[{"name":"Workbench camera","stream_url":"/webcam","enabled":true}]}
                             """;
                     case "/printer/gcode/script" -> {
-                        motion.set(new String(
-                                exchange.getRequestBody().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8));
+                        String command = new String(
+                                exchange.getRequestBody().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+                        if (command.contains("SET_LED LED=enclosure")) {
+                            lampOn.set(command.contains("RED=1"));
+                        } else {
+                            motion.set(command);
+                        }
                         yield "\"ok\"";
                     }
                     default -> "{}";
@@ -1062,6 +1068,22 @@ class WorkbenchUiTest {
                 }
                 fx(() -> {
                     assertThat(node("#device-cameraStart").isDisabled()).isFalse();
+                    var light = (ToggleButton) node("#device-light-toggle");
+                    assertThat(light.getParent())
+                            .isSameAs(node("#device-light-target").getParent());
+                    assertThat(light.isSelected()).isTrue();
+                    light.fire();
+                    return null;
+                });
+                awaitDeviceLight(false);
+                assertThat(lampOn.get()).isFalse();
+                fx(() -> {
+                    ((ToggleButton) node("#device-light-toggle")).fire();
+                    return null;
+                });
+                awaitDeviceLight(true);
+                assertThat(lampOn.get()).isTrue();
+                fx(() -> {
                     ((Button) node("#device-home")).fire();
                     ((Button) node("#device-cameraStart")).fire();
                     return null;
@@ -1091,6 +1113,22 @@ class WorkbenchUiTest {
                 server.stop(0);
             }
         }
+    }
+
+    private void awaitDeviceLight(boolean selected) throws Exception {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        while (System.nanoTime() < deadline) {
+            if (fx(() -> {
+                var toggle = (ToggleButton) node("#device-light-toggle");
+                return !toggle.isDisabled() && toggle.isSelected() == selected;
+            })) {
+                return;
+            }
+            Thread.sleep(25);
+        }
+        assertThat(fx(() -> ((ToggleButton) node("#device-light-toggle")).isSelected()))
+                .isEqualTo(selected);
+        assertThat(fx(() -> node("#device-light-toggle").isDisabled())).isFalse();
     }
 
     private String selectedWorkspace() throws Exception {

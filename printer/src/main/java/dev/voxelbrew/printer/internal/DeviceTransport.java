@@ -18,7 +18,7 @@ public interface DeviceTransport extends AutoCloseable {
         return List.of();
     }
 
-    default List<String> lights() throws IOException {
+    default List<LightTarget> lights() throws IOException {
         return List.of();
     }
 

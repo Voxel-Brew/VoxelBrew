@@ -149,7 +149,7 @@ class BambuSessionTest {
             peer.reports.accept("""
                     {"print":{"gcode_state":"PAUSE","lights_report":[{"node":"chamber_light","mode":"off"}]}}
                     """.getBytes(java.nio.charset.StandardCharsets.UTF_8));
-            assertThat(session.lights()).containsExactly("chamber_light");
+            assertThat(session.lights()).containsExactly(new LightTarget("chamber_light", LightState.OFF));
             assertThatThrownBy(() -> session.execute(new Home())).isInstanceOf(JobRejectedException.class);
             assertThat(peer.submissions).isZero();
             session.execute(new Light("chamber_light", true));

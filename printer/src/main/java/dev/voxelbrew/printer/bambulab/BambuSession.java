@@ -123,15 +123,24 @@ final class BambuSession implements DeviceTransport {
     }
 
     @Override
-    public List<String> lights() {
+    public List<LightTarget> lights() {
         synchronized (report) {
-            var lights = new ArrayList<String>();
+            var lights = new LinkedHashMap<String, LightState>();
             for (var entry : TransportValues.array(report.get("lights_report"))) {
-                String node =
-                        TransportValues.string(TransportValues.object(entry).get("node"));
-                if (Set.of("chamber_light", "work_light").contains(node)) lights.add(node);
+                var reportEntry = TransportValues.object(entry);
+                String node = TransportValues.string(reportEntry.get("node"));
+                if (Set.of("chamber_light", "work_light").contains(node)) {
+                    var mode = switch (TransportValues.string(reportEntry.get("mode"))) {
+                        case "on", "flashing" -> LightState.ON;
+                        case "off" -> LightState.OFF;
+                        default -> LightState.UNKNOWN;
+                    };
+                    lights.put(node, mode);
+                }
             }
-            return lights.stream().distinct().toList();
+            return lights.entrySet().stream()
+                    .map(light -> new LightTarget(light.getKey(), light.getValue()))
+                    .toList();
         }
     }
 
@@ -140,7 +149,9 @@ final class BambuSession implements DeviceTransport {
         var status = status();
         var body = new JsonObject();
         if (command instanceof Light light) {
-            if (!lights().contains(light.target())) throw new JobRejectedException("Printer light is unavailable");
+            if (lights().stream().noneMatch(target -> target.name().equals(light.target()))) {
+                throw new JobRejectedException("Printer light is unavailable");
+            }
             body.addProperty("command", "ledctrl");
             body.addProperty("led_node", light.target());
             body.addProperty("led_mode", light.on() ? "on" : "off");

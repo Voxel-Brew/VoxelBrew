@@ -101,6 +101,19 @@ final class MoonrakerSession implements DeviceTransport {
         };
     }
 
+    private static LightState lightState(JsonElement data) {
+        boolean reported = false;
+        for (var pixel : TransportValues.array(data)) {
+            for (var channel : TransportValues.array(pixel)) {
+                if (channel instanceof JsonPrimitive value && value.isNumber()) {
+                    if (value.getAsDouble() > 0) return LightState.ON;
+                    reported = true;
+                }
+            }
+        }
+        return reported ? LightState.OFF : LightState.UNKNOWN;
+    }
+
     private static int effectivePort(URI uri) {
         if (uri.getPort() >= 0) return uri.getPort();
         return "https".equalsIgnoreCase(uri.getScheme()) ? 443 : 80;
@@ -201,17 +214,39 @@ final class MoonrakerSession implements DeviceTransport {
     }
 
     @Override
-    public List<String> lights() throws IOException {
+    public List<LightTarget> lights() throws IOException {
+        var objects = lightObjects();
+        if (objects.isEmpty()) return List.of();
+        String query = objects.values().stream()
+                .map(name -> URLEncoder.encode(name, StandardCharsets.UTF_8) + "=color_data")
+                .collect(java.util.stream.Collectors.joining("&"));
+        JsonObject status;
+        try {
+            var result = TransportValues.object(
+                    request("/printer/objects/query?" + query, null).get("result"));
+            status = TransportValues.object(result.get("status"));
+        } catch (JobRejectedException ignored) {
+            status = new JsonObject();
+        }
+        var lights = new ArrayList<LightTarget>();
+        for (var entry : objects.entrySet()) {
+            var color = TransportValues.object(status.get(entry.getValue())).get("color_data");
+            lights.add(new LightTarget(entry.getKey(), lightState(color)));
+        }
+        return List.copyOf(lights);
+    }
+
+    private Map<String, String> lightObjects() throws IOException {
         var result =
                 TransportValues.object(request("/printer/objects/list", null).get("result"));
-        var lights = new ArrayList<String>();
+        var lights = new TreeMap<String, String>();
         for (var item : TransportValues.array(result.get("objects"))) {
             String name = TransportValues.string(item);
             if (name.matches("(led|neopixel|dotstar|pca9533|pca9632) [A-Za-z0-9_-]+")) {
-                lights.add(name.substring(name.indexOf(' ') + 1));
+                lights.putIfAbsent(name.substring(name.indexOf(' ') + 1), name);
             }
         }
-        return lights.stream().distinct().sorted().toList();
+        return lights;
     }
 
     @Override
@@ -266,7 +301,9 @@ final class MoonrakerSession implements DeviceTransport {
     public void execute(Command command) throws IOException {
         String script;
         if (command instanceof Light light) {
-            if (!lights().contains(light.target())) throw new JobRejectedException("Printer light is unavailable");
+            if (!lightObjects().containsKey(light.target())) {
+                throw new JobRejectedException("Printer light is unavailable");
+            }
             String value = light.on() ? "1" : "0";
             script = "SET_LED LED=" + light.target() + " RED=" + value + " GREEN=" + value + " BLUE=" + value
                     + " WHITE=" + value;

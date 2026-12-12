@@ -122,7 +122,7 @@ public final class BambuLabDriver implements FilamentRouting, DeviceControls {
     }
 
     @Override
-    public Capabilities inspect(Printer printer) throws IOException {
+    public Capabilities inspect(Printer printer, boolean includeCameras) throws IOException {
         var config = printer.driverConfiguration();
         validate(config);
         try (var session = transports.open(config)) {
@@ -131,7 +131,7 @@ public final class BambuLabDriver implements FilamentRouting, DeviceControls {
                     status,
                     true,
                     session.lights(),
-                    BambuCamera.cameras(printer.profile().id(), connection(config)));
+                    includeCameras ? BambuCamera.cameras(printer.profile().id(), connection(config)) : List.of());
         }
     }
 

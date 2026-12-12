@@ -102,6 +102,7 @@ class MoonrakerDriverTest {
         assertThat(driver.inspect(u1).cameras())
                 .extracting(Camera::name)
                 .containsExactly("USB camera", "Chamber camera");
+        assertThat(driver.inspect(u1, false).cameras()).isEmpty();
         var other = new Printer("other", "Other", driver.id(), config(), profiles.require("generic-marlin-200-0.4"));
         assertThat(driver.inspect(other).cameras()).containsExactly(usb);
     }

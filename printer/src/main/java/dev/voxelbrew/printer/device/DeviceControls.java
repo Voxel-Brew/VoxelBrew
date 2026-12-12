@@ -53,7 +53,15 @@ public interface DeviceControls extends Driver {
         }
     }
 
-    record Capabilities(DriverStatus status, boolean motion, List<String> lights, List<Camera> cameras) {
+    enum LightState {
+        OFF,
+        ON,
+        UNKNOWN
+    }
+
+    record LightTarget(String name, LightState state) {}
+
+    record Capabilities(DriverStatus status, boolean motion, List<LightTarget> lights, List<Camera> cameras) {
         public Capabilities {
             Objects.requireNonNull(status);
             lights = List.copyOf(lights);
@@ -93,7 +101,12 @@ public interface DeviceControls extends Driver {
         return status.state() == DriverStatus.State.IDLE || status.state() == DriverStatus.State.COMPLETE;
     }
 
-    Capabilities inspect(Printer printer) throws IOException;
+    default Capabilities inspect(Printer printer) throws IOException {
+        return inspect(printer, true);
+    }
+
+    /** Reads current controls and optionally discovers available camera feeds. */
+    Capabilities inspect(Printer printer, boolean includeCameras) throws IOException;
 
     void execute(Printer printer, Command command) throws IOException;
 }

@@ -113,13 +113,13 @@ public final class MoonrakerDriver implements FilamentRouting, DeviceControls {
     }
 
     @Override
-    public Capabilities inspect(Printer printer) throws IOException {
+    public Capabilities inspect(Printer printer, boolean includeCameras) throws IOException {
         var config = printer.driverConfiguration();
         validate(config);
         try (var session = transports.open(config)) {
             var status = session.status();
-            var cameras = session.cameras();
-            if ("snapmaker-u1".equals(printer.profile().id())) {
+            var cameras = includeCameras ? session.cameras() : List.<Camera>of();
+            if (includeCameras && "snapmaker-u1".equals(printer.profile().id())) {
                 var u1Cameras = new ArrayList<>(cameras);
                 u1Cameras.add(SnapmakerU1Camera.camera(connection(config)));
                 cameras = u1Cameras;

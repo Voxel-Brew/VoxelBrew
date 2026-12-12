@@ -24,6 +24,7 @@ import javafx.animation.KeyFrame;
 import javafx.animation.Timeline;
 import javafx.application.Platform;
 import javafx.geometry.Insets;
+import javafx.geometry.Pos;
 import javafx.scene.control.*;
 import javafx.scene.image.Image;
 import javafx.scene.image.ImageView;
@@ -125,6 +126,12 @@ final class DevicePane extends BorderPane implements AutoCloseable {
         return card;
     }
 
+    private static Label axisMarker(String axis) {
+        var label = new Label(axis);
+        label.getStyleClass().add("device-axis-label");
+        return label;
+    }
+
     DevicePane(
             PrinterStore store,
             DriverRegistry drivers,
@@ -175,16 +182,7 @@ final class DevicePane extends BorderPane implements AutoCloseable {
         stepLabel.setLabelFor(step);
         var home = button("home", () -> execute(new Home()));
         motionButtons.add(home);
-        var jogs = new HBox(6);
-        for (var axis : Axis.values()) {
-            var axisTitle = new Label(axis.name());
-            axisTitle.getStyleClass().add("device-axis-label");
-            var moves = new HBox(3, jog(axis, false), jog(axis, true));
-            var group = new VBox(5, axisTitle, moves);
-            group.setAlignment(javafx.geometry.Pos.CENTER);
-            group.getStyleClass().add("device-axis");
-            jogs.getChildren().add(group);
-        }
+        var jogs = jogControls();
 
         lights.setConverter(display(this::lightName));
         lights.setId("device-light-target");
@@ -296,9 +294,28 @@ final class DevicePane extends BorderPane implements AutoCloseable {
         updateControls();
     }
 
-    private Button jog(Axis axis, boolean positive) {
+    private HBox jogControls() {
+        var xy = new GridPane();
+        xy.setId("device-jog-xy");
+        xy.getStyleClass().add("device-jog-pad");
+        xy.add(jog(Axis.Y, true, "↑"), 1, 0);
+        xy.add(jog(Axis.X, false, "←"), 0, 1);
+        xy.add(axisMarker("X/Y"), 1, 1);
+        xy.add(jog(Axis.X, true, "→"), 2, 1);
+        xy.add(jog(Axis.Y, false, "↓"), 1, 2);
+
+        var z = new VBox(4, jog(Axis.Z, true, "↑"), axisMarker("Z"), jog(Axis.Z, false, "↓"));
+        z.setId("device-jog-z");
+        z.setAlignment(Pos.CENTER);
+        z.getStyleClass().add("device-jog-pad");
+        var controls = new HBox(10, xy, z);
+        controls.setAlignment(Pos.CENTER_LEFT);
+        return controls;
+    }
+
+    private Button jog(Axis axis, boolean positive, String arrow) {
         String direction = axis + (positive ? "+" : "−");
-        var button = new Button(positive ? "+" : "−");
+        var button = new Button(arrow);
         button.getStyleClass().add("device-jog");
         button.setId("device-jog-" + axis.name().toLowerCase(java.util.Locale.ROOT) + (positive ? "-plus" : "-minus"));
         String description = text.translate("device.live.jog", direction);

@@ -1813,14 +1813,21 @@
 }
 
 .device-axis-label {
-  -fx-font-size: 11px;
+  -fx-min-width: 32;
+  -fx-min-height: 32;
+  -fx-background-color: -device-selected;
+  -fx-background-radius: 16;
+  -fx-alignment: center;
+  -fx-font-size: 10px;
   -fx-font-weight: bold;
 }
 
-.device-axis {
-  -fx-padding: 4;
+.device-jog-pad {
+  -fx-hgap: 4;
+  -fx-vgap: 4;
+  -fx-padding: 6;
   -fx-background-color: -device-subtle;
-  -fx-background-radius: 8;
+  -fx-background-radius: 10;
 }
 
 .device-workspace .button,
@@ -1842,9 +1849,13 @@
 
 .device-workspace .device-jog {
   -fx-background-color: -device-card;
-  -fx-padding: 3 6;
-  -fx-min-width: 24;
-  -fx-min-height: 27;
+  -fx-padding: 0;
+  -fx-min-width: 32;
+  -fx-min-height: 32;
+  -fx-pref-width: 32;
+  -fx-pref-height: 32;
+  -fx-font-size: 17px;
+  -fx-font-weight: normal;
 }
 
 .device-workspace .button:hover,

@@ -1083,6 +1083,9 @@ class WorkbenchUiTest {
                 });
                 awaitDeviceLight(true);
                 assertThat(lampOn.get()).isTrue();
+                assertDeviceJog("x-minus", "←", "G1 X-1 F1200", motion);
+                assertDeviceJog("y-plus", "↑", "G1 Y1 F1200", motion);
+                assertDeviceJog("z-minus", "↓", "G1 Z-1 F300", motion);
                 fx(() -> {
                     ((Button) node("#device-home")).fire();
                     ((Button) node("#device-cameraStart")).fire();
@@ -1113,6 +1116,28 @@ class WorkbenchUiTest {
                 server.stop(0);
             }
         }
+    }
+
+    private void assertDeviceJog(String direction, String arrow, String expected, AtomicReference<String> motion)
+            throws Exception {
+        String selector = "#device-jog-" + direction;
+        fx(() -> {
+            var control = (Button) node(selector);
+            assertThat(control.getText()).isEqualTo(arrow);
+            assertThat(control.isDisabled()).isFalse();
+            control.fire();
+            return null;
+        });
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        while (System.nanoTime() < deadline) {
+            var latest = motion.get();
+            if (latest != null
+                    && latest.contains(expected)
+                    && fx(() -> !node(selector).isDisabled())) return;
+            Thread.sleep(25);
+        }
+        assertThat(motion.get()).contains(expected);
+        assertThat(fx(() -> node(selector).isDisabled())).isFalse();
     }
 
     private void awaitDeviceLight(boolean selected) throws Exception {

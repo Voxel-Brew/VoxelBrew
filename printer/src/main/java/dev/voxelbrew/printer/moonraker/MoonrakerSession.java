@@ -145,7 +145,8 @@ final class MoonrakerSession implements DeviceTransport {
     @Override
     public DriverStatus status() throws IOException {
 
-        JsonObject root = request("/printer/objects/query?print_stats&virtual_sdcard&extruder&heater_bed", null)
+        JsonObject root = request(
+                        "/printer/objects/query?print_stats&virtual_sdcard&toolhead&extruder&heater_bed", null)
                 .getAsJsonObject("result")
                 .getAsJsonObject("status");
         if (root == null || !root.has("print_stats")) throw new IOException("Moonraker did not report printer state");
@@ -163,10 +164,19 @@ final class MoonrakerSession implements DeviceTransport {
                 mapped,
                 print.has("filename") ? print.get("filename").getAsString() : "",
                 number(root.getAsJsonObject("virtual_sdcard"), "progress"),
-                number(root.getAsJsonObject("extruder"), "temperature"),
+                nozzleTemperature(root),
                 number(root.getAsJsonObject("heater_bed"), "temperature"),
                 OptionalDouble.empty(),
                 state);
+    }
+
+    private OptionalDouble nozzleTemperature(JsonObject status) throws IOException {
+        var toolhead = TransportValues.object(status.get("toolhead"));
+        String extruder = TransportValues.string(toolhead.get("extruder"));
+        if (extruder.matches("extruder[0-9]+")) {
+            return number(queryObject(extruder), "temperature");
+        }
+        return number(status.getAsJsonObject("extruder"), "temperature");
     }
 
     @Override

@@ -87,6 +87,36 @@ class MoonrakerSessionTest {
     }
 
     @Test
+    void reportsTheActiveToolTemperatureInsteadOfTheParkedNozzle() throws Exception {
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/printer/objects/query", exchange -> {
+            String query = exchange.getRequestURI().getQuery();
+            String status = switch (query) {
+                case "print_stats&virtual_sdcard&toolhead&extruder&heater_bed" -> """
+                    {"print_stats":{"state":"printing"},"toolhead":{"extruder":"extruder2"},
+                    "extruder":{"temperature":24},"heater_bed":{"temperature":60}}
+                    """;
+                case "extruder2" -> """
+                    {"extruder2":{"temperature":210}}
+                    """;
+                default -> "{}";
+            };
+            byte[] data = ("{\"result\":{\"status\":" + status + "}}").getBytes(StandardCharsets.UTF_8);
+            try (exchange) {
+                exchange.sendResponseHeaders(200, data.length);
+                exchange.getResponseBody().write(data);
+            }
+        });
+        server.start();
+        try (var session = new MoonrakerSession(
+                new Connection("http://127.0.0.1:" + server.getAddress().getPort(), "", ""))) {
+            assertThat(session.status().nozzle().orElseThrow()).isEqualTo(210);
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
     void definiteHttpRejectionAndMonitoringFailureAreCheckedWithoutRetry() throws Exception {
         var starts = new java.util.concurrent.atomic.AtomicInteger();
         var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
@@ -134,7 +164,7 @@ class MoonrakerSessionTest {
             String response;
             if (exchange.getRequestURI().getPath().endsWith("query")) {
                 response = "{\"result\":{\"status\":{\"print_stats\":{\"state\":\"" + state.get()
-                        + "\"},\"virtual_sdcard\":{\"progress\":0.25}}}}";
+                        + "\"},\"virtual_sdcard\":{\"progress\":0.25},\"extruder\":{\"temperature\":205}}}}";
             } else if (exchange.getRequestURI().getPath().endsWith("upload")) {
                 String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
                 assertThat(body.contains("G1 X10")).isTrue();
@@ -163,7 +193,9 @@ class MoonrakerSessionTest {
             assertThat(calls).contains("/printer/print/start?filename=jobs%2Fstored.gcode");
             state.set("printing");
             assertThatThrownBy(() -> session.start(receipt)).isInstanceOf(java.io.IOException.class);
-            assertThat(session.status().progress().orElseThrow()).isEqualTo(0.25);
+            var status = session.status();
+            assertThat(status.progress().orElseThrow()).isEqualTo(0.25);
+            assertThat(status.nozzle().orElseThrow()).isEqualTo(205);
         } finally {
             server.stop(0);
         }

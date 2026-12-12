@@ -36,6 +36,7 @@ final class KeyboardShortcuts {
             binding(Scope.DOCUMENT, "workspace-design", false, "F2"),
             binding(Scope.DOCUMENT, "workspace-print", false, "F3"),
             binding(Scope.DOCUMENT, "workspace-printer", false, "F4"),
+            binding(Scope.DOCUMENT, "workspace-device", false, "F5"),
             binding(Scope.DOCUMENT, "context-help", true, "F1"),
             binding(Scope.DESIGN, "constrained-sketch", false, "K"),
             binding(Scope.DESIGN, "operations-menu", false, "O"),

@@ -2,6 +2,8 @@ package dev.voxelbrew.printer.bambulab;
 
 import com.google.gson.*;
 import dev.voxelbrew.api.printer.driver.*;
+import dev.voxelbrew.printer.device.DeviceControls;
+import dev.voxelbrew.printer.device.DeviceControls.*;
 import dev.voxelbrew.printer.internal.*;
 import dev.voxelbrew.printer.internal.FilamentRouting.Kind;
 import dev.voxelbrew.printer.internal.FilamentRouting.Source;
@@ -118,6 +120,47 @@ final class BambuSession implements DeviceTransport {
                     minutes.isPresent() ? OptionalDouble.of(minutes.getAsDouble() * 60) : minutes,
                     commandFailure.isEmpty() ? state : commandFailure);
         }
+    }
+
+    @Override
+    public List<String> lights() {
+        synchronized (report) {
+            var lights = new ArrayList<String>();
+            for (var entry : TransportValues.array(report.get("lights_report"))) {
+                String node =
+                        TransportValues.string(TransportValues.object(entry).get("node"));
+                if (Set.of("chamber_light", "work_light").contains(node)) lights.add(node);
+            }
+            return lights.stream().distinct().toList();
+        }
+    }
+
+    @Override
+    public void execute(Command command) throws IOException {
+        var status = status();
+        var body = new JsonObject();
+        if (command instanceof Light light) {
+            if (!lights().contains(light.target())) throw new JobRejectedException("Printer light is unavailable");
+            body.addProperty("command", "ledctrl");
+            body.addProperty("led_node", light.target());
+            body.addProperty("led_mode", light.on() ? "on" : "off");
+            body.addProperty("led_on_time", 0);
+            body.addProperty("led_off_time", 0);
+            body.addProperty("loop_times", 0);
+            body.addProperty("interval_time", 0);
+            peer.control("system", body);
+            return;
+        }
+        if (!DeviceControls.canMove(status)) {
+            throw new JobRejectedException("Printer is not ready for manual motion");
+        }
+        String script = command instanceof Jog jog
+                ? "M100 2 push_ref_mod e\nG91\n" + jog.moveLine() + "\nM100 2 pop_ref_mod e\nM400\n"
+                : "G28\nM400\n";
+        body.addProperty("command", "gcode_line");
+        body.addProperty("param", script);
+        body.addProperty("user_id", "0");
+        peer.control("print", body);
     }
 
     private String string(String key) {

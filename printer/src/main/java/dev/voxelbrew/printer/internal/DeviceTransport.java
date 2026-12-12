@@ -1,6 +1,7 @@
 package dev.voxelbrew.printer.internal;
 
 import dev.voxelbrew.api.printer.driver.DriverStatus;
+import dev.voxelbrew.printer.device.DeviceControls.*;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.List;
@@ -15,6 +16,18 @@ public interface DeviceTransport extends AutoCloseable {
 
     default List<FilamentRouting.Source> filamentSources() throws IOException {
         return List.of();
+    }
+
+    default List<String> lights() throws IOException {
+        return List.of();
+    }
+
+    default List<Camera> cameras() throws IOException {
+        return List.of();
+    }
+
+    default void execute(Command command) throws IOException {
+        throw new JobRejectedException("Device controls are unavailable");
     }
 
     Upload upload(Path artifact, DoubleConsumer progress) throws IOException;

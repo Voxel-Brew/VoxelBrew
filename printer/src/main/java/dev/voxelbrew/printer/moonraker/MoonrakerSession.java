@@ -2,6 +2,7 @@ package dev.voxelbrew.printer.moonraker;
 
 import com.google.gson.*;
 import dev.voxelbrew.api.printer.driver.*;
+import dev.voxelbrew.printer.device.DeviceControls.*;
 import dev.voxelbrew.printer.internal.*;
 import dev.voxelbrew.printer.internal.FilamentRouting.Kind;
 import dev.voxelbrew.printer.internal.FilamentRouting.Source;
@@ -100,6 +101,11 @@ final class MoonrakerSession implements DeviceTransport {
         };
     }
 
+    private static int effectivePort(URI uri) {
+        if (uri.getPort() >= 0) return uri.getPort();
+        return "https".equalsIgnoreCase(uri.getScheme()) ? 443 : 80;
+    }
+
     MoonrakerSession(Connection device) {
         this.device = device;
         base = device.address().replaceAll("/+$", "");
@@ -192,6 +198,107 @@ final class MoonrakerSession implements DeviceTransport {
             if (!"false".equals(TransportValues.string(mmu.get("enabled")))) return gates(mmu);
         }
         return List.of(activeSpool());
+    }
+
+    @Override
+    public List<String> lights() throws IOException {
+        var result =
+                TransportValues.object(request("/printer/objects/list", null).get("result"));
+        var lights = new ArrayList<String>();
+        for (var item : TransportValues.array(result.get("objects"))) {
+            String name = TransportValues.string(item);
+            if (name.matches("(led|neopixel|dotstar|pca9533|pca9632) [A-Za-z0-9_-]+")) {
+                lights.add(name.substring(name.indexOf(' ') + 1));
+            }
+        }
+        return lights.stream().distinct().sorted().toList();
+    }
+
+    @Override
+    public List<Camera> cameras() throws IOException {
+        JsonObject result;
+        try {
+            result =
+                    TransportValues.object(request("/server/webcams/list", null).get("result"));
+        } catch (JobRejectedException ignored) {
+            // Older Moonraker versions may not provide the webcam API.
+            return List.of();
+        }
+        var cameras = new ArrayList<Camera>();
+        for (var item : TransportValues.array(result.get("webcams"))) {
+            var camera = TransportValues.object(item);
+            if ("false".equals(TransportValues.string(camera.get("enabled")))) continue;
+            String name = TransportValues.string(camera.get("name"));
+            String stream = TransportValues.string(camera.get("stream_url"));
+            if (name.isBlank() || stream.isBlank()) continue;
+            camera(name, stream, camera).ifPresent(cameras::add);
+        }
+        return List.copyOf(cameras);
+    }
+
+    private Optional<Camera> camera(String name, String stream, JsonObject settings) {
+        try {
+            URI origin = URI.create(base + "/");
+            URI uri = origin.resolve(stream);
+            if (uri.getHost() == null
+                    || uri.getRawUserInfo() != null
+                    || !("http".equalsIgnoreCase(uri.getScheme()) || "https".equalsIgnoreCase(uri.getScheme()))) {
+                return Optional.empty();
+            }
+            boolean sameOrigin = origin.getScheme().equalsIgnoreCase(uri.getScheme())
+                    && origin.getHost().equalsIgnoreCase(uri.getHost())
+                    && effectivePort(origin) == effectivePort(uri);
+            String key = sameOrigin ? device.secret() : "";
+            int rotation = TransportValues.index(settings.get("rotation"));
+            return Optional.of(new Camera(
+                    name,
+                    "true".equals(TransportValues.string(settings.get("flip_horizontal"))),
+                    "true".equals(TransportValues.string(settings.get("flip_vertical"))),
+                    rotation == 90 || rotation == 180 || rotation == 270 ? rotation : 0,
+                    () -> MjpegCamera.open(uri, key)));
+        } catch (IllegalArgumentException ignored) {
+            return Optional.empty();
+        }
+    }
+
+    @Override
+    public void execute(Command command) throws IOException {
+        String script;
+        if (command instanceof Light light) {
+            if (!lights().contains(light.target())) throw new JobRejectedException("Printer light is unavailable");
+            String value = light.on() ? "1" : "0";
+            script = "SET_LED LED=" + light.target() + " RED=" + value + " GREEN=" + value + " BLUE=" + value
+                    + " WHITE=" + value;
+        } else {
+            var result = TransportValues.object(request("/printer/objects/query?webhooks&print_stats&toolhead", null)
+                    .get("result"));
+            var status = TransportValues.object(result.get("status"));
+            var state = TransportValues.object(status.get("webhooks"));
+            var print = TransportValues.object(status.get("print_stats"));
+            if (!"ready".equals(TransportValues.string(state.get("state")))
+                    || !Set.of("standby", "complete", "cancelled")
+                            .contains(TransportValues.string(print.get("state")))) {
+                throw new JobRejectedException("Printer is not ready for manual motion");
+            }
+            if (command instanceof Jog jog) {
+                var toolhead = TransportValues.object(status.get("toolhead"));
+                String homed = TransportValues.string(toolhead.get("homed_axes"));
+                if (!homed.contains(jog.axis().name().toLowerCase(Locale.ROOT))) {
+                    throw new JobRejectedException("Home the printer before moving this axis");
+                }
+                script = "SAVE_GCODE_STATE NAME=VOXELBREW_JOG\nG91\n" + jog.moveLine()
+                        + "\nRESTORE_GCODE_STATE NAME=VOXELBREW_JOG\nM400";
+            } else {
+                script = "G28\nM400";
+            }
+        }
+        try {
+            runScript(script);
+        } catch (JobRejectedException failure) {
+            throw failure;
+        } catch (IOException failure) {
+            throw new UnconfirmedCommandException();
+        }
     }
 
     private JsonObject queryObject(String name) throws IOException {

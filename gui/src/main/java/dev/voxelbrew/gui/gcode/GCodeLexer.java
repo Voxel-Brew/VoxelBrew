@@ -75,44 +75,49 @@ public final class GCodeLexer {
         }
 
         private void scanWord(char letter) {
+            if (firstWord && scanLeadingWord(letter)) return;
+            emit(GCodeTokenType.PARAMETER, offset + 1);
+            int end = numberEnd(offset);
+            if (end > offset) emit(GCodeTokenType.NUMBER, end);
+            firstWord = false;
+        }
+
+        private boolean scanLeadingWord(char letter) {
             int afterLetter = offset + 1;
             int integerEnd = digits(afterLetter);
-            if (firstWord && letter == 'N' && integerEnd > afterLetter) {
+            if (letter == 'N' && integerEnd > afterLetter) {
                 emit(GCodeTokenType.LINE_NUMBER, integerEnd);
-                return;
+                return true;
             }
-            boolean commandLetter = firstWord && (letter == 'G' || letter == 'M' || letter == 'T');
+            boolean commandLetter = letter == 'G' || letter == 'M' || letter == 'T';
             if (commandLetter && integerEnd > afterLetter) {
-                int end = integerEnd;
-                if (letter != 'T' && at(end) == '.') {
-                    end = digits(end + 1);
-                    if (end == integerEnd + 1) {
-                        emit(GCodeTokenType.INVALID, end);
-                        firstWord = false;
-                        return;
-                    }
-                }
-                emitCommand(end);
-                return;
+                scanNumberedCommand(letter, integerEnd);
+                return true;
             }
-            if (firstWord) {
-                if (letter(at(afterLetter)) || at(afterLetter) == '_') {
-                    named = true;
-                    emitCommand(nameEnd(offset));
-                    return;
-                }
-                if (commandLetter) {
-                    int end = afterLetter;
-                    while (at(end) == '+' || at(end) == '-' || at(end) == '.' || digit(at(end))) end++;
+            if (letter(at(afterLetter)) || at(afterLetter) == '_') {
+                named = true;
+                emitCommand(nameEnd(offset));
+                return true;
+            }
+            if (!commandLetter) return false;
+            int end = afterLetter;
+            while (at(end) == '+' || at(end) == '-' || at(end) == '.' || digit(at(end))) end++;
+            emit(GCodeTokenType.INVALID, end);
+            firstWord = false;
+            return true;
+        }
+
+        private void scanNumberedCommand(char letter, int end) {
+            if (letter != 'T' && at(end) == '.') {
+                int decimalStart = end + 1;
+                end = digits(decimalStart);
+                if (end == decimalStart) {
                     emit(GCodeTokenType.INVALID, end);
                     firstWord = false;
                     return;
                 }
             }
-            emit(GCodeTokenType.PARAMETER, afterLetter);
-            int end = numberEnd(offset);
-            if (end > offset) emit(GCodeTokenType.NUMBER, end);
-            firstWord = false;
+            emitCommand(end);
         }
 
         private void scanNamedArgument() {
@@ -140,8 +145,9 @@ public final class GCodeLexer {
                 }
                 return end;
             }
-            while (end < source.length() && !Character.isWhitespace(at(end)) && !comment(at(end)) && at(end) != '*')
+            while (end < source.length() && !Character.isWhitespace(at(end)) && !comment(at(end)) && at(end) != '*') {
                 end++;
+            }
             return end;
         }
 

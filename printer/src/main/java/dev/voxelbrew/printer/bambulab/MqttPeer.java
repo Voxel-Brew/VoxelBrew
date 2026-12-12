@@ -12,6 +12,10 @@ interface MqttPeer extends AutoCloseable {
 
     void submit(JsonObject command) throws IOException;
 
+    default void control(String channel, JsonObject command) throws IOException {
+        throw new IOException("Bambu manual controls are unavailable");
+    }
+
     @Override
     void close();
 }

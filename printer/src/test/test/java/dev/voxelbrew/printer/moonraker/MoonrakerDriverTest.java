@@ -3,7 +3,10 @@ package dev.voxelbrew.printer.moonraker;
 import static org.assertj.core.api.Assertions.*;
 
 import dev.voxelbrew.api.model.printing.PrintArtifact;
+import dev.voxelbrew.api.printer.Printer;
 import dev.voxelbrew.api.printer.driver.*;
+import dev.voxelbrew.printer.DefaultPrinterProfileCatalog;
+import dev.voxelbrew.printer.device.DeviceControls.Camera;
 import dev.voxelbrew.printer.internal.*;
 import dev.voxelbrew.util.i18n.TranslationCatalogs;
 import java.io.IOException;
@@ -23,6 +26,7 @@ class MoonrakerDriverTest {
     private static final class Fixture implements DeviceTransport {
         final List<String> calls = new ArrayList<>();
         final IOException startFailure = new IOException("Disconnected");
+        List<Camera> webcams = List.of();
         boolean busy, failStart, failStatus, reject, failUpload;
         Path file;
         RuntimeException runtimeStartFailure;
@@ -40,6 +44,11 @@ class MoonrakerDriverTest {
                     OptionalDouble.empty(),
                     OptionalDouble.empty(),
                     "");
+        }
+
+        @Override
+        public List<Camera> cameras() {
+            return webcams;
         }
 
         @Override
@@ -76,6 +85,26 @@ class MoonrakerDriverTest {
 
     private PrintArtifact artifact() {
         return PrintArtifact.of("gcode", new byte[] {1}, Map.of());
+    }
+
+    @Test
+    void offersStockU1CameraWithoutReplacingConfiguredWebcams() throws Exception {
+        var fixture = new Fixture();
+        var driver = driver(config -> fixture);
+        var profiles = new DefaultPrinterProfileCatalog(directory.resolve("profiles")).load();
+        var u1 = new Printer("u1", "U1", driver.id(), config(), profiles.require("snapmaker-u1"));
+        assertThat(driver.inspect(u1).cameras()).extracting(Camera::name).containsExactly("Chamber camera");
+
+        var usb = new Camera("USB camera", false, false, 0, () -> {
+            throw new AssertionError("Inspection must not open the camera");
+        });
+        fixture.webcams = List.of(usb);
+        assertThat(driver.inspect(u1).cameras())
+                .extracting(Camera::name)
+                .containsExactly("USB camera", "Chamber camera");
+        assertThat(driver.inspect(u1, false).cameras()).isEmpty();
+        var other = new Printer("other", "Other", driver.id(), config(), profiles.require("generic-marlin-200-0.4"));
+        assertThat(driver.inspect(other).cameras()).containsExactly(usb);
     }
 
     @Test

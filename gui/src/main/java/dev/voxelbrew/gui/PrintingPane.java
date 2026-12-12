@@ -10,12 +10,14 @@ import dev.voxelbrew.api.model.printing.*;
 import dev.voxelbrew.api.printer.PrinterProfileCatalog;
 import dev.voxelbrew.api.slicer.*;
 import dev.voxelbrew.api.userconfig.UserConfigException;
+import dev.voxelbrew.api.userconfig.UserConfigService;
 import dev.voxelbrew.engine.parameters.*;
 import dev.voxelbrew.engine.persistence.DocumentCodec;
 import dev.voxelbrew.engine.printing.*;
 import dev.voxelbrew.printer.ProfileHardware;
 import dev.voxelbrew.slicer.SliceService;
 import dev.voxelbrew.slicer.SlicerInstallation;
+import dev.voxelbrew.util.preferences.PrinterProfileGcode;
 import java.nio.file.Path;
 import java.util.*;
 import java.util.concurrent.*;
@@ -157,6 +159,8 @@ final class PrintingPane extends BorderPane implements AutoCloseable {
     private final Label selectedObjectName = new Label();
 
     private final TabPane tabs = new TabPane();
+    private final PrinterGcodeOverride printerGcodeOverride;
+    private final Tab gcodeTab;
 
     private Runnable export3mf = () -> {};
 
@@ -299,6 +303,7 @@ final class PrintingPane extends BorderPane implements AutoCloseable {
             PrinterProfileCatalog printers,
             dev.voxelbrew.api.printer.PrinterStore printerRuntime,
             PrinterVisibility printerVisibility,
+            UserConfigService configuration,
             DocumentController document,
             PrintController jobs,
             SlicerProviderRegistry slicers,
@@ -310,6 +315,7 @@ final class PrintingPane extends BorderPane implements AutoCloseable {
         this.printers = printers;
         this.printerRuntime = printerRuntime;
         this.printerVisibility = printerVisibility;
+        printerGcodeOverride = new PrinterGcodeOverride(configuration, translations, this::saveProjectGcode);
         autoSupports.setText(translations.translate("gui.automatic_supports"));
         bedOnly.setText(translations.translate("gui.build_plate_only"));
         layerLabel.setText(translations.translate("gui.no_sliced_layers"));
@@ -378,8 +384,14 @@ final class PrintingPane extends BorderPane implements AutoCloseable {
         diagnostics.setId("print-diagnostics");
         summary.setWrapText(true);
         var jobTab = tab("Job", job);
+        gcodeTab = tab("Gcode", printerGcodeOverride);
         tabs.getTabs()
-                .setAll(tab("Placement", placement), tab("Process", process), tab("Supports", supportsTab), jobTab);
+                .setAll(
+                        tab("Placement", placement),
+                        tab("Process", process),
+                        tab("Supports", supportsTab),
+                        jobTab,
+                        gcodeTab);
         jobDetails.setId("print-job-details");
         jobDetails.setText(translations.translate("print.jobDetails", jobTab.getText()));
         jobDetails.setWrapText(true);
@@ -905,7 +917,8 @@ final class PrintingPane extends BorderPane implements AutoCloseable {
             check.selectedProperty().addListener((o, before, after) -> invalidateJob());
         }
         document.printWorkspace(() -> {
-            var settings = new LinkedHashMap<>(workspace.capture());
+            var settings = PrinterProfileGcode.withProjectOverride(
+                    workspace.capture(), PrinterProfileGcode.projectOverride(setup().workspaceSettings()));
             String installation = SlicerInstallation.selectedId(setup());
             if (installation.isBlank()) settings.remove(SlicerInstallation.SELECTION);
             else {
@@ -1521,6 +1534,12 @@ final class PrintingPane extends BorderPane implements AutoCloseable {
                             .map(dev.voxelbrew.api.printer.Printer::id)
                             .toList());
             printTarget.setValue(selectedTarget == null ? "" : selectedTarget);
+            var device = selectedTarget == null ? null : printTargetDevices.get(selectedTarget);
+            printerGcodeOverride.setTarget(
+                    document.snapshot().document().uuidGenerator(),
+                    setup().printerId(),
+                    device,
+                    PrinterProfileGcode.projectOverride(setup().workspaceSettings()));
             printTarget.getButtonCell().setText(printTarget.getConverter().toString(printTarget.getValue()));
             updating = oldUpdating;
         } catch (java.io.IOException failure) {
@@ -1598,12 +1617,21 @@ final class PrintingPane extends BorderPane implements AutoCloseable {
         configureDevicesAction = Objects.requireNonNull(action);
     }
 
+    private void saveProjectGcode(Optional<PrinterProfileGcode> commands) {
+        var current = setup();
+        if (!PrinterProfileGcode.projectOverride(current.workspaceSettings()).equals(commands)) {
+            commit(current.withWorkspaceSettings(
+                    PrinterProfileGcode.withProjectOverride(current.workspaceSettings(), commands)));
+        }
+    }
+
     void configureDevices() {
         var targetId = setup().workspaceSettings().get(PrintTarget.PRINTER_ID);
-        var before = printTargetDevices.get(targetId);
+        var before = targetId == null ? null : printTargetDevices.get(targetId);
         configureDevicesAction.run();
         reloadPrinters();
-        var after = printTargetDevices.get(targetId);
+        printerGcodeOverride.reload();
+        var after = targetId == null ? null : printTargetDevices.get(targetId);
         if (!printTarget.isDisabled()
                 && before != null
                 && after != null
@@ -2164,8 +2192,12 @@ final class PrintingPane extends BorderPane implements AutoCloseable {
         boolean sliced =
                 jobs.result() != null || !document.snapshot().document().gcode().isEmpty();
         printTarget.setDisable(sliced || jobs.running());
+        var selectedTab = tabs.getSelectionModel().getSelectedItem();
         for (int i = 0; i < 3; i++) tabs.getTabs().get(i).setDisable(sliced);
-        if (sliced) tabs.getSelectionModel().select(3);
+        gcodeTab.setDisable(printTarget.isDisabled());
+        if (printTarget.isDisabled() && (selectedTab == null || selectedTab.isDisable())) {
+            tabs.getSelectionModel().select(3);
+        }
         cleanSlicing.setDisable(!sliced || jobs.running());
         updatePreviewControls();
         updateSlicingActions();
@@ -2781,9 +2813,9 @@ final class PrintingPane extends BorderPane implements AutoCloseable {
         }
     }
 
-    void exportDefaultPrinters() {
-        var selected = PrinterExportDialog.choose(
-                getScene().getWindow(), translations, printers.load().entries());
+    void exportDefaultPrinters(javafx.stage.Window owner) {
+        var selected =
+                PrinterExportDialog.choose(owner, translations, printers.load().entries());
         if (selected.isEmpty()) return;
         try {
             int count = printers.exportDefaults(selected);
@@ -2795,7 +2827,7 @@ final class PrintingPane extends BorderPane implements AutoCloseable {
                             count,
                             printers.directory().toString()),
                     ButtonType.OK);
-            alert.initOwner(getScene().getWindow());
+            alert.initOwner(owner);
             alert.setTitle(translations.translate("print.exportPrinters"));
             alert.setHeaderText(null);
             Dialogs.showStandalone(alert);
@@ -2809,11 +2841,10 @@ final class PrintingPane extends BorderPane implements AutoCloseable {
                 || !hiddenPrinters.contains(entry.definition().printer().id());
     }
 
-    void manageVisiblePrinters() {
+    void manageVisiblePrinters(javafx.stage.Window owner) {
         try {
             var entries = printers.load().entries();
-            var visible = PrinterExportDialog.manageVisible(
-                    getScene().getWindow(), translations, entries, printerVisibility.hidden());
+            var visible = PrinterExportDialog.manageVisible(owner, translations, entries, printerVisibility.hidden());
             if (visible.isEmpty()) return;
             printerVisibility.saveVisible(entries, visible.get());
             reloadPrinters();
@@ -2976,6 +3007,7 @@ final class PrintingPane extends BorderPane implements AutoCloseable {
         closed = true;
         validationSequence++;
         jobs.close();
+        printerGcodeOverride.close();
         diagnostics.dispose();
         validator.shutdownNow();
     }

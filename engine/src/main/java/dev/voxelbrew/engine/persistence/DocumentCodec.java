@@ -291,7 +291,10 @@ public final class DocumentCodec {
         var definition = toProto(document.withGcode(java.util.Map.of())).toBuilder()
                 .clearFileVersion()
                 .setSchemaVersion(SCHEMA_VERSION);
-        definition.setPrintSetup(definition.getPrintSetup().toBuilder().clearWorkspaceSettings());
+        var projectGcode = dev.voxelbrew.util.preferences.PrinterProfileGcode.projectSettings(
+                document.printSetup().workspaceSettings());
+        definition.setPrintSetup(
+                definition.getPrintSetup().toBuilder().clearWorkspaceSettings().putAllWorkspaceSettings(projectGcode));
         return java.util.HexFormat.of().formatHex(sha256(definition.build().toByteArray()));
     }
 

@@ -4,6 +4,7 @@ import dev.voxelbrew.api.i18n.TranslationService;
 import dev.voxelbrew.api.model.parameters.BuiltinParameters;
 import dev.voxelbrew.api.model.parameters.ParameterSet;
 import java.io.IOException;
+import java.util.Comparator;
 import java.util.List;
 import java.util.function.Supplier;
 import javafx.application.Platform;
@@ -43,7 +44,8 @@ final class ParameterSuggestions {
                 .map(ParameterSet.Parameter::name)
                 .filter(name -> type == FormulaField.ExpressionType.STRING || !BuiltinParameters.isString(name))
                 .filter(name -> name.startsWith(prefix))
-                .sorted()
+                .sorted(Comparator.comparing((String name) -> name.startsWith("vb."))
+                        .thenComparing(name -> name))
                 .toList();
     }
 

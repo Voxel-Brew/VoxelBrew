@@ -128,8 +128,12 @@ public final class PrusaConfiguration {
     }
 
     public static String ini(ManufacturingModel model) throws IOException {
+        return ini(settings(model));
+    }
+
+    public static String ini(SortedMap<String, String> settings) {
         var out = new StringBuilder("# VoxelBrew / PrusaSlicer 2.7.2 / millimeters\n");
-        for (var entry : settings(model).entrySet()) {
+        for (var entry : settings.entrySet()) {
             out.append(entry.getKey()).append(" = ").append(entry.getValue()).append('\n');
         }
         return out.toString();

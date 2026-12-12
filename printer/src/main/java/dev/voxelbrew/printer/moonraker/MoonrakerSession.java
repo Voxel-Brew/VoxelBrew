@@ -2,6 +2,7 @@ package dev.voxelbrew.printer.moonraker;
 
 import com.google.gson.*;
 import dev.voxelbrew.api.printer.driver.*;
+import dev.voxelbrew.printer.device.DeviceControls.*;
 import dev.voxelbrew.printer.internal.*;
 import dev.voxelbrew.printer.internal.FilamentRouting.Kind;
 import dev.voxelbrew.printer.internal.FilamentRouting.Source;
@@ -100,6 +101,24 @@ final class MoonrakerSession implements DeviceTransport {
         };
     }
 
+    private static LightState lightState(JsonElement data) {
+        boolean reported = false;
+        for (var pixel : TransportValues.array(data)) {
+            for (var channel : TransportValues.array(pixel)) {
+                if (channel instanceof JsonPrimitive value && value.isNumber()) {
+                    if (value.getAsDouble() > 0) return LightState.ON;
+                    reported = true;
+                }
+            }
+        }
+        return reported ? LightState.OFF : LightState.UNKNOWN;
+    }
+
+    private static int effectivePort(URI uri) {
+        if (uri.getPort() >= 0) return uri.getPort();
+        return "https".equalsIgnoreCase(uri.getScheme()) ? 443 : 80;
+    }
+
     MoonrakerSession(Connection device) {
         this.device = device;
         base = device.address().replaceAll("/+$", "");
@@ -145,7 +164,8 @@ final class MoonrakerSession implements DeviceTransport {
     @Override
     public DriverStatus status() throws IOException {
 
-        JsonObject root = request("/printer/objects/query?print_stats&virtual_sdcard&extruder&heater_bed", null)
+        JsonObject root = request(
+                        "/printer/objects/query?print_stats&virtual_sdcard&toolhead&extruder&heater_bed", null)
                 .getAsJsonObject("result")
                 .getAsJsonObject("status");
         if (root == null || !root.has("print_stats")) throw new IOException("Moonraker did not report printer state");
@@ -163,10 +183,19 @@ final class MoonrakerSession implements DeviceTransport {
                 mapped,
                 print.has("filename") ? print.get("filename").getAsString() : "",
                 number(root.getAsJsonObject("virtual_sdcard"), "progress"),
-                number(root.getAsJsonObject("extruder"), "temperature"),
+                nozzleTemperature(root),
                 number(root.getAsJsonObject("heater_bed"), "temperature"),
                 OptionalDouble.empty(),
                 state);
+    }
+
+    private OptionalDouble nozzleTemperature(JsonObject status) throws IOException {
+        var toolhead = TransportValues.object(status.get("toolhead"));
+        String extruder = TransportValues.string(toolhead.get("extruder"));
+        if (extruder.matches("extruder[0-9]+")) {
+            return number(queryObject(extruder), "temperature");
+        }
+        return number(status.getAsJsonObject("extruder"), "temperature");
     }
 
     @Override
@@ -182,6 +211,132 @@ final class MoonrakerSession implements DeviceTransport {
             if (!"false".equals(TransportValues.string(mmu.get("enabled")))) return gates(mmu);
         }
         return List.of(activeSpool());
+    }
+
+    @Override
+    public List<LightTarget> lights() throws IOException {
+        var objects = lightObjects();
+        if (objects.isEmpty()) return List.of();
+        String query = objects.values().stream()
+                .map(name -> URLEncoder.encode(name, StandardCharsets.UTF_8) + "=color_data")
+                .collect(java.util.stream.Collectors.joining("&"));
+        JsonObject status;
+        try {
+            var result = TransportValues.object(
+                    request("/printer/objects/query?" + query, null).get("result"));
+            status = TransportValues.object(result.get("status"));
+        } catch (JobRejectedException ignored) {
+            status = new JsonObject();
+        }
+        var lights = new ArrayList<LightTarget>();
+        for (var entry : objects.entrySet()) {
+            var color = TransportValues.object(status.get(entry.getValue())).get("color_data");
+            lights.add(new LightTarget(entry.getKey(), lightState(color)));
+        }
+        return List.copyOf(lights);
+    }
+
+    private Map<String, String> lightObjects() throws IOException {
+        var result =
+                TransportValues.object(request("/printer/objects/list", null).get("result"));
+        var lights = new TreeMap<String, String>();
+        for (var item : TransportValues.array(result.get("objects"))) {
+            String name = TransportValues.string(item);
+            if (name.matches("(led|neopixel|dotstar|pca9533|pca9632) [A-Za-z0-9_-]+")) {
+                lights.putIfAbsent(name.substring(name.indexOf(' ') + 1), name);
+            }
+        }
+        return lights;
+    }
+
+    @Override
+    public List<Camera> cameras() throws IOException {
+        JsonObject result;
+        try {
+            result =
+                    TransportValues.object(request("/server/webcams/list", null).get("result"));
+        } catch (JobRejectedException ignored) {
+            // Older Moonraker versions may not provide the webcam API.
+            return List.of();
+        }
+        var cameras = new ArrayList<Camera>();
+        for (var item : TransportValues.array(result.get("webcams"))) {
+            var camera = TransportValues.object(item);
+            if ("false".equals(TransportValues.string(camera.get("enabled")))) continue;
+            String name = TransportValues.string(camera.get("name"));
+            String stream = TransportValues.string(camera.get("stream_url"));
+            if (name.isBlank() || stream.isBlank()) continue;
+            camera(name, stream, camera).ifPresent(cameras::add);
+        }
+        return List.copyOf(cameras);
+    }
+
+    private Optional<Camera> camera(String name, String stream, JsonObject settings) {
+        try {
+            URI origin = URI.create(base + "/");
+            URI uri = origin.resolve(stream);
+            if (uri.getHost() == null
+                    || uri.getRawUserInfo() != null
+                    || !("http".equalsIgnoreCase(uri.getScheme()) || "https".equalsIgnoreCase(uri.getScheme()))) {
+                return Optional.empty();
+            }
+            boolean sameOrigin = origin.getScheme().equalsIgnoreCase(uri.getScheme())
+                    && origin.getHost().equalsIgnoreCase(uri.getHost())
+                    && effectivePort(origin) == effectivePort(uri);
+            if (sameOrigin && uri.getPath().endsWith(SnapmakerU1Camera.SNAPSHOT_PATH)) return Optional.empty();
+            String key = sameOrigin ? device.secret() : "";
+            int rotation = TransportValues.index(settings.get("rotation"));
+            return Optional.of(new Camera(
+                    name,
+                    "true".equals(TransportValues.string(settings.get("flip_horizontal"))),
+                    "true".equals(TransportValues.string(settings.get("flip_vertical"))),
+                    rotation == 90 || rotation == 180 || rotation == 270 ? rotation : 0,
+                    () -> MjpegCamera.open(uri, key)));
+        } catch (IllegalArgumentException ignored) {
+            return Optional.empty();
+        }
+    }
+
+    @Override
+    public void execute(Command command) throws IOException {
+        String script;
+        if (command instanceof Light light) {
+            if (!lightObjects().containsKey(light.target())) {
+                throw new JobRejectedException("Printer light is unavailable");
+            }
+            String value = light.on() ? "1" : "0";
+            script = "SET_LED LED=" + light.target() + " RED=" + value + " GREEN=" + value + " BLUE=" + value
+                    + " WHITE=" + value;
+        } else {
+            var result = TransportValues.object(request("/printer/objects/query?webhooks&print_stats&toolhead", null)
+                    .get("result"));
+            var status = TransportValues.object(result.get("status"));
+            var state = TransportValues.object(status.get("webhooks"));
+            var print = TransportValues.object(status.get("print_stats"));
+            if (!"ready".equals(TransportValues.string(state.get("state")))
+                    || !Set.of("standby", "complete", "cancelled")
+                            .contains(TransportValues.string(print.get("state")))) {
+                throw new JobRejectedException("Printer is not ready for manual motion");
+            }
+            if (command instanceof Jog jog) {
+                var toolhead = TransportValues.object(status.get("toolhead"));
+                String homed = TransportValues.string(toolhead.get("homed_axes"));
+                if (!homed.contains(jog.axis().name().toLowerCase(Locale.ROOT))) {
+                    throw new JobRejectedException("Home the printer before moving this axis");
+                }
+                script = "SAVE_GCODE_STATE NAME=VOXELBREW_JOG\nG91\n" + jog.moveLine()
+                        + "\nRESTORE_GCODE_STATE NAME=VOXELBREW_JOG\nM400";
+            } else {
+                script = "G28\nM400";
+            }
+        }
+        try {
+            runScript(script);
+        } catch (JobRejectedException failure) {
+            throw failure;
+        } catch (IOException failure) {
+            throw new UnconfirmedCommandException();
+        }
     }
 
     private JsonObject queryObject(String name) throws IOException {
@@ -234,10 +389,17 @@ final class MoonrakerSession implements DeviceTransport {
                 .POST(body);
         if (!device.secret().isEmpty()) builder.header("X-Api-Key", device.secret());
         progress.accept(0);
-        var result = send(builder.build()).getAsJsonObject("result");
+        var response = send(builder.build());
+        // The upload endpoint returns a bare object. Also accept result-wrapped responses.
+        var result = response.has("result") ? TransportValues.object(response.get("result")) : response;
+        var path = TransportValues.object(result.get("item")).get("path");
+        if (!(path instanceof JsonPrimitive filename)
+                || !filename.isString()
+                || filename.getAsString().isBlank()) {
+            throw new IOException("Moonraker did not return an upload path");
+        }
         progress.accept(1);
-        String remote = result.getAsJsonObject("item").get("path").getAsString();
-        return new Upload(remote, ArtifactChecks.sha256(artifact));
+        return new Upload(filename.getAsString(), ArtifactChecks.sha256(artifact));
     }
 
     @Override

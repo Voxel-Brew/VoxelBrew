@@ -3,6 +3,7 @@ package dev.voxelbrew.printer.bambulab;
 import static org.assertj.core.api.Assertions.*;
 
 import com.google.gson.JsonObject;
+import dev.voxelbrew.printer.device.DeviceControls.*;
 import dev.voxelbrew.printer.internal.*;
 import java.io.*;
 import java.nio.file.*;
@@ -23,6 +24,7 @@ class BambuSessionTest {
         RuntimeException closeFailure;
         int submissions;
         JsonObject command;
+        String channel;
 
         @Override
         public void open(Consumer<byte[]> reports) throws IOException {
@@ -46,6 +48,12 @@ class BambuSessionTest {
                 reports.accept("{\"print\":{\"result\":\"FAIL\"}}".getBytes(java.nio.charset.StandardCharsets.UTF_8));
             }
             if (fail) throw new IOException("Connection lost");
+        }
+
+        @Override
+        public void control(String channel, JsonObject command) throws IOException {
+            this.channel = channel;
+            submit(command);
         }
 
         @Override
@@ -132,6 +140,31 @@ class BambuSessionTest {
             assertThat(peer.command.get("url").getAsString()).endsWith(receipt.filename());
         }
         assertThat(peer.closed).isTrue();
+    }
+
+    @Test
+    void manualMotionRequiresIdleAndLightsUseTheSystemChannel() throws Exception {
+        var peer = new Peer();
+        try (var session = open(peer, new Transfer())) {
+            peer.reports.accept("""
+                    {"print":{"gcode_state":"PAUSE","lights_report":[{"node":"chamber_light","mode":"off"}]}}
+                    """.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            assertThat(session.lights()).containsExactly(new LightTarget("chamber_light", LightState.OFF));
+            assertThatThrownBy(() -> session.execute(new Home())).isInstanceOf(JobRejectedException.class);
+            assertThat(peer.submissions).isZero();
+            session.execute(new Light("chamber_light", true));
+            assertThat(peer.channel).isEqualTo("system");
+            assertThat(peer.command.get("led_mode").getAsString()).isEqualTo("on");
+            peer.reports.accept("""
+                    {"print":{"gcode_state":"IDLE"}}
+                    """.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            session.execute(new Jog(Axis.Z, Step.ONE, false));
+            assertThat(peer.channel).isEqualTo("print");
+            assertThat(peer.command.get("param").getAsString()).contains("G91\nG1 Z-1 F300\n");
+            session.execute(new Home());
+            assertThat(peer.command.get("param").getAsString()).isEqualTo("G28\nM400\n");
+            assertThat(peer.submissions).isEqualTo(3);
+        }
     }
 
     @Test

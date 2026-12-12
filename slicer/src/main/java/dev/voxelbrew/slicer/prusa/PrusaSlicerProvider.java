@@ -2,6 +2,7 @@ package dev.voxelbrew.slicer.prusa;
 
 import dev.voxelbrew.api.i18n.TranslationService;
 import dev.voxelbrew.api.model.printing.Cancellation;
+import dev.voxelbrew.api.userconfig.UserConfigService;
 import dev.voxelbrew.slicer.internal.ExecutableDiscovery;
 import dev.voxelbrew.slicer.internal.ProcessSlicerProvider;
 import dev.voxelbrew.util.services.Services;
@@ -11,11 +12,12 @@ import java.util.Set;
 
 public final class PrusaSlicerProvider extends ProcessSlicerProvider {
     public PrusaSlicerProvider() {
-        this(Services.load(TranslationService.class));
+        this(Services.load(TranslationService.class), Services.load(UserConfigService.class));
     }
 
-    public PrusaSlicerProvider(@lombok.NonNull TranslationService translations) {
-        super(PrusaSlicerBackend::new, translations);
+    public PrusaSlicerProvider(
+            @lombok.NonNull TranslationService translations, @lombok.NonNull UserConfigService configuration) {
+        super(PrusaSlicerBackend::new, translations, configuration);
     }
 
     @Override

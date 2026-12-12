@@ -136,7 +136,8 @@ final class QuickMenu implements AutoCloseable {
                         new javafx.beans.property.SimpleBooleanProperty(true),
                         () -> {}),
                 new Action("workspace-print", text.translate("tab.Slicer"), "▣", disabled, null, () -> {}),
-                new Action("workspace-printer", text.translate("tab.Printer"), "▣", disabled, null, () -> {}));
+                new Action("workspace-printer", text.translate("tab.Printer"), "▣", disabled, null, () -> {}),
+                new Action("workspace-device", text.translate("tab.Device"), "▣", disabled, null, () -> {}));
     }
 
     private static String icon(String id) {

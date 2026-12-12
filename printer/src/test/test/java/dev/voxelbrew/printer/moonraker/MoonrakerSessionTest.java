@@ -4,9 +4,11 @@ import static org.assertj.core.api.Assertions.*;
 
 import com.sun.net.httpserver.HttpServer;
 import dev.voxelbrew.api.printer.*;
+import dev.voxelbrew.printer.device.DeviceControls.*;
 import dev.voxelbrew.printer.internal.DeviceTransport;
 import dev.voxelbrew.printer.internal.FilamentRouting.Kind;
 import dev.voxelbrew.printer.internal.FilamentRouting.Source;
+import dev.voxelbrew.printer.internal.JobRejectedException;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
@@ -81,6 +83,54 @@ class MoonrakerSessionTest {
                             "SDCARD_PRINT_FILE_WITH_PARAMETERS FILENAME=\"stored.gcode\" MAP_TABLE=[[0,2]]",
                             "MMU_TTG_MAP TOOL=0 GATE=1",
                             "filename=stored.gcode");
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void manualCommandsRequireFreshReadyStateAndDistinguishRejectionFromUncertainty() throws Exception {
+        var state = new java.util.concurrent.atomic.AtomicReference<>("printing");
+        var commands = Collections.synchronizedList(new ArrayList<String>());
+        var responseCode = new java.util.concurrent.atomic.AtomicInteger(200);
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/printer/objects/query", exchange -> {
+            String result = """
+                    {"result":{"status":{"webhooks":{"state":"ready"},"print_stats":{"state":"%s"},
+                    "toolhead":{"homed_axes":"xy"}}}}
+                    """.formatted(state.get());
+            byte[] data = result.getBytes(StandardCharsets.UTF_8);
+            try (exchange) {
+                exchange.sendResponseHeaders(200, data.length);
+                exchange.getResponseBody().write(data);
+            }
+        });
+        server.createContext("/printer/gcode/script", exchange -> {
+            try (exchange) {
+                var body = com.google.gson.JsonParser.parseString(
+                        new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+                commands.add(body.getAsJsonObject().get("script").getAsString());
+                byte[] data = "{\"result\":\"ok\"}".getBytes(StandardCharsets.UTF_8);
+                exchange.sendResponseHeaders(responseCode.get(), data.length);
+                exchange.getResponseBody().write(data);
+            }
+        });
+        server.start();
+        try (var session = new MoonrakerSession(
+                new Connection("http://127.0.0.1:" + server.getAddress().getPort(), "", ""))) {
+            var jogX = new Jog(Axis.X, Step.TENTH, true);
+            assertThatThrownBy(() -> session.execute(jogX)).isInstanceOf(JobRejectedException.class);
+            state.set("standby");
+            assertThatThrownBy(() -> session.execute(new Jog(Axis.Z, Step.ONE, true)))
+                    .isInstanceOf(JobRejectedException.class);
+            assertThat(commands).isEmpty();
+            session.execute(jogX);
+            assertThat(commands.getFirst()).contains("G91\nG1 X0.1 F1200\nRESTORE_GCODE_STATE");
+            responseCode.set(400);
+            assertThatThrownBy(() -> session.execute(new Home())).isInstanceOf(JobRejectedException.class);
+            responseCode.set(503);
+            assertThatThrownBy(() -> session.execute(new Home())).isInstanceOf(UnconfirmedCommandException.class);
+            assertThat(commands).hasSize(3);
         } finally {
             server.stop(0);
         }

@@ -197,6 +197,12 @@ public final class DefaultGuiFactory implements GuiComponent.Factory {
                         files.importers(),
                         this::printingPane,
                         printerPane(),
+                        new DevicePane(
+                                printerRuntime(),
+                                resources().printers,
+                                translations,
+                                resources().printer,
+                                printerPane()::configure),
                         slicerSettings(),
                         appearance(),
                         rendering(),

@@ -105,7 +105,7 @@ final class PrinterPane extends VBox implements AutoCloseable {
 
     private record Plate(String id, String name) {}
 
-    private static Object operationLock(Printer printer) {
+    static Object operationLock(Printer printer) {
         var endpoints = printer.driverConfiguration().properties().values().stream()
                 .filter(java.net.URI.class::isInstance)
                 .map(Object::toString)
@@ -804,6 +804,10 @@ final class PrinterPane extends VBox implements AutoCloseable {
     }
 
     void configure() {
+        configure(getScene().getWindow(), availableDevices, () -> {});
+    }
+
+    void configure(Window owner, List<Printer> savedPrinters, Runnable onChanged) {
         var dialog = new Dialog<ButtonType>();
         dialog.setTitle(t("configure"));
         dialog.getDialogPane().setId("device-config-dialog");
@@ -819,7 +823,7 @@ final class PrinterPane extends VBox implements AutoCloseable {
                 return list.getValue();
             }
         });
-        list.getItems().setAll(availableDevices);
+        list.getItems().setAll(savedPrinters);
         list.setPromptText(t("new"));
         var name = new TextField();
         name.setId("device-config-name");
@@ -861,7 +865,7 @@ final class PrinterPane extends VBox implements AutoCloseable {
                 var initial = existing != null && existing.driverId().equals(value.id())
                         ? existing.driverConfiguration().toInput()
                         : Map.<String, String>of();
-                form[0] = new DesktopExportWindow(getScene().getWindow(), null, text)
+                form[0] = new DesktopExportWindow(owner, null, text)
                         .interaction(t("save"), "device-config-")
                         .embed(value.gui(), initial, validate);
                 inline.getChildren().add(form[0].node());
@@ -896,14 +900,14 @@ final class PrinterPane extends VBox implements AutoCloseable {
         });
         var newProfile = new Button("New profile");
         newProfile.setId("device-profile-new");
-        newProfile.setOnAction(e -> ProfileEditor.show(getScene().getWindow(), text, profiles, null)
-                .ifPresent(p -> {
+        newProfile.setOnAction(
+                e -> ProfileEditor.show(owner, text, profiles, null).ifPresent(p -> {
                     profile.getItems().add(p);
                     profile.setValue(p);
                 }));
         var copyProfile = new Button("Copy / edit profile");
         copyProfile.setId("device-profile-edit");
-        copyProfile.setOnAction(e -> ProfileEditor.show(getScene().getWindow(), text, profiles, profile.getValue())
+        copyProfile.setOnAction(e -> ProfileEditor.show(owner, text, profiles, profile.getValue())
                 .ifPresent(p -> {
                     profile.getItems().removeIf(existing -> existing.id().equals(p.id()));
                     profile.getItems().add(p);
@@ -913,7 +917,7 @@ final class PrinterPane extends VBox implements AutoCloseable {
         profileGcode.setId("device-profile-gcode");
         UiHelp.describe(profileGcode, t("profileGcodeHint"));
         profileGcode.disableProperty().bind(profile.valueProperty().isNull());
-        profileGcode.setOnAction(e -> editProfileGcode(getScene().getWindow(), profile.getValue(), error));
+        profileGcode.setOnAction(e -> editProfileGcode(owner, profile.getValue(), error));
         var content = new VBox(
                 10,
                 new HBox(8, list, add),
@@ -949,6 +953,7 @@ final class PrinterPane extends VBox implements AutoCloseable {
                         runtime.save(next);
                         Platform.runLater(() -> {
                             reload();
+                            onChanged.run();
                             cancelButton.setDisable(false);
                             cancelButton.fire();
                         });
@@ -974,6 +979,7 @@ final class PrinterPane extends VBox implements AutoCloseable {
                     runtime.remove(selected.id());
                     Platform.runLater(() -> {
                         reload();
+                        onChanged.run();
                         cancelButton.fire();
                     });
                 } catch (Exception failure) {
@@ -982,7 +988,7 @@ final class PrinterPane extends VBox implements AutoCloseable {
             });
         });
         validate.run();
-        Dialogs.show(dialog, getScene().getWindow(), text);
+        Dialogs.show(dialog, owner, text);
     }
 
     @Override

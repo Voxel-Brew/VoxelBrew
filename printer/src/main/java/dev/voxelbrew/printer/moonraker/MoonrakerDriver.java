@@ -2,7 +2,9 @@ package dev.voxelbrew.printer.moonraker;
 
 import dev.voxelbrew.api.i18n.TranslationService;
 import dev.voxelbrew.api.model.printing.PrintArtifact;
+import dev.voxelbrew.api.printer.Printer;
 import dev.voxelbrew.api.printer.driver.*;
+import dev.voxelbrew.printer.device.DeviceControls;
 import dev.voxelbrew.printer.internal.FilamentRouting;
 import dev.voxelbrew.printer.internal.JobRejectedException;
 import dev.voxelbrew.printer.internal.TransportFactory;
@@ -18,7 +20,7 @@ import lombok.extern.slf4j.Slf4j;
 
 /** Stateless integration; every operation closes its own connection. */
 @Slf4j
-public final class MoonrakerDriver implements FilamentRouting {
+public final class MoonrakerDriver implements FilamentRouting, DeviceControls {
     private final TranslationService translations;
     private final TransportFactory transports;
 
@@ -107,6 +109,25 @@ public final class MoonrakerDriver implements FilamentRouting {
                     OptionalDouble.empty(),
                     OptionalDouble.empty(),
                     message(translations.translate("printer.moonraker.status"), failure));
+        }
+    }
+
+    @Override
+    public Capabilities inspect(Printer printer) throws IOException {
+        var config = printer.driverConfiguration();
+        validate(config);
+        try (var session = transports.open(config)) {
+            var status = session.status();
+            return new Capabilities(status, true, session.lights(), session.cameras());
+        }
+    }
+
+    @Override
+    public void execute(Printer printer, Command command) throws IOException {
+        var config = printer.driverConfiguration();
+        validate(config);
+        try (var session = transports.open(config)) {
+            session.execute(command);
         }
     }
 

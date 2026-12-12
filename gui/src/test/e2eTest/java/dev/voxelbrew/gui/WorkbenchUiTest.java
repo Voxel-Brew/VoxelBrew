@@ -887,7 +887,8 @@ class WorkbenchUiTest {
                 .satisfiesExactly(
                         text -> assertThat(text).endsWith(" (F2)"),
                         text -> assertThat(text).endsWith(" (F3)"),
-                        text -> assertThat(text).endsWith(" (F4)"));
+                        text -> assertThat(text).endsWith(" (F4)"),
+                        text -> assertThat(text).endsWith(" (F5)"));
         key(KeyCode.F4);
         assertThat(selectedWorkspace()).isEqualTo("workspace-design");
         key(KeyCode.F3);
@@ -900,9 +901,15 @@ class WorkbenchUiTest {
         shortcut(KeyCode.RIGHT, false);
         assertThat(selectedWorkspace()).isEqualTo("workspace-print");
         shortcut(KeyCode.RIGHT, false);
-        assertThat(selectedWorkspace()).isEqualTo("workspace-print");
+        assertThat(selectedWorkspace()).isEqualTo("workspace-device");
         shortcut(KeyCode.LEFT, false);
+        assertThat(selectedWorkspace()).isEqualTo("workspace-print");
+        key(KeyCode.F5);
+        assertThat(selectedWorkspace()).isEqualTo("workspace-device");
+        key(KeyCode.F2);
         assertThat(selectedWorkspace()).isEqualTo("workspace-design");
+        shortcut(KeyCode.DIGIT4, false);
+        assertThat(selectedWorkspace()).isEqualTo("workspace-device");
         fx(() -> {
             var plate =
                     workbench.controller().snapshot().document().printSetup().activePlateId();
@@ -940,11 +947,150 @@ class WorkbenchUiTest {
             return null;
         });
         shortcut(KeyCode.DIGIT4, false);
-        assertThat(selectedWorkspace()).isEqualTo("workspace-future");
+        assertThat(selectedWorkspace()).isEqualTo("workspace-device");
         shortcut(KeyCode.LEFT, false);
         assertThat(selectedWorkspace()).isEqualTo("workspace-printer");
+        shortcut(KeyCode.DIGIT5, false);
+        assertThat(selectedWorkspace()).isEqualTo("workspace-future");
+        shortcut(KeyCode.LEFT, false);
+        assertThat(selectedWorkspace()).isEqualTo("workspace-device");
         shortcut(KeyCode.RIGHT, false);
         assertThat(selectedWorkspace()).isEqualTo("workspace-future");
+    }
+
+    @Test
+    void deviceWorkspaceConnectsToSavedPrinterAndStopsVideoOnSwitch() throws Exception {
+        var server = com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("127.0.0.1", 0), 0);
+        var streamEnded = new CountDownLatch(1);
+        var motion = new AtomicReference<String>();
+        var jpeg = new java.io.ByteArrayOutputStream();
+        var sample = new java.awt.image.BufferedImage(320, 180, java.awt.image.BufferedImage.TYPE_INT_RGB);
+        var graphics = sample.createGraphics();
+        try {
+            graphics.setColor(new java.awt.Color(32, 45, 54));
+            graphics.fillRect(0, 0, 320, 180);
+            graphics.setColor(new java.awt.Color(90, 185, 164));
+            graphics.fillRect(87, 60, 146, 70);
+            graphics.setColor(java.awt.Color.WHITE);
+            graphics.drawString("Camera fixture", 117, 100);
+        } finally {
+            graphics.dispose();
+        }
+        javax.imageio.ImageIO.write(sample, "jpeg", jpeg);
+        byte[] frame = jpeg.toByteArray();
+        server.createContext("/webcam", exchange -> {
+            try (exchange) {
+                exchange.getResponseHeaders().set("Content-Type", "multipart/x-mixed-replace; boundary=camera");
+                exchange.sendResponseHeaders(200, 0);
+                var output = exchange.getResponseBody();
+                byte[] header = ("--camera\r\nContent-Type: image/jpeg\r\nContent-Length: " + frame.length + "\r\n\r\n")
+                        .getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+                while (!Thread.currentThread().isInterrupted()) {
+                    output.write(header);
+                    output.write(frame);
+                    output.write(new byte[] {13, 10});
+                    output.flush();
+                    Thread.sleep(100);
+                }
+            } catch (java.io.IOException ignored) {
+                // Leaving the workspace closes the client response.
+            } catch (InterruptedException stopped) {
+                Thread.currentThread().interrupt();
+            } finally {
+                streamEnded.countDown();
+            }
+        });
+        server.createContext("/", exchange -> {
+            try (exchange) {
+                String result = switch (exchange.getRequestURI().getPath()) {
+                    case "/printer/objects/query" -> """
+                            {"status":{"print_stats":{"state":"standby"},"webhooks":{"state":"ready"},
+                            "toolhead":{"homed_axes":"xyz"}}}
+                            """;
+                    case "/printer/objects/list" -> """
+                            {"objects":["neopixel enclosure"]}
+                            """;
+                    case "/server/webcams/list" -> """
+                            {"webcams":[{"name":"Workbench camera","stream_url":"/webcam","enabled":true}]}
+                            """;
+                    case "/printer/gcode/script" -> {
+                        motion.set(new String(
+                                exchange.getRequestBody().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8));
+                        yield "\"ok\"";
+                    }
+                    default -> "{}";
+                };
+                byte[] bytes = ("{\"result\":" + result + "}").getBytes(java.nio.charset.StandardCharsets.UTF_8);
+                exchange.sendResponseHeaders(200, bytes.length);
+                exchange.getResponseBody().write(bytes);
+            }
+        });
+        try (var fixtureWorker = Executors.newVirtualThreadPerTaskExecutor()) {
+            server.setExecutor(fixtureWorker);
+            server.start();
+            try {
+                ready();
+                var store = new FilePrinterStore(directory.resolve("printers"));
+                var profile = new DefaultPrinterProfileCatalog(configuration.profilesFolder())
+                        .load()
+                        .require("generic-marlin-200-0.4");
+                var settings = new DriverConfiguration(Map.of(
+                        MoonrakerDriverGui.MOONRAKER_URL_ID,
+                        java.net.URI.create(
+                                "http://127.0.0.1:" + server.getAddress().getPort()),
+                        MoonrakerDriverGui.MOONRAKER_API_KEY_ID,
+                        new char[0]));
+                store.save(new Printer("device-camera-fixture", "Workshop Klipper", "moonraker", settings, profile));
+                store.save(
+                        new Printer("second-device-camera-fixture", "Workshop spare", "moonraker", settings, profile));
+                key(KeyCode.F5);
+                assertThat(selectedWorkspace()).isEqualTo("workspace-device");
+                long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+                while (fx(() -> ((ListView<?>) node("#device-list")).getItems().size()) != 2
+                        && System.nanoTime() < deadline) {
+                    Thread.sleep(25);
+                }
+                fx(() -> {
+                    var list = (ListView<?>) node("#device-list");
+                    assertThat(list.getItems()).hasSize(2);
+                    list.getSelectionModel().select(0);
+                    return null;
+                });
+                deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+                while (fx(() -> node("#device-cameraStart").isDisabled()) && System.nanoTime() < deadline) {
+                    Thread.sleep(25);
+                }
+                fx(() -> {
+                    assertThat(node("#device-cameraStart").isDisabled()).isFalse();
+                    ((Button) node("#device-home")).fire();
+                    ((Button) node("#device-cameraStart")).fire();
+                    return null;
+                });
+                deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+                while (fx(() -> ((javafx.scene.image.ImageView) workbench.lookup("#device-camera-image")).getImage())
+                                == null
+                        && System.nanoTime() < deadline) {
+                    Thread.sleep(25);
+                }
+                fx(() -> {
+                    assertThat(((javafx.scene.image.ImageView) workbench.lookup("#device-camera-image")).getImage())
+                            .isNotNull();
+                    Screenshot.save(
+                            stage.getScene(),
+                            Path.of(System.getProperty("voxelbrew.ui.artifacts"), "device-workspace.png"));
+                    ((ListView<?>) node("#device-list")).getSelectionModel().select(1);
+                    assertThat(((javafx.scene.image.ImageView) workbench.lookup("#device-camera-image")).getImage())
+                            .isNull();
+                    return null;
+                });
+                assertThat(streamEnded.await(10, TimeUnit.SECONDS)).isTrue();
+                assertThat(motion.get()).contains("G28");
+                key(KeyCode.F2);
+                assertThat(selectedWorkspace()).isEqualTo("workspace-design");
+            } finally {
+                server.stop(0);
+            }
+        }
     }
 
     private String selectedWorkspace() throws Exception {

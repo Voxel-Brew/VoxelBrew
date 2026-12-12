@@ -1,0 +1,2 @@
+Bambu Lab public local-printer CA certificates
+https://github.com/bambulab/BambuStudio/blob/master/resources/cert/printer.cer

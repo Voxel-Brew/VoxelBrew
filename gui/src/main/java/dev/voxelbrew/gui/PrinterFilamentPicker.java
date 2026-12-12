@@ -146,7 +146,7 @@ final class PrinterFilamentPicker extends VBox {
         return switch (source.kind()) {
             case EXTRUDER -> text.translate("device.filamentExtruder");
             case EXTERNAL -> text.translate("device.filamentExternal");
-            case TOOLHEAD -> text.translate("device.filamentToolhead", source.slot());
+            case TOOLHEAD -> text.translate("device.filamentToolhead", source.slot() + 1);
             case MMU -> text.translate("device.filamentGate", source.slot());
             case AMS ->
                 source.unit() >= 128

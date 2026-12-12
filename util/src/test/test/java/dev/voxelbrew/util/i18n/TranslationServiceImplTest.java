@@ -65,6 +65,24 @@ class TranslationServiceImplTest {
     }
 
     @Test
+    void overridingBundledTranslationsKeepsEachServiceIndependent() {
+        var first = new TranslationServiceImpl(Locale.ENGLISH, directory);
+        var second = new TranslationServiceImpl(Locale.ENGLISH, directory);
+        String bundled = second.translate("action.save");
+
+        assertThat(first.registerTranslation(Locale.ENGLISH, "action.save", "Custom save"))
+                .isEqualTo(bundled);
+        assertThat(first.registerTranslation(Locale.ENGLISH, "action.save", "Another save"))
+                .isEqualTo("Custom save");
+        first.registerTranslation(Locale.ENGLISH, "language.name", "Custom English");
+
+        assertThat(first.translate("action.save")).isEqualTo("Another save");
+        assertThat(first.languages()).containsEntry("en-EN", "Custom English");
+        assertThat(second.translate("action.save")).isEqualTo(bundled);
+        assertThat(second.languages()).containsEntry("en-EN", "English");
+    }
+
+    @Test
     void regionalPreferencesSelectBundledCadCatalogs() {
         var examples = Map.of(
                 "fr-CA", "Congé",

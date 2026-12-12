@@ -98,6 +98,7 @@ public final class Viewport extends StackPane {
     private double lastX, lastY;
 
     private boolean primaryOrbit;
+    private Point3D orbitPivot;
 
     private double distance = 180;
     private CameraView beforeProfileEdit;
@@ -331,12 +332,13 @@ public final class Viewport extends StackPane {
             lastY = e.getSceneY();
             if (primaryOrbit && e.isPrimaryButtonDown() && planeClick == null && !e.isStillSincePress()) {
                 scene.setCursor(Cursor.CLOSED_HAND);
-                orbitBy(dx, dy);
+                orbitAtPress(dx, dy);
                 e.consume();
             }
         });
         scene.setOnMouseReleased(e -> {
             primaryOrbit = false;
+            orbitPivot = null;
             scene.setCursor(Cursor.DEFAULT);
         });
         scene.setOnScroll(e -> {
@@ -834,7 +836,7 @@ public final class Viewport extends StackPane {
             beforeProfileEdit = new CameraView(
                     orientation.get(),
                     new Point3D(center.getX(), center.getY(), center.getZ()),
-                    new Point3D(pan.getX(), pan.getY(), 0),
+                    new Point3D(pan.getX(), pan.getY(), pan.getZ()),
                     distance);
         } else {
             var saved = beforeProfileEdit;
@@ -877,6 +879,7 @@ public final class Viewport extends StackPane {
         center.setZ(translation.getZ());
         pan.setX(offset.getX());
         pan.setY(offset.getY());
+        pan.setZ(offset.getZ());
         distance = depth;
         camera.setTranslateZ(-depth);
     }
@@ -1225,6 +1228,7 @@ public final class Viewport extends StackPane {
         }
         pan.setX(0);
         pan.setY(0);
+        pan.setZ(0);
         camera.setTranslateZ(-distance);
     }
 
@@ -1245,6 +1249,20 @@ public final class Viewport extends StackPane {
 
     private void orbitBy(double dx, double dy) {
         setOrientation(orientation.get().dragged(dx, dy));
+    }
+
+    private void orbitAtPress(double dx, double dy) {
+        if (orbitPivot == null) {
+            orbitBy(dx, dy);
+            return;
+        }
+        var before = world.localToParent(orbitPivot);
+        orbitBy(dx, dy);
+        // Keep the pivot at the same camera-space position, including its perspective depth.
+        var correction = before.subtract(world.localToParent(orbitPivot));
+        pan.setX(pan.getX() + correction.getX());
+        pan.setY(pan.getY() + correction.getY());
+        pan.setZ(pan.getZ() + correction.getZ());
     }
 
     private void home() {
@@ -1330,13 +1348,30 @@ public final class Viewport extends StackPane {
     private void beginOrbit(MouseEvent e) {
         lastX = e.getSceneX();
         lastY = e.getSceneY();
-        boolean background = isNavigationBackground(e.getPickResult().getIntersectedNode());
-        pressedSketch = e.getButton() == MouseButton.PRIMARY && planeClick == null && background
-                ? nearbySketch(e.getScreenX(), e.getScreenY())
-                : null;
-        primaryOrbit =
-                e.getButton() == MouseButton.PRIMARY && planeClick == null && background && pressedSketch == null;
+        var pick = e.getPickResult();
+        var picked = pick.getIntersectedNode();
+        boolean background = isNavigationBackground(picked);
+        boolean primaryNavigation = e.getButton() == MouseButton.PRIMARY && planeClick == null;
+        boolean designerOrbit = beforeProfileEdit == null && extrusionPick == null;
+        boolean body = designerOrbit && picked != null && picked.getParent() == bodies;
+        pressedSketch = primaryNavigation && background ? nearbySketch(e.getScreenX(), e.getScreenY()) : null;
+        primaryOrbit = primaryNavigation && (background || body) && pressedSketch == null;
+        orbitPivot = null;
+        if (primaryOrbit && designerOrbit) {
+            orbitPivot = body ? picked.localToParent(pick.getIntersectedPoint()) : backgroundOrbitPivot(e);
+        }
         requestFocus();
+    }
+
+    private Point3D backgroundOrbitPivot(MouseEvent event) {
+        var point = scene.screenToLocal(event.getScreenX(), event.getScreenY());
+        double depth = distance + pan.getZ();
+        if (depth <= camera.getNearClip()) depth = distance;
+        double scale = 2 * depth * Math.tan(Math.toRadians(camera.getFieldOfView() / 2)) / scene.getHeight();
+        return world.parentToLocal(new Point3D(
+                (point.getX() - scene.getWidth() / 2) * scale,
+                (point.getY() - scene.getHeight() / 2) * scale,
+                depth - distance));
     }
 
     private void showProfile(Feature.Sketch sketch, String selectedSketch, boolean showOutline) {

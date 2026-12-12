@@ -17,6 +17,7 @@ import dev.voxelbrew.engine.printing.*;
 import dev.voxelbrew.engine.sketch.SketchTools;
 import dev.voxelbrew.engine.sketch.Sketches;
 import dev.voxelbrew.exporter.DocumentWriter;
+import dev.voxelbrew.gui.gcode.GCodeEditor;
 import dev.voxelbrew.importer.DocumentReader;
 import dev.voxelbrew.importer.GcodeReader;
 import dev.voxelbrew.printer.DefaultPrinterProfileCatalog;
@@ -53,6 +54,7 @@ import javafx.scene.layout.Pane;
 import javafx.scene.robot.Robot;
 import javafx.scene.shape.Polygon;
 import javafx.stage.*;
+import org.fxmisc.richtext.CodeArea;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
@@ -112,6 +114,17 @@ class WorkbenchUiTest {
         return task.get(20, TimeUnit.SECONDS);
     }
 
+    private static void awaitGCodeStyle(CodeArea area, int paragraph, String cssClass) throws Exception {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(8);
+        while (System.nanoTime() < deadline) {
+            if (fx(() -> area.getStyleOfChar(paragraph, 0).contains(cssClass))) return;
+            Thread.sleep(25);
+        }
+        assertThat(fx(() -> area.getStyleOfChar(paragraph, 0)))
+                .as("paragraph %s", paragraph)
+                .contains(cssClass);
+    }
+
     private static javafx.scene.shape.MeshView findBodyView(Node node, String id) {
         if (node instanceof javafx.scene.shape.MeshView mesh && id.equals(mesh.getId())) return mesh;
         if (node instanceof SubScene scene) return findBodyView(scene.getRoot(), id);
@@ -160,6 +173,122 @@ class WorkbenchUiTest {
                 .put(MessageDigest.getInstance("SHA-256").digest(payload))
                 .put(payload)
                 .array();
+    }
+
+    @Test
+    void gcodeEditorHighlightsEditsAndNewlyVisibleLines() throws Exception {
+        ready();
+        var gcode = fx(() -> {
+            command(workbench, "appearance-light").fire();
+            command(workbench, "gcode-editor").fire();
+            return Window.getWindows().stream()
+                    .filter(GCodeWindow.class::isInstance)
+                    .map(GCodeWindow.class::cast)
+                    .findFirst()
+                    .orElseThrow();
+        });
+        try {
+            var editor = fx(() -> (GCodeEditor) gcode.getScene().getRoot().lookup(".gcode-editor"));
+            var area = fx(() -> (CodeArea) editor.lookup("#gcode-text"));
+            awaitGCodeStyle(area, 4, "gcode-command-calibration");
+            var artifacts = Path.of(System.getProperty("voxelbrew.ui.artifacts"));
+            var lightFill = fx(() -> {
+                var node = (javafx.scene.text.Text) area.lookup(".gcode-command-calibration");
+                Screenshot.save(gcode.getScene(), artifacts.resolve("gcode-editor-light.png"));
+                return node.getFill();
+            });
+            fx(() -> {
+                command(workbench, "appearance-dark").fire();
+                gcode.getScene().getRoot().applyCss();
+                var node = (javafx.scene.text.Text) area.lookup(".gcode-command-calibration");
+                assertThat(node.getFill()).isNotEqualTo(lightFill);
+                Screenshot.save(gcode.getScene(), artifacts.resolve("gcode-editor-dark.png"));
+                editor.setText("G1 X12\nM109 S220\nG2 X12");
+                return null;
+            });
+            awaitGCodeStyle(area, 0, "gcode-command-movement");
+            awaitGCodeStyle(area, 1, "gcode-command-temperature");
+            var untouched = fx(() -> area.getParagraph(1));
+            fx(() -> {
+                area.replaceText(0, 0, 0, 2, "G3");
+                return null;
+            });
+            awaitGCodeStyle(area, 0, "gcode-command-arc");
+            assertThat(fx(() -> area.getParagraph(1))).isSameAs(untouched);
+            fx(() -> {
+                editor.undo();
+                return null;
+            });
+            awaitGCodeStyle(area, 0, "gcode-command-movement");
+            fx(() -> {
+                editor.redo();
+                return null;
+            });
+            awaitGCodeStyle(area, 0, "gcode-command-arc");
+            fx(() -> {
+                area.insertText(0, "; added\n");
+                return null;
+            });
+            awaitGCodeStyle(area, 0, "gcode-comment");
+            awaitGCodeStyle(area, 1, "gcode-command-arc");
+
+            int lines = 50_000;
+            var file = directory.resolve("large.gcode");
+            String toolpath = "G1 X100.25 Y-50.5 Z0.2 E1.234 F1800 ; perimeter\n".repeat(lines);
+            Files.writeString(file, toolpath);
+            var canceled = fx(() -> {
+                var pending = editor.load(file);
+                editor.setText("M83");
+                return pending;
+            });
+            assertThat(canceled.isCancelled()).isTrue();
+            fx(() -> editor.load(file)).get(20, TimeUnit.SECONDS);
+            awaitGCodeStyle(area, 0, "gcode-command-movement");
+            int distant = lines - 30;
+            fx(() -> {
+                assertThat(editor.getText()).isEqualTo(toolpath);
+                assertThat(area.getStyleOfChar(distant, 0)).isEmpty();
+                area.showParagraphAtTop(distant);
+                editor.setEditable(false);
+                assertThat(area.isEditable()).isFalse();
+                return null;
+            });
+            awaitGCodeStyle(area, distant, "gcode-command-movement");
+        } finally {
+            fx(() -> {
+                gcode.close();
+                return null;
+            });
+        }
+    }
+
+    @Test
+    void designerModelPaneCanCollapseAndReopen() throws Exception {
+        ready();
+        fx(() -> {
+            var design = (javafx.scene.layout.BorderPane) node("#design-workspace");
+            var split = (SplitPane) design.getCenter();
+            var model = (javafx.scene.layout.Region) split.getItems().getFirst();
+            double initialPosition = split.getDividerPositions()[0];
+            double initialWidth = model.getWidth();
+            assertThat(initialWidth).isGreaterThanOrEqualTo(model.prefWidth(-1));
+
+            split.setDividerPosition(0, 0.08);
+            split.layout();
+            assertThat(model.getWidth()).isBetween(1.0, initialWidth);
+            Screenshot.save(
+                    stage.getScene(),
+                    Path.of(System.getProperty("voxelbrew.ui.artifacts"), "designer-narrow-model-pane.png"));
+
+            split.setDividerPosition(0, 0);
+            split.layout();
+            assertThat(model.getWidth()).isZero();
+
+            split.setDividerPosition(0, initialPosition);
+            split.layout();
+            assertThat(model.getWidth()).isCloseTo(initialWidth, within(1.0));
+            return null;
+        });
     }
 
     @Test
@@ -512,6 +641,19 @@ class WorkbenchUiTest {
             ((Button) node("#profile-save")).fire();
             return null;
         });
+        Platform.runLater(() -> ((Button) node("#device-profile-gcode")).fire());
+        awaitPrinterControl("#profile-after-print-gcode");
+        fx(() -> {
+            ((GCodeEditor) node("#profile-after-print-gcode")).setText("M400");
+            Screenshot.save(
+                    stage.getScene(),
+                    Path.of(System.getProperty("voxelbrew.ui.artifacts"), "printer-profile-gcode.png"));
+            ((Button) node("#printer-gcode-save")).fire();
+            return null;
+        });
+        var profileGcode = new dev.voxelbrew.util.preferences.PrinterProfileGcode("", "M400");
+        assertThat(dev.voxelbrew.util.preferences.PrinterProfileGcode.load(configuration, "custom-fixture"))
+                .isEqualTo(profileGcode);
         fx(() -> {
             assertThat(((ComboBox<?>) node("#device-config-profile")).getValue())
                     .isInstanceOf(dev.voxelbrew.api.printer.Profile.class);
@@ -632,6 +774,64 @@ class WorkbenchUiTest {
         assertThat(store.load().devices().getFirst().profile().usableHeight()).isEqualTo(300);
         assertThat(document().printSetup().printerSnapshot().printer().usableHeight())
                 .isEqualTo(300);
+        fx(() -> {
+            String plate = document().printSetup().activePlateId();
+            var artifact = PrintArtifact.of(
+                    "gcode",
+                    "G28\nM400\n".getBytes(java.nio.charset.StandardCharsets.UTF_8),
+                    Map.of(
+                            "target_kind",
+                            "printer",
+                            "target_id",
+                            saved.id(),
+                            "target_profile",
+                            "custom-fixture",
+                            dev.voxelbrew.util.preferences.PrinterProfileGcode.ARTIFACT_KEY,
+                            profileGcode.fingerprint()));
+            ((TabPane) node("#workspaces")).getSelectionModel().select(1);
+            var slicerTabs = (TabPane) node("#print-controls");
+            var gcodeTab = slicerTabs.getTabs().stream()
+                    .filter(tab -> "print-tab-gcode".equals(tab.getId()))
+                    .findFirst()
+                    .orElseThrow();
+            slicerTabs.getSelectionModel().select(gcodeTab);
+            assertThat(gcodeTab.isSelected()).isTrue();
+            workbench.controller().attachPrintJobs(Map.of(plate, List.of("G28", "M400")), Map.of(plate, artifact));
+            assertThat(gcodeTab.isDisable()).isTrue();
+            assertThat(slicerTabs.getSelectionModel().getSelectedItem().getId()).isEqualTo("print-tab-job");
+            return null;
+        });
+        click("print-clean-slicing");
+        click("print-tab-gcode");
+        awaitPrinterControl("#slicer-gcode-save");
+        fx(() -> {
+            assertThat(((Label) node("#slicer-gcode-target")).getText()).isEqualTo("Lab Klipper");
+            var toggle = (CheckBox) node("#printer-gcode-override");
+            var after = (GCodeEditor) node("#slicer-after-print-gcode");
+            assertThat(after.getText()).isEqualTo("M400");
+            assertThat(after.isDisabled()).isTrue();
+            assertThat(toggle.isDisabled()).isFalse();
+            toggle.setSelected(true);
+            assertThat(after.isEditable()).isTrue();
+            after.setText("M117 Project override");
+            Screenshot.save(
+                    stage.getScene(), Path.of(System.getProperty("voxelbrew.ui.artifacts"), "slicer-device-gcode.png"));
+            ((Button) node("#slicer-gcode-save")).fire();
+            return null;
+        });
+        assertThat(document().printArtifacts()).isEmpty();
+        var savedProject = directory.resolve("project-gcode.vxb");
+        fx(() -> workbench.controller().save(savedProject, false)).get(20, TimeUnit.SECONDS);
+        fx(() -> workbench.controller().open(savedProject)).get(20, TimeUnit.SECONDS);
+        ready();
+        assertThat(dev.voxelbrew.util.preferences.PrinterProfileGcode.resolve(
+                                configuration,
+                                "custom-fixture",
+                                document().printSetup().workspaceSettings())
+                        .after())
+                .isEqualTo("M117 Project override");
+        assertThat(dev.voxelbrew.util.preferences.PrinterProfileGcode.load(configuration, "custom-fixture"))
+                .isEqualTo(profileGcode);
     }
 
     @Test
@@ -640,9 +840,9 @@ class WorkbenchUiTest {
         var prepared = PreparedDocuments.copy("plate-5mm.vxb", directory);
         fx(() -> workbench.controller().open(prepared)).get(20, TimeUnit.SECONDS);
         ready();
+        click("workspace-print");
+        click("print-tab-process");
         fx(() -> {
-            ((TabPane) node("#workspaces")).getSelectionModel().select(1);
-            ((TabPane) node("#print-controls")).getSelectionModel().select(1);
             var nozzle = (FormulaField) node("#print-nozzle");
             assertThat(nozzle.getText()).isEqualTo("0.4");
             var plate =
@@ -669,11 +869,8 @@ class WorkbenchUiTest {
         ready();
         assertThat(document().printSetup().printerSnapshot().printer().nozzleMm())
                 .isCloseTo(0.6, org.assertj.core.data.Offset.offset(0.0001));
-        fx(() -> {
-            ((TabPane) node("#workspaces")).getSelectionModel().select(1);
-            ((TabPane) node("#print-controls")).getSelectionModel().select(1);
-            return null;
-        });
+        click("workspace-print");
+        click("print-tab-process");
         assertThat(fx(() -> ((FormulaField) node("#print-nozzle")).getText())).isEqualTo("0.6");
     }
 
@@ -681,16 +878,22 @@ class WorkbenchUiTest {
     void printerWorkspaceShortcutsFollowEnabledTabOrder() throws Exception {
         ready();
         openPrepared("plate-5mm.vxb");
+        var slicerTab = fx(() -> ((TabPane) node("#workspaces")).getTabs().get(1));
+        assertThat(fx(slicerTab::getContent))
+                .as("Opening a model in Designer leaves the Slicer workspace uninitialized")
+                .isNull();
         assertThat(fx(() -> ((TabPane) node("#workspaces"))
                         .getTabs().stream().map(Tab::getText).toList()))
                 .satisfiesExactly(
                         text -> assertThat(text).endsWith(" (F2)"),
                         text -> assertThat(text).endsWith(" (F3)"),
-                        text -> assertThat(text).endsWith(" (F4)"));
+                        text -> assertThat(text).endsWith(" (F4)"),
+                        text -> assertThat(text).endsWith(" (F5)"));
         key(KeyCode.F4);
         assertThat(selectedWorkspace()).isEqualTo("workspace-design");
         key(KeyCode.F3);
         assertThat(selectedWorkspace()).isEqualTo("workspace-print");
+        assertThat(fx(slicerTab::getContent)).isInstanceOf(PrintingPane.class);
         key(KeyCode.F2);
         assertThat(selectedWorkspace()).isEqualTo("workspace-design");
         shortcut(KeyCode.DIGIT3, false);
@@ -698,9 +901,15 @@ class WorkbenchUiTest {
         shortcut(KeyCode.RIGHT, false);
         assertThat(selectedWorkspace()).isEqualTo("workspace-print");
         shortcut(KeyCode.RIGHT, false);
-        assertThat(selectedWorkspace()).isEqualTo("workspace-print");
+        assertThat(selectedWorkspace()).isEqualTo("workspace-device");
         shortcut(KeyCode.LEFT, false);
+        assertThat(selectedWorkspace()).isEqualTo("workspace-print");
+        key(KeyCode.F5);
+        assertThat(selectedWorkspace()).isEqualTo("workspace-device");
+        key(KeyCode.F2);
         assertThat(selectedWorkspace()).isEqualTo("workspace-design");
+        shortcut(KeyCode.DIGIT4, false);
+        assertThat(selectedWorkspace()).isEqualTo("workspace-device");
         fx(() -> {
             var plate =
                     workbench.controller().snapshot().document().printSetup().activePlateId();
@@ -738,11 +947,225 @@ class WorkbenchUiTest {
             return null;
         });
         shortcut(KeyCode.DIGIT4, false);
-        assertThat(selectedWorkspace()).isEqualTo("workspace-future");
+        assertThat(selectedWorkspace()).isEqualTo("workspace-device");
         shortcut(KeyCode.LEFT, false);
         assertThat(selectedWorkspace()).isEqualTo("workspace-printer");
+        shortcut(KeyCode.DIGIT5, false);
+        assertThat(selectedWorkspace()).isEqualTo("workspace-future");
+        shortcut(KeyCode.LEFT, false);
+        assertThat(selectedWorkspace()).isEqualTo("workspace-device");
         shortcut(KeyCode.RIGHT, false);
         assertThat(selectedWorkspace()).isEqualTo("workspace-future");
+    }
+
+    @Test
+    void deviceWorkspaceConnectsToSavedPrinterAndStopsVideoOnSwitch() throws Exception {
+        var server = com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("127.0.0.1", 0), 0);
+        var streamEnded = new CountDownLatch(1);
+        var lampOn = new AtomicBoolean(true);
+        var motion = new AtomicReference<String>();
+        var jpeg = new java.io.ByteArrayOutputStream();
+        var sample = new java.awt.image.BufferedImage(320, 180, java.awt.image.BufferedImage.TYPE_INT_RGB);
+        var graphics = sample.createGraphics();
+        try {
+            graphics.setColor(new java.awt.Color(32, 45, 54));
+            graphics.fillRect(0, 0, 320, 180);
+            graphics.setColor(new java.awt.Color(90, 185, 164));
+            graphics.fillRect(87, 60, 146, 70);
+            graphics.setColor(java.awt.Color.WHITE);
+            graphics.drawString("Camera fixture", 117, 100);
+        } finally {
+            graphics.dispose();
+        }
+        javax.imageio.ImageIO.write(sample, "jpeg", jpeg);
+        byte[] frame = jpeg.toByteArray();
+        server.createContext("/webcam", exchange -> {
+            try (exchange) {
+                exchange.getResponseHeaders().set("Content-Type", "multipart/x-mixed-replace; boundary=camera");
+                exchange.sendResponseHeaders(200, 0);
+                var output = exchange.getResponseBody();
+                byte[] header = ("--camera\r\nContent-Type: image/jpeg\r\nContent-Length: " + frame.length + "\r\n\r\n")
+                        .getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+                while (!Thread.currentThread().isInterrupted()) {
+                    output.write(header);
+                    output.write(frame);
+                    output.write(new byte[] {13, 10});
+                    output.flush();
+                    Thread.sleep(100);
+                }
+            } catch (java.io.IOException ignored) {
+                // Leaving the workspace closes the client response.
+            } catch (InterruptedException stopped) {
+                Thread.currentThread().interrupt();
+            } finally {
+                streamEnded.countDown();
+            }
+        });
+        server.createContext("/", exchange -> {
+            try (exchange) {
+                String result = switch (exchange.getRequestURI().getPath()) {
+                    case "/printer/objects/query" -> """
+                            {"status":{"print_stats":{"state":"standby"},"webhooks":{"state":"ready"},
+                            "toolhead":{"homed_axes":"xyz"},"neopixel enclosure":{"color_data":[[%d,0,0,0]]}}}
+                            """.formatted(lampOn.get() ? 1 : 0);
+                    case "/printer/objects/list" -> """
+                            {"objects":["neopixel enclosure"]}
+                            """;
+                    case "/server/webcams/list" -> """
+                            {"webcams":[{"name":"Workbench camera","stream_url":"/webcam","enabled":true}]}
+                            """;
+                    case "/printer/gcode/script" -> {
+                        String command = new String(
+                                exchange.getRequestBody().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+                        if (command.contains("SET_LED LED=enclosure")) {
+                            lampOn.set(command.contains("RED=1"));
+                        } else {
+                            motion.set(command);
+                        }
+                        yield "\"ok\"";
+                    }
+                    default -> "{}";
+                };
+                byte[] bytes = ("{\"result\":" + result + "}").getBytes(java.nio.charset.StandardCharsets.UTF_8);
+                exchange.sendResponseHeaders(200, bytes.length);
+                exchange.getResponseBody().write(bytes);
+            }
+        });
+        try (var fixtureWorker = Executors.newVirtualThreadPerTaskExecutor()) {
+            server.setExecutor(fixtureWorker);
+            server.start();
+            try {
+                ready();
+                var store = new FilePrinterStore(directory.resolve("printers"));
+                var profile = new DefaultPrinterProfileCatalog(configuration.profilesFolder())
+                        .load()
+                        .require("generic-marlin-200-0.4");
+                var settings = new DriverConfiguration(Map.of(
+                        MoonrakerDriverGui.MOONRAKER_URL_ID,
+                        java.net.URI.create(
+                                "http://127.0.0.1:" + server.getAddress().getPort()),
+                        MoonrakerDriverGui.MOONRAKER_API_KEY_ID,
+                        new char[0]));
+                store.save(new Printer("device-camera-fixture", "Workshop Klipper", "moonraker", settings, profile));
+                store.save(
+                        new Printer("second-device-camera-fixture", "Workshop spare", "moonraker", settings, profile));
+                key(KeyCode.F5);
+                assertThat(selectedWorkspace()).isEqualTo("workspace-device");
+                long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+                while (fx(() -> ((ListView<?>) node("#device-list")).getItems().size()) != 2
+                        && System.nanoTime() < deadline) {
+                    Thread.sleep(25);
+                }
+                fx(() -> {
+                    var list = (ListView<?>) node("#device-list");
+                    assertThat(list.getItems()).hasSize(2);
+                    list.getSelectionModel().select(0);
+                    return null;
+                });
+                deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+                while (fx(() -> node("#device-cameraStart").isDisabled()) && System.nanoTime() < deadline) {
+                    Thread.sleep(25);
+                }
+                fx(() -> {
+                    assertThat(node("#device-cameraStart").isDisabled()).isFalse();
+                    var light = (ToggleButton) node("#device-light-toggle");
+                    assertThat(light.getParent())
+                            .isSameAs(node("#device-light-target").getParent());
+                    assertThat(light.isSelected()).isTrue();
+                    light.fire();
+                    return null;
+                });
+                awaitDeviceLight(false);
+                assertThat(lampOn.get()).isFalse();
+                fx(() -> {
+                    ((ToggleButton) node("#device-light-toggle")).fire();
+                    return null;
+                });
+                awaitDeviceLight(true);
+                assertThat(lampOn.get()).isTrue();
+                assertThat(fx(() -> ((javafx.scene.layout.HBox)
+                                        node("#device-jog-xy").getParent())
+                                .getAlignment()))
+                        .isEqualTo(javafx.geometry.Pos.CENTER);
+                assertDeviceJog("x-minus", "←", "G1 X-1 F1200", motion);
+                assertDeviceJog("y-plus", "↑", "G1 Y1 F1200", motion);
+                assertDeviceJog("z-minus", "↓", "G1 Z-1 F300", motion);
+                fx(() -> {
+                    var home = (Button) node("#device-home");
+                    var stepRow =
+                            (javafx.scene.layout.HBox) node("#device-jog-step").getParent();
+                    assertThat(home.getParent()).isSameAs(stepRow.getParent());
+                    assertThat(home.getLayoutY()).isGreaterThan(stepRow.getLayoutY());
+                    assertThat(home.getWidth()).isEqualTo(stepRow.getWidth());
+                    home.fire();
+                    ((Button) node("#device-cameraStart")).fire();
+                    return null;
+                });
+                deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+                while (fx(() -> ((javafx.scene.image.ImageView) workbench.lookup("#device-camera-image")).getImage()
+                                        == null
+                                || node("#device-home").isDisabled())
+                        && System.nanoTime() < deadline) {
+                    Thread.sleep(25);
+                }
+                fx(() -> {
+                    assertThat(((javafx.scene.image.ImageView) workbench.lookup("#device-camera-image")).getImage())
+                            .isNotNull();
+                    assertThat(node("#device-home").isDisabled()).isFalse();
+                    Screenshot.save(
+                            stage.getScene(),
+                            Path.of(System.getProperty("voxelbrew.ui.artifacts"), "device-workspace.png"));
+                    ((ListView<?>) node("#device-list")).getSelectionModel().select(1);
+                    assertThat(((javafx.scene.image.ImageView) workbench.lookup("#device-camera-image")).getImage())
+                            .isNull();
+                    return null;
+                });
+                assertThat(streamEnded.await(10, TimeUnit.SECONDS)).isTrue();
+                assertThat(motion.get()).contains("G28");
+                key(KeyCode.F2);
+                assertThat(selectedWorkspace()).isEqualTo("workspace-design");
+            } finally {
+                server.stop(0);
+            }
+        }
+    }
+
+    private void assertDeviceJog(String direction, String arrow, String expected, AtomicReference<String> motion)
+            throws Exception {
+        String selector = "#device-jog-" + direction;
+        fx(() -> {
+            var control = (Button) node(selector);
+            assertThat(control.getText()).isEqualTo(arrow);
+            assertThat(control.isDisabled()).isFalse();
+            control.fire();
+            return null;
+        });
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        while (System.nanoTime() < deadline) {
+            var latest = motion.get();
+            if (latest != null
+                    && latest.contains(expected)
+                    && fx(() -> !node(selector).isDisabled())) return;
+            Thread.sleep(25);
+        }
+        assertThat(motion.get()).contains(expected);
+        assertThat(fx(() -> node(selector).isDisabled())).isFalse();
+    }
+
+    private void awaitDeviceLight(boolean selected) throws Exception {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        while (System.nanoTime() < deadline) {
+            if (fx(() -> {
+                var toggle = (ToggleButton) node("#device-light-toggle");
+                return !toggle.isDisabled() && toggle.isSelected() == selected;
+            })) {
+                return;
+            }
+            Thread.sleep(25);
+        }
+        assertThat(fx(() -> ((ToggleButton) node("#device-light-toggle")).isSelected()))
+                .isEqualTo(selected);
+        assertThat(fx(() -> node("#device-light-toggle").isDisabled())).isFalse();
     }
 
     private String selectedWorkspace() throws Exception {
@@ -763,6 +1186,8 @@ class WorkbenchUiTest {
         var spool = new FilamentRouting.Source(FilamentRouting.Kind.EXTERNAL, 0, 0, "PLA", "#3A78BB");
         var tray = new FilamentRouting.Source(FilamentRouting.Kind.AMS, 0, 2, "PLA", "#DB6B46");
         var incompatibleTray = new FilamentRouting.Source(FilamentRouting.Kind.AMS, 0, 3, "PETG", "#6F9D72");
+        var firstToolhead = new FilamentRouting.Source(FilamentRouting.Kind.TOOLHEAD, 0, 0, "PLA", "#8A74D3");
+        var thirdToolhead = new FilamentRouting.Source(FilamentRouting.Kind.TOOLHEAD, 0, 2, "PLA", "#DCB44A");
         var sources = new AtomicReference<>(List.of(spool));
         var submittedSource = new AtomicReference<FilamentRouting.Source>();
         var driver = new FilamentRouting() {
@@ -876,6 +1301,7 @@ class WorkbenchUiTest {
                         store,
                         registry,
                         catalog,
+                        configuration,
                         new PrinterVisibility(configuration),
                         TranslationCatalogs.forLocale(Locale.ENGLISH, directory),
                         worker);
@@ -907,7 +1333,7 @@ class WorkbenchUiTest {
                     Screenshot.save(
                             pane.getScene(),
                             Path.of(System.getProperty("voxelbrew.ui.artifacts"), "printer-filament-single.png"));
-                    sources.set(List.of(spool, tray, incompatibleTray));
+                    sources.set(List.of(spool, tray, incompatibleTray, firstToolhead, thirdToolhead));
                     var refresh = (Button) pane.lookup("#printer-refreshFilamentSources");
                     assertThat(refresh.getAccessibleHelp()).isEqualTo("Refresh filament");
                     assertThat(refresh.getTooltip().getText()).isEqualTo(refresh.getAccessibleHelp());
@@ -915,7 +1341,8 @@ class WorkbenchUiTest {
                     return null;
                 });
                 deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
-                while (fx(() -> selector.lookupAll(".printer-source-option").size() < 3)
+                while (fx(() -> selector.lookupAll(".printer-source-option").size()
+                                < sources.get().size())
                         && System.nanoTime() < deadline) {
                     Thread.sleep(25);
                 }
@@ -923,6 +1350,11 @@ class WorkbenchUiTest {
                     var options = selector.lookupAll(".printer-source-option").stream()
                             .map(RadioButton.class::cast)
                             .toList();
+                    assertThat(options)
+                            .filteredOn(option -> option.getUserData().equals(firstToolhead)
+                                    || option.getUserData().equals(thirdToolhead))
+                            .extracting(RadioButton::getAccessibleText)
+                            .containsExactlyInAnyOrder("Toolhead T1, PLA, #8A74D3", "Toolhead T3, PLA, #DCB44A");
                     var blocked = options.stream()
                             .filter(option -> incompatibleTray.equals(option.getUserData()))
                             .findFirst()
@@ -949,6 +1381,7 @@ class WorkbenchUiTest {
                             Path.of(System.getProperty("voxelbrew.ui.artifacts"), "printer-filament-source-dark.png"));
                     var button = (Button) pane.lookup("#printer-print");
                     assertThat(button.isDisabled()).isFalse();
+                    assertThat(pane.lookup("#printer-transfer").isManaged()).isFalse();
                     button.fire();
                     return null;
                 });
@@ -968,6 +1401,28 @@ class WorkbenchUiTest {
                 assertThat(release.getCount())
                         .as("Driver remains blocked during the responsiveness check")
                         .isEqualTo(1);
+                fx(() -> {
+                    var transfer = pane.lookup("#printer-transfer");
+                    assertThat(transfer.isVisible()).isTrue();
+                    assertThat(transfer.isManaged()).isTrue();
+                    assertThat(((Label) transfer.lookup(".label")).getText()).isEqualTo("Sending job…");
+                    var scene = pane.getScene();
+                    var artifacts = Path.of(System.getProperty("voxelbrew.ui.artifacts"));
+                    Screenshot.save(scene, artifacts.resolve("printer-sending-dark.png"));
+                    scene.getRoot().getStyleClass().setAll("root", "light");
+                    Screenshot.save(scene, artifacts.resolve("printer-sending-light.png"));
+                    return null;
+                });
+                release.countDown();
+                worker.submit(() -> {}).get(5, TimeUnit.SECONDS);
+                fx(() -> {
+                    var transfer = pane.lookup("#printer-transfer");
+                    assertThat(transfer.isVisible()).isFalse();
+                    assertThat(transfer.isManaged()).isFalse();
+                    assertThat(((Label) pane.lookup("#printer-message")).getText())
+                            .startsWith("Start requested.");
+                    return null;
+                });
             } finally {
                 release.countDown();
                 fx(() -> {
@@ -984,8 +1439,11 @@ class WorkbenchUiTest {
         openPrepared("plate-5mm.vxb");
         fx(() -> {
             var tabs = (TabPane) node("#workspaces");
-            assertThat(tabs.getTabs().size()).isEqualTo(3);
+            assertThat(tabs.getTabs())
+                    .extracting(Tab::getId)
+                    .containsExactly("workspace-design", "workspace-print", "workspace-printer", "workspace-device");
             assertThat(tabs.getTabs().get(2).isDisable()).isTrue();
+            assertThat(tabs.getTabs().get(3).isDisable()).isFalse();
             var controller = workbench.controller();
             var body = controller.build().bodies().getFirst().id();
             var setup = controller.snapshot().document().printSetup();
@@ -4431,6 +4889,11 @@ class WorkbenchUiTest {
         assertThat(fx(() -> ((Label) node("#sketch-error")).getText().isBlank()))
                 .isFalse();
         focus(stage);
+        text("sketch-inline-dimension", "=$");
+        assertThat(completionNames())
+                .startsWith("plateWidth")
+                .containsSubsequence("vb.project.version", "vb.slicer.layer_height", "vb.slicer.nozzle_diameter");
+        completionScreenshot("inline-dimension-parameter-order.png");
         text("sketch-inline-dimension", "=$plateW");
         key(KeyCode.TAB);
         assertThat(fx(() -> ((TextField) field).getText())).isEqualTo("=$plateWidth");
@@ -4512,6 +4975,52 @@ class WorkbenchUiTest {
                 .isTrue();
         key(KeyCode.ESCAPE);
         click("constraint-cancel");
+    }
+
+    @Test
+    void designerOrbitsAroundBodyAndBackgroundPresses() throws Exception {
+        ready();
+        var mesh = new dev.voxelbrew.api.model.mesh.MeshData(
+                new double[] {100, 60, 0, 130, 60, 0, 130, 80, 0, 100, 80, 0},
+                new int[] {0, 1, 2, 0, 2, 3},
+                new int[] {1, 1});
+        var body = new DocumentController.Body("plate", new Feature.BodyRef("plate", "body"), mesh, 0);
+        var view = workbench.viewport();
+        var witness = new Point3D(126, 76, 0);
+        var selectedBody = new AtomicReference<String>();
+        fx(() -> {
+            view.showBodies(List.of(body));
+            view.onSelection((id, face) -> selectedBody.set(id));
+            return null;
+        });
+        for (var pivot : List.of(new Point3D(107, 67, 0), new Point3D(95, 70, 0))) {
+            var start = fx(() -> {
+                view.standardView("Top");
+                view.fit(Map.of("plate", mesh));
+                return view.modelToScreen(pivot);
+            });
+            var before = fx(() -> view.modelToScreen(witness));
+            primaryDrag(start, 65, -38);
+            assertThat(fx(() -> view.modelToScreen(pivot).distance(start)))
+                    .as("The point under the pointer stays fixed for a press at %s", pivot)
+                    .isLessThan(2);
+            assertThat(fx(() -> view.modelToScreen(witness).distance(before)))
+                    .as("The view rotated around the press")
+                    .isGreaterThan(5);
+            assertThat(selectedBody.get()).as("A drag does not select the body").isNull();
+        }
+        fx(() -> {
+            Screenshot.save(
+                    stage.getScene(), Path.of(System.getProperty("voxelbrew.ui.artifacts"), "designer-orbit.png"));
+            view.standardView("Top");
+            view.fit(Map.of("plate", mesh));
+            return null;
+        });
+        modelClick(107, 67, 0);
+        assertThat(selectedBody.get())
+                .as("A plain click still selects the body")
+                .isEqualTo("plate");
+        assertThat(fx(() -> view.orientationProperty().get())).isEqualTo(ViewOrientation.named("Top"));
     }
 
     @Test
@@ -9596,10 +10105,14 @@ class WorkbenchUiTest {
                 .as("Single-click still picks a face")
                 .isTrue();
         var saved = fx(() -> workbench.controller().snapshot());
-        primaryDrag(fx(() -> workbench.viewport().modelToScreen(new Point3D(30, 20, 5))), 40, 24);
-        assertThat(fx(() -> workbench.viewport().orientationProperty().get()))
-                .as("Dragging from a body does not orbit, even when leaving its surface")
-                .isEqualTo(ViewOrientation.HOME);
+        var facePoint = new Point3D(30, 20, 5);
+        var facePress = fx(() -> workbench.viewport().modelToScreen(facePoint));
+        primaryDrag(facePress, 40, 24);
+        assertOrbit(ViewOrientation.HOME.dragged(40, 24), "Dragging from a body rotates the view");
+        assertThat(fx(() -> workbench.viewport().modelToScreen(facePoint).distance(facePress)))
+                .as("The pressed face point stays fixed during the orbit")
+                .isLessThan(2);
+        click("view-cube-home");
         primaryDrag(fx(() -> workbench.viewport().modelToScreen(new Point3D(-15, 10, 0))), 40, 24);
         assertOrbit(ViewOrientation.HOME.dragged(40, 24), "Grid rotation also works with a model present");
         assertThat(fx(() -> ((Label) workbench.lookup(".selection-title")).getText()))
@@ -9981,9 +10494,10 @@ class WorkbenchUiTest {
 
     private void assertOrbit(ViewOrientation expected, String message) throws Exception {
         var actual = fx(() -> workbench.viewport().orientationProperty().get());
-        // Native mouse coordinates can accumulate sub-pixel floating-point rounding.
-        assertThat(actual.tilt()).isCloseTo(expected.tilt(), org.assertj.core.data.Offset.offset(1e-9));
-        assertThat(actual.orbit()).isCloseTo(expected.orbit(), org.assertj.core.data.Offset.offset(1e-9));
+        // Robot rounds the drag endpoints to native pixels, including on scaled displays.
+        var tolerance = org.assertj.core.data.Offset.offset(1.0);
+        assertThat(actual.tilt()).as(message).isCloseTo(expected.tilt(), tolerance);
+        assertThat(actual.orbit()).as(message).isCloseTo(expected.orbit(), tolerance);
     }
 
     private void primaryDrag(Point2D start, double dx, double dy) throws Exception {

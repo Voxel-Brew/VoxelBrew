@@ -66,11 +66,13 @@ public final class Workbench extends BorderPane implements AutoCloseable {
     @Accessors(fluent = true)
     private final Viewport viewport;
 
-    private final PrintingPane printing;
+    private final java.util.function.Supplier<PrintingPane> printingFactory;
 
     private final PrinterPane printer;
+    private final DevicePane device;
 
     private final Tab printerTab;
+    private final Tab deviceTab;
 
     private final Tab designTab;
 
@@ -164,6 +166,7 @@ public final class Workbench extends BorderPane implements AutoCloseable {
 
     private long appearanceRequest;
 
+    private GCodeWindow gcodeWindow;
     private boolean closed, refreshing;
 
     private Popup exportNotification;
@@ -179,6 +182,10 @@ public final class Workbench extends BorderPane implements AutoCloseable {
     private Label modificationSelection;
 
     private String selectedFeature, selectedBody;
+
+    private PrintingPane printing;
+
+    private SlicerFace pendingSlicerFace;
 
     private BodyStyleDraft bodyStyleDraft;
 
@@ -209,6 +216,8 @@ public final class Workbench extends BorderPane implements AutoCloseable {
     private Feature.Sketch planeRepair;
 
     private Button finish;
+
+    private record SlicerFace(String body, int index, long generation) {}
 
     private record BodyStyleDraft(String bodyId, BodyStyle initial, TextField material, ColorPicker color) {
         boolean changed() {
@@ -606,8 +615,9 @@ public final class Workbench extends BorderPane implements AutoCloseable {
             McpServerHost mcpServer,
             ExporterProviderRegistry registry,
             java.util.function.Supplier<dev.voxelbrew.api.importer.ImporterProviderRegistry> importers,
-            PrintingPane printing,
+            java.util.function.Supplier<PrintingPane> printingFactory,
             PrinterPane printer,
+            DevicePane device,
             SlicerSettings slicerSettings,
             Appearance appearance,
             Rendering rendering,
@@ -628,11 +638,10 @@ public final class Workbench extends BorderPane implements AutoCloseable {
         mcpServer.busy(() -> closed || tool != Tool.NONE || isDisabled());
         this.registry = registry;
         this.importers = importers;
-        this.printing = printing;
-        printing.onExport3mf(() -> exportDocument("3mf"));
+        this.printingFactory = printingFactory;
         this.printer = printer;
+        this.device = device;
         printer.setOnExported(this::showExportSuccess);
-        printing.onConfigureDevices(printer::configure);
         this.appearance = appearance;
         this.preferencesWorker = preferencesWorker;
         this.translations = translations;
@@ -707,6 +716,7 @@ public final class Workbench extends BorderPane implements AutoCloseable {
         var fileMenu = menu("menu-file");
         var newItem = menuItem(translations.translate("action.new"), "new", true, this::newDocument);
         var openItem = menuItem(translations.translate("action.open"), "open", true, this::open);
+        var gcodeItem = menuItem(translations.translate("gcode.editor"), "gcode-editor", false, this::openGCodeEditor);
         var recentMenu = recentMenu();
         var saveItem = menuItem(translations.translate("action.save"), "save", true, () -> save(false));
         var importItem = menuItem(
@@ -720,6 +730,7 @@ public final class Workbench extends BorderPane implements AutoCloseable {
                 .addAll(
                         newItem,
                         openItem,
+                        gcodeItem,
                         recentMenu,
                         importItem,
                         new SeparatorMenuItem(),
@@ -792,8 +803,7 @@ public final class Workbench extends BorderPane implements AutoCloseable {
                         translations.translate("slicer.settings.title"),
                         "slicer-settings",
                         false,
-                        () -> slicerSettings.configure(
-                                resources.slicers, stage, translations, printing::reloadSlicers)));
+                        () -> slicerSettings.configure(resources.slicers, stage, translations, this::reloadSlicers)));
         var printersMenu = menu("menu-printers");
         printersMenu
                 .getItems()
@@ -801,7 +811,7 @@ public final class Workbench extends BorderPane implements AutoCloseable {
                         translations.translate("device.configure"),
                         "printers-configure-devices",
                         false,
-                        printing::configureDevices));
+                        () -> printingPane().configureDevices()));
         printersMenu
                 .getItems()
                 .addAll(
@@ -809,22 +819,22 @@ public final class Workbench extends BorderPane implements AutoCloseable {
                                 translations.translate("print.exportPrinters"),
                                 "printers-export-defaults",
                                 false,
-                                printing::exportDefaultPrinters),
+                                () -> printingPane().exportDefaultPrinters(stage)),
                         menuItem(
                                 translations.translate("print.openPrinters"),
                                 "printers-open-folder",
                                 false,
-                                printing::openPrintersFolder),
+                                () -> printingPane().openPrintersFolder()),
                         menuItem(
                                 translations.translate("print.reloadPrinters"),
                                 "printers-reload",
                                 false,
-                                printing::reloadPrinters),
+                                () -> printingPane().reloadPrinters()),
                         menuItem(
                                 translations.translate("print.visiblePrinters"),
                                 "printers-visibility",
                                 false,
-                                printing::manageVisiblePrinters));
+                                () -> printingPane().manageVisiblePrinters(stage)));
         var menuBar = new MenuBar(fileMenu, editMenu, viewMenu, slicersMenu, printersMenu, settingsMenu);
         menuBar.setId("main-menu");
         menuBar.disableProperty().bind(disabledProperty());
@@ -898,7 +908,16 @@ public final class Workbench extends BorderPane implements AutoCloseable {
         inspector.getChildren().addAll(header, scroll, error, toolActions);
         var center = new BorderPane(viewport);
         center.getStyleClass().add("viewport-panel");
-        var split = new SplitPane(left, center, inspector);
+        var split = new SplitPane(left, center, inspector) {
+            @Override
+            protected void layoutChildren() {
+                super.layoutChildren();
+                if (left.getMinWidth() == Region.USE_PREF_SIZE && left.getWidth() > 0) {
+                    // Use the preferred width for the initial layout, then let the divider collapse the pane.
+                    left.setMinWidth(0);
+                }
+            }
+        };
         split.setDividerPositions(0.18, 0.78);
         var design = new BorderPane(split);
         design.setId("design-workspace");
@@ -906,18 +925,20 @@ public final class Workbench extends BorderPane implements AutoCloseable {
         designTab = new Tab(translations.translate("tab.Designer"), design);
         designTab.setId("workspace-design");
         designTab.setClosable(false);
-        printTab = new Tab(translations.translate("tab.Slicer"), printing);
+        printTab = new Tab(translations.translate("tab.Slicer"));
         printTab.setId("workspace-print");
         printTab.setClosable(false);
         printerTab = new Tab(translations.translate("tab.Printer"), printer);
         printerTab.setId("workspace-printer");
         printerTab.setClosable(false);
         printerTab.setDisable(true);
-        workspaces = new TabPane(designTab, printTab, printerTab);
+        deviceTab = new Tab(translations.translate("tab.Device"), device);
+        deviceTab.setId("workspace-device");
+        deviceTab.setClosable(false);
+        workspaces = new TabPane(designTab, printTab, printerTab, deviceTab);
         configureWorkspaceTabs();
         setCenter(workspaces);
         quickMenus.add(viewport.quickMenu(this, this::designQuickMenu, this::quickWorkspaces));
-        quickMenus.add(printing.quickMenu(this, this::quickWorkspaces));
         quickMenus.add(printer.quickMenu(this, this::quickWorkspaces));
         timeline = new FeatureTimeline(
                 translations,
@@ -985,6 +1006,30 @@ public final class Workbench extends BorderPane implements AutoCloseable {
 
     private ExporterProviderRegistry registry() {
         return registry;
+    }
+
+    private PrintingPane printingPane() {
+        if (printing == null) {
+            printing = printingFactory.get();
+            printing.onExport3mf(() -> exportDocument("3mf"));
+            printing.onConfigureDevices(printer::configure);
+            printTab.setContent(printing);
+            quickMenus.add(printing.quickMenu(this, this::quickWorkspaces));
+            printing.setDark(getStyleClass().contains("dark"));
+            printing.documentChanged();
+            if (pendingSlicerFace != null
+                    && pendingSlicerFace.generation() == controller.generation()
+                    && controller.build().bodies().stream()
+                            .anyMatch(body -> body.id().equals(pendingSlicerFace.body()))) {
+                printing.selectedFace(pendingSlicerFace.body(), pendingSlicerFace.index());
+            }
+            pendingSlicerFace = null;
+        }
+        return printing;
+    }
+
+    private void reloadSlicers() {
+        if (printing != null) printing.reloadSlicers();
     }
 
     private Button button(String text, String id, Runnable action) {
@@ -1354,7 +1399,11 @@ public final class Workbench extends BorderPane implements AutoCloseable {
                 .findFirst()
                 .ifPresent(b -> selectedFeature = b.output().featureId());
         viewport.select(id);
-        printing.selectedFace(id, face);
+        if (printing != null) {
+            printing.selectedFace(id, face);
+        } else if (face >= 0) {
+            pendingSlicerFace = new SlicerFace(id, face, controller.generation());
+        }
         inspect();
         if (face >= 0) {
             selectionLabel.setText(translations.translate("feature.face", face) + " · " + bodyLabel(id));
@@ -3275,7 +3324,19 @@ public final class Workbench extends BorderPane implements AutoCloseable {
             toast.getStyleClass().add(dark ? "dark" : "light");
         }
         viewport.setDark(dark);
-        printing.setDark(dark);
+        if (printing != null) printing.setDark(dark);
+        if (gcodeWindow != null) gcodeWindow.setDark(dark);
+    }
+
+    private void openGCodeEditor() {
+        if (gcodeWindow != null) {
+            gcodeWindow.toFront();
+            return;
+        }
+        var editorWindow = new GCodeWindow(stage, translations, getStyleClass().contains("dark"));
+        gcodeWindow = editorWindow;
+        editorWindow.addEventHandler(javafx.stage.WindowEvent.WINDOW_HIDDEN, event -> gcodeWindow = null);
+        editorWindow.show();
     }
 
     /**
@@ -3292,6 +3353,7 @@ public final class Workbench extends BorderPane implements AutoCloseable {
         closed = true;
         stage.getProperties().remove(Workbench.class);
         backupTimer.stop();
+        if (gcodeWindow != null) gcodeWindow.close();
         if (exportNotification != null) exportNotification.hide();
         quickMenus.forEach(QuickMenu::close);
         if (mcpServer != null) mcpServer.close();
@@ -3299,7 +3361,8 @@ public final class Workbench extends BorderPane implements AutoCloseable {
         timeline.close();
         window.close();
         stage.focusedProperty().removeListener(windowFocus);
-        printing.close();
+        if (printing != null) printing.close();
+        device.close();
         printer.close();
         controller.close();
         preferencesWorker.shutdown();
@@ -3545,8 +3608,8 @@ public final class Workbench extends BorderPane implements AutoCloseable {
         }
         workspaces.setId("workspaces");
         workspaces.getSelectionModel().selectedItemProperty().addListener((o, a, b) -> {
-            printing.setWorkspaceActive(b == printTab);
             quickMenus.forEach(QuickMenu::hide);
+            if (a == deviceTab || b == deviceTab) device.setWorkspaceActive(b == deviceTab);
             if (b == printTab && printTab.isDisable()) {
                 workspaces.getSelectionModel().select(designTab);
                 return;
@@ -3563,6 +3626,11 @@ public final class Workbench extends BorderPane implements AutoCloseable {
                             .exceptionally(failure -> null);
                 });
                 return;
+            }
+            if (b == printTab) {
+                printingPane().setWorkspaceActive(true);
+            } else if (printing != null) {
+                printing.setWorkspaceActive(false);
             }
             cancelTool();
         });
@@ -3598,7 +3666,7 @@ public final class Workbench extends BorderPane implements AutoCloseable {
     }
 
     private void escape() {
-        if (printing.cancelPlateRename() || printing.cancelDrag()) return;
+        if (printing != null && (printing.cancelPlateRename() || printing.cancelDrag())) return;
         if (tree.getEditingItem() != null) {
             tree.edit(null);
         } else if (designTab.isSelected() && tool == Tool.NONE && selectedBody != null) {
@@ -3648,6 +3716,7 @@ public final class Workbench extends BorderPane implements AutoCloseable {
                     case "workspace-design" -> selectWorkspace(designTab);
                     case "workspace-print" -> selectWorkspace(printTab);
                     case "workspace-printer" -> selectWorkspace(printerTab);
+                    case "workspace-device" -> selectWorkspace(deviceTab);
                     case "context-help" -> {
                         showWorkspaceHelp();
                     }
@@ -3689,7 +3758,9 @@ public final class Workbench extends BorderPane implements AutoCloseable {
         var help = new Alert(Alert.AlertType.INFORMATION);
         help.initOwner(stage);
         String workspace = "designer";
-        if (printerTab.isSelected()) {
+        if (deviceTab.isSelected()) {
+            workspace = "device";
+        } else if (printerTab.isSelected()) {
             workspace = "printer";
         } else if (printTab.isSelected()) {
             workspace = "slicer";
@@ -3802,7 +3873,7 @@ public final class Workbench extends BorderPane implements AutoCloseable {
         fillet.setDisable(splitBody.isDisabled());
         chamfer.setDisable(splitBody.isDisabled());
         shell.setDisable(splitBody.isDisabled());
-        printing.documentChanged();
+        if (printing != null) printing.documentChanged();
         customFeature.setDisable(controller.ioBusy() || tool != Tool.NONE || controller.rebuilding());
         constrainedSketch.setDisable(customFeature.isDisabled());
     }

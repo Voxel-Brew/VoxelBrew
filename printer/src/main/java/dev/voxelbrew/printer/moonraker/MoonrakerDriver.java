@@ -118,7 +118,13 @@ public final class MoonrakerDriver implements FilamentRouting, DeviceControls {
         validate(config);
         try (var session = transports.open(config)) {
             var status = session.status();
-            return new Capabilities(status, true, session.lights(), session.cameras());
+            var cameras = session.cameras();
+            if ("snapmaker-u1".equals(printer.profile().id())) {
+                var u1Cameras = new ArrayList<>(cameras);
+                u1Cameras.add(SnapmakerU1Camera.camera(connection(config)));
+                cameras = u1Cameras;
+            }
+            return new Capabilities(status, true, session.lights(), cameras);
         }
     }
 

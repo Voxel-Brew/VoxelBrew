@@ -1092,8 +1092,11 @@ class WorkbenchUiTest {
                 assertDeviceJog("z-minus", "↓", "G1 Z-1 F300", motion);
                 fx(() -> {
                     var home = (Button) node("#device-home");
-                    assertThat(home.getParent())
-                            .isSameAs(node("#device-jog-step").getParent());
+                    var stepRow =
+                            (javafx.scene.layout.HBox) node("#device-jog-step").getParent();
+                    assertThat(home.getParent()).isSameAs(stepRow.getParent());
+                    assertThat(home.getLayoutY()).isGreaterThan(stepRow.getLayoutY());
+                    assertThat(home.getWidth()).isEqualTo(stepRow.getWidth());
                     home.fire();
                     ((Button) node("#device-cameraStart")).fire();
                     return null;

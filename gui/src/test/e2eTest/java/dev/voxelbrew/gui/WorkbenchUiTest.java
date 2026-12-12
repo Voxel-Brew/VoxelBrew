@@ -17,6 +17,7 @@ import dev.voxelbrew.engine.printing.*;
 import dev.voxelbrew.engine.sketch.SketchTools;
 import dev.voxelbrew.engine.sketch.Sketches;
 import dev.voxelbrew.exporter.DocumentWriter;
+import dev.voxelbrew.gui.gcode.GCodeEditor;
 import dev.voxelbrew.importer.DocumentReader;
 import dev.voxelbrew.importer.GcodeReader;
 import dev.voxelbrew.printer.DefaultPrinterProfileCatalog;
@@ -53,6 +54,7 @@ import javafx.scene.layout.Pane;
 import javafx.scene.robot.Robot;
 import javafx.scene.shape.Polygon;
 import javafx.stage.*;
+import org.fxmisc.richtext.CodeArea;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
@@ -112,6 +114,17 @@ class WorkbenchUiTest {
         return task.get(20, TimeUnit.SECONDS);
     }
 
+    private static void awaitGCodeStyle(CodeArea area, int paragraph, String cssClass) throws Exception {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(8);
+        while (System.nanoTime() < deadline) {
+            if (fx(() -> area.getStyleOfChar(paragraph, 0).contains(cssClass))) return;
+            Thread.sleep(25);
+        }
+        assertThat(fx(() -> area.getStyleOfChar(paragraph, 0)))
+                .as("paragraph %s", paragraph)
+                .contains(cssClass);
+    }
+
     private static javafx.scene.shape.MeshView findBodyView(Node node, String id) {
         if (node instanceof javafx.scene.shape.MeshView mesh && id.equals(mesh.getId())) return mesh;
         if (node instanceof SubScene scene) return findBodyView(scene.getRoot(), id);
@@ -160,6 +173,93 @@ class WorkbenchUiTest {
                 .put(MessageDigest.getInstance("SHA-256").digest(payload))
                 .put(payload)
                 .array();
+    }
+
+    @Test
+    void gcodeEditorHighlightsEditsAndNewlyVisibleLines() throws Exception {
+        ready();
+        var gcode = fx(() -> {
+            command(workbench, "appearance-light").fire();
+            command(workbench, "gcode-editor").fire();
+            return Window.getWindows().stream()
+                    .filter(GCodeWindow.class::isInstance)
+                    .map(GCodeWindow.class::cast)
+                    .findFirst()
+                    .orElseThrow();
+        });
+        try {
+            var editor = fx(() -> (GCodeEditor) gcode.getScene().getRoot().lookup(".gcode-editor"));
+            var area = fx(() -> (CodeArea) editor.lookup("#gcode-text"));
+            awaitGCodeStyle(area, 4, "gcode-command-calibration");
+            var artifacts = Path.of(System.getProperty("voxelbrew.ui.artifacts"));
+            var lightFill = fx(() -> {
+                var node = (javafx.scene.text.Text) area.lookup(".gcode-command-calibration");
+                Screenshot.save(gcode.getScene(), artifacts.resolve("gcode-editor-light.png"));
+                return node.getFill();
+            });
+            fx(() -> {
+                command(workbench, "appearance-dark").fire();
+                gcode.getScene().getRoot().applyCss();
+                var node = (javafx.scene.text.Text) area.lookup(".gcode-command-calibration");
+                assertThat(node.getFill()).isNotEqualTo(lightFill);
+                Screenshot.save(gcode.getScene(), artifacts.resolve("gcode-editor-dark.png"));
+                editor.setText("G1 X12\nM109 S220\nG2 X12");
+                return null;
+            });
+            awaitGCodeStyle(area, 0, "gcode-command-movement");
+            awaitGCodeStyle(area, 1, "gcode-command-temperature");
+            var untouched = fx(() -> area.getParagraph(1));
+            fx(() -> {
+                area.replaceText(0, 0, 0, 2, "G3");
+                return null;
+            });
+            awaitGCodeStyle(area, 0, "gcode-command-arc");
+            assertThat(fx(() -> area.getParagraph(1))).isSameAs(untouched);
+            fx(() -> {
+                editor.undo();
+                return null;
+            });
+            awaitGCodeStyle(area, 0, "gcode-command-movement");
+            fx(() -> {
+                editor.redo();
+                return null;
+            });
+            awaitGCodeStyle(area, 0, "gcode-command-arc");
+            fx(() -> {
+                area.insertText(0, "; added\n");
+                return null;
+            });
+            awaitGCodeStyle(area, 0, "gcode-comment");
+            awaitGCodeStyle(area, 1, "gcode-command-arc");
+
+            int lines = 50_000;
+            var file = directory.resolve("large.gcode");
+            String toolpath = "G1 X100.25 Y-50.5 Z0.2 E1.234 F1800 ; perimeter\n".repeat(lines);
+            Files.writeString(file, toolpath);
+            var canceled = fx(() -> {
+                var pending = editor.load(file);
+                editor.setText("M83");
+                return pending;
+            });
+            assertThat(canceled.isCancelled()).isTrue();
+            fx(() -> editor.load(file)).get(20, TimeUnit.SECONDS);
+            awaitGCodeStyle(area, 0, "gcode-command-movement");
+            int distant = lines - 30;
+            fx(() -> {
+                assertThat(editor.getText()).isEqualTo(toolpath);
+                assertThat(area.getStyleOfChar(distant, 0)).isEmpty();
+                area.showParagraphAtTop(distant);
+                editor.setEditable(false);
+                assertThat(area.isEditable()).isFalse();
+                return null;
+            });
+            awaitGCodeStyle(area, distant, "gcode-command-movement");
+        } finally {
+            fx(() -> {
+                gcode.close();
+                return null;
+            });
+        }
     }
 
     @Test

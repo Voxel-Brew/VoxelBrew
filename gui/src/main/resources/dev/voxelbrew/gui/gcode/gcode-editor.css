@@ -1,0 +1,153 @@
+.gcode-editor {
+  -gcode-background: #fff;
+  -gcode-foreground: #242a33;
+  -gcode-gutter: #f0f3f8;
+  -gcode-muted: #626c78;
+  -gcode-current-line: #eff5ff;
+  -gcode-number: #39495e;
+  -gcode-invalid: #9c3344;
+  -gcode-movement: #164eab;
+  -gcode-arc: #006577;
+  -gcode-positioning: #6d39a1;
+  -gcode-calibration: #944700;
+  -gcode-extrusion: #1c6439;
+  -gcode-temperature: #a52736;
+  -gcode-cooling: #14658b;
+  -gcode-speed: #775a00;
+  -gcode-tool: #982575;
+  -gcode-synchronization: #00665b;
+  -gcode-machine: #823c21;
+  -gcode-other: #475977;
+}
+.dark .gcode-editor,
+.gcode-editor.dark {
+  -gcode-background: #202226;
+  -gcode-foreground: #e8ebf2;
+  -gcode-gutter: #292c32;
+  -gcode-muted: #a0a9b5;
+  -gcode-current-line: #303948;
+  -gcode-number: #d3dded;
+  -gcode-invalid: #ff9ca6;
+  -gcode-movement: #83afff;
+  -gcode-arc: #63d1e4;
+  -gcode-positioning: #c8a9ff;
+  -gcode-calibration: #ffb469;
+  -gcode-extrusion: #86d99e;
+  -gcode-temperature: #ff929b;
+  -gcode-cooling: #91d7ff;
+  -gcode-speed: #ead16e;
+  -gcode-tool: #f58bda;
+  -gcode-synchronization: #63d4bb;
+  -gcode-machine: #f29a72;
+  -gcode-other: #b4c6e7;
+}
+.gcode-editor .styled-text-area {
+  -fx-background-color: -gcode-background;
+  -fx-font-family: monospace;
+  -fx-font-size: 14px;
+}
+.gcode-editor .lineno {
+  -fx-background-color: -gcode-gutter;
+  -fx-text-fill: -gcode-muted;
+  -fx-font-family: monospace;
+  -fx-font-size: 1em;
+  -fx-font-style: normal;
+}
+.gcode-editor .caret {
+  -fx-stroke: -gcode-foreground;
+}
+.gcode-editor .line-highlighter {
+  -fx-fill: -gcode-current-line;
+}
+.gcode-editor .text,
+.gcode-editor .gcode-command-unknown,
+.gcode-editor .gcode-text {
+  -fx-fill: -gcode-foreground;
+}
+.gcode-editor .gcode-number {
+  -fx-fill: -gcode-number;
+}
+.gcode-editor .gcode-comment,
+.gcode-editor .gcode-line-number,
+.gcode-editor .gcode-checksum {
+  -fx-fill: -gcode-muted;
+}
+.gcode-editor .gcode-invalid {
+  -fx-fill: -gcode-invalid;
+  -fx-underline: true;
+}
+.gcode-editor .gcode-parameter-unknown {
+  -fx-fill: -gcode-number;
+}
+.gcode-editor .gcode-command-movement {
+  -fx-fill: -gcode-movement;
+}
+.gcode-editor .gcode-parameter-movement {
+  -fx-fill: derive(-gcode-movement, 12%);
+}
+.gcode-editor .gcode-command-arc {
+  -fx-fill: -gcode-arc;
+}
+.gcode-editor .gcode-parameter-arc {
+  -fx-fill: derive(-gcode-arc, 12%);
+}
+.gcode-editor .gcode-command-positioning {
+  -fx-fill: -gcode-positioning;
+}
+.gcode-editor .gcode-parameter-positioning {
+  -fx-fill: derive(-gcode-positioning, 12%);
+}
+.gcode-editor .gcode-command-calibration {
+  -fx-fill: -gcode-calibration;
+}
+.gcode-editor .gcode-parameter-calibration {
+  -fx-fill: derive(-gcode-calibration, 12%);
+}
+.gcode-editor .gcode-command-extrusion {
+  -fx-fill: -gcode-extrusion;
+}
+.gcode-editor .gcode-parameter-extrusion {
+  -fx-fill: derive(-gcode-extrusion, 12%);
+}
+.gcode-editor .gcode-command-temperature {
+  -fx-fill: -gcode-temperature;
+}
+.gcode-editor .gcode-parameter-temperature {
+  -fx-fill: derive(-gcode-temperature, 12%);
+}
+.gcode-editor .gcode-command-cooling {
+  -fx-fill: -gcode-cooling;
+}
+.gcode-editor .gcode-parameter-cooling {
+  -fx-fill: derive(-gcode-cooling, 12%);
+}
+.gcode-editor .gcode-command-speed {
+  -fx-fill: -gcode-speed;
+}
+.gcode-editor .gcode-parameter-speed {
+  -fx-fill: derive(-gcode-speed, 12%);
+}
+.gcode-editor .gcode-command-tool {
+  -fx-fill: -gcode-tool;
+}
+.gcode-editor .gcode-parameter-tool {
+  -fx-fill: derive(-gcode-tool, 12%);
+}
+.gcode-editor .gcode-command-synchronization {
+  -fx-fill: -gcode-synchronization;
+}
+.gcode-editor .gcode-parameter-synchronization {
+  -fx-fill: derive(-gcode-synchronization, 12%);
+}
+.gcode-editor .gcode-command-machine {
+  -fx-fill: -gcode-machine;
+}
+.gcode-editor .gcode-parameter-machine {
+  -fx-fill: derive(-gcode-machine, 12%);
+}
+.gcode-editor .gcode-command-other {
+  -fx-fill: -gcode-other;
+}
+.gcode-editor .gcode-parameter-other {
+  -fx-fill: derive(-gcode-other, 12%);
+}

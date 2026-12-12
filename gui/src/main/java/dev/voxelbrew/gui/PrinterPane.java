@@ -61,7 +61,7 @@ final class PrinterPane extends VBox implements AutoCloseable {
             bedValue = new Label(),
             remainingValue = new Label();
 
-    private final ProgressBar transfer = new ProgressBar(0);
+    private final HBox transfer = new HBox(8);
 
     private final VBox monitor = new VBox(16);
 
@@ -253,11 +253,20 @@ final class PrinterPane extends VBox implements AutoCloseable {
         setup.getStyleClass().add("printer-card");
         var sendTitle = new Label(t("sendTitle"));
         sendTitle.getStyleClass().add("printer-section-title");
-        var actions = new HBox(10, exportGcode, print);
+        var spinner = new ProgressIndicator();
+        spinner.getStyleClass().add("printer-transfer-spinner");
+        spinner.setAccessibleText(t("sending"));
+        var transferLabel = new Label(t("sending"));
+        transferLabel.setWrapText(true);
+        transfer.getStyleClass().add("printer-transfer");
+        transfer.setAlignment(Pos.CENTER_LEFT);
+        transfer.getChildren().addAll(spinner, transferLabel);
+        HBox.setHgrow(transfer, Priority.ALWAYS);
+        var actions = new HBox(10, transfer, exportGcode, print);
         actions.setAlignment(Pos.CENTER_RIGHT);
         actions.getStyleClass().add("printer-send-actions");
         filamentPicker = new PrinterFilamentPicker(text, this::refreshFilamentSources, this::update);
-        var send = new VBox(12, sendTitle, details, filamentPicker, actions, transfer, message);
+        var send = new VBox(12, sendTitle, details, filamentPicker, actions, message);
         send.getStyleClass().add("printer-card");
         var monitorTitle = new Label(t("monitorTitle"));
         monitorTitle.getStyleClass().add("printer-section-title");
@@ -288,7 +297,6 @@ final class PrinterPane extends VBox implements AutoCloseable {
         getChildren().add(scroll);
         VBox.setVgrow(scroll, Priority.ALWAYS);
         transfer.setId("printer-transfer");
-        transfer.setMaxWidth(Double.MAX_VALUE);
         transfer.setVisible(false);
         transfer.managedProperty().bind(transfer.visibleProperty());
         message.setVisible(false);
@@ -586,6 +594,7 @@ final class PrinterPane extends VBox implements AutoCloseable {
     private void connect() {
         busy = false;
         startPending = false;
+        transfer.setVisible(false);
         long token = generation.incrementAndGet();
         var device = selectedDevice;
         session = null;
@@ -756,7 +765,7 @@ final class PrinterPane extends VBox implements AutoCloseable {
         long token = generation.get();
         busy = true;
         startPending = true;
-        transfer.setProgress(-1);
+        message.setText("");
         transfer.setVisible(true);
         update();
         worker.submit(() -> {
@@ -773,7 +782,9 @@ final class PrinterPane extends VBox implements AutoCloseable {
                 });
             } catch (Exception failure) {
                 // Submission may have reached the printer. Keep start disabled until status reconciles it.
-                error(failure);
+                Platform.runLater(() -> {
+                    if (!closed && token == generation.get()) message.setText(failure.getMessage());
+                });
             } finally {
                 Platform.runLater(() -> {
                     if (closed || token != generation.get()) return;

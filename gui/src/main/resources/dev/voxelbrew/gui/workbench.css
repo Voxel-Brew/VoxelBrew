@@ -1636,6 +1636,19 @@
 .dark .printer-send-actions {
   -fx-border-color: #41444d transparent transparent transparent;
 }
+.printer-transfer .label {
+  -fx-font-size: 12px;
+}
+.printer-transfer-spinner {
+  -fx-min-width: 16;
+  -fx-min-height: 16;
+  -fx-max-width: 16;
+  -fx-max-height: 16;
+  -fx-progress-color: #6555ce;
+}
+.dark .printer-transfer-spinner {
+  -fx-progress-color: #b9acff;
+}
 .printer-card .printer-danger {
   -fx-text-fill: #b03b3b;
 }

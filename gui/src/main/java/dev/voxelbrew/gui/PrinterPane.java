@@ -900,6 +900,7 @@ final class PrinterPane extends VBox implements AutoCloseable {
                 }));
         var profileGcode = new Button(t("profileGcode"));
         profileGcode.setId("device-profile-gcode");
+        UiHelp.describe(profileGcode, t("profileGcodeHint"));
         profileGcode.disableProperty().bind(profile.valueProperty().isNull());
         profileGcode.setOnAction(e -> editProfileGcode(getScene().getWindow(), profile.getValue(), error));
         var content = new VBox(

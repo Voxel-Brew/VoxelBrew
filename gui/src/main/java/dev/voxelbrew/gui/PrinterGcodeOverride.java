@@ -40,6 +40,7 @@ final class PrinterGcodeOverride extends VBox implements AutoCloseable {
         target.setId("slicer-gcode-target");
         override.setText(text("overrideProfileGcode"));
         override.setId("printer-gcode-override");
+        UiHelp.describe(override, text("projectGcodeHint"));
         before.setId("slicer-before-print-gcode");
         before.setPrefHeight(120);
         before.disableProperty().bind(override.selectedProperty().not());
@@ -57,6 +58,7 @@ final class PrinterGcodeOverride extends VBox implements AutoCloseable {
         afterLabel.setLabelFor(after);
         save.setText(text("save"));
         save.setId("slicer-gcode-save");
+        UiHelp.describe(save, text("gcodeSaved"));
         save.setOnAction(event -> save());
         hint.setWrapText(true);
         hint.setText(text("projectGcodeHint"));

@@ -6,9 +6,12 @@ import dev.voxelbrew.api.model.CadDocument;
 import dev.voxelbrew.api.model.printing.PrintArtifact;
 import dev.voxelbrew.api.printer.*;
 import dev.voxelbrew.api.printer.driver.*;
+import dev.voxelbrew.api.userconfig.UserConfigService;
+import dev.voxelbrew.gui.gcode.GCodeEditor;
 import dev.voxelbrew.importer.FilamentUsage;
 import dev.voxelbrew.printer.internal.FilamentRouting;
 import dev.voxelbrew.slicer.SliceService;
+import dev.voxelbrew.util.preferences.PrinterProfileGcode;
 import java.nio.file.*;
 import java.util.*;
 import java.util.concurrent.*;
@@ -20,6 +23,7 @@ import javafx.geometry.Pos;
 import javafx.scene.control.*;
 import javafx.scene.layout.*;
 import javafx.stage.FileChooser;
+import javafx.stage.Window;
 import javafx.util.Duration;
 
 /** Device workspace. All transport work is serialized away from JavaFX. */
@@ -33,6 +37,7 @@ final class PrinterPane extends VBox implements AutoCloseable {
     private final PrinterStore runtime;
 
     private final dev.voxelbrew.api.printer.PrinterProfileCatalog profiles;
+    private final UserConfigService configuration;
 
     private final PrinterVisibility printerVisibility;
 
@@ -73,6 +78,7 @@ final class PrinterPane extends VBox implements AutoCloseable {
     private List<Printer> availableDevices = List.of();
 
     private Printer selectedDevice;
+    private String gcodeStatus = "";
 
     private CadDocument document;
     private List<String> filamentLines;
@@ -168,12 +174,14 @@ final class PrinterPane extends VBox implements AutoCloseable {
             PrinterStore runtime,
             DriverRegistry providers,
             dev.voxelbrew.api.printer.PrinterProfileCatalog profiles,
+            UserConfigService configuration,
             PrinterVisibility printerVisibility,
             TranslationService text,
             ExecutorService worker) {
         this.runtime = runtime;
         this.providers = providers;
         this.profiles = profiles;
+        this.configuration = configuration;
         this.printerVisibility = printerVisibility;
         this.text = text;
         this.worker = worker;
@@ -403,6 +411,7 @@ final class PrinterPane extends VBox implements AutoCloseable {
                 ? artifact.metadata().getOrDefault("target_id", "")
                 : null;
         var resolved = deviceForJob(artifact, availableDevices);
+        refreshGcodeStatus(artifact, resolved);
         if (target == null) deviceName.setText(t("noDevice"));
         else {
             deviceName.setText(resolved == null ? t("unavailableDevice") : resolved.name());
@@ -505,6 +514,8 @@ final class PrinterPane extends VBox implements AutoCloseable {
                     artifact != null && "printer".equals(artifact.metadata().get("target_kind"))
                             ? t("missingDevice")
                             : t("profileOnly"));
+        } else if (!gcodeStatus.isEmpty()) {
+            details.setText(gcodeStatus);
         } else {
             details.setText(t("ready"));
         }
@@ -533,6 +544,7 @@ final class PrinterPane extends VBox implements AutoCloseable {
                 || artifact == null
                 || selectedDevice == null
                 || session == null
+                || !gcodeStatus.isEmpty()
                 || !current.canStart()
                 || (routing && routable && source == null));
     }
@@ -719,20 +731,27 @@ final class PrinterPane extends VBox implements AutoCloseable {
         }
     }
 
+    private boolean canSubmit() {
+        return !print.isDisabled()
+                && session != null
+                && document != null
+                && plates.getValue() != null
+                && !startPending
+                && current.canStart();
+    }
+
     private void submit() {
-        if (print.isDisabled()
-                || session == null
-                || document == null
-                || plates.getValue() == null
-                || startPending
-                || !current.canStart()) {
-            return;
-        }
+        if (!canSubmit()) return;
         var job = document;
         var plate = plates.getValue().id();
         var connected = session;
         var configuredPrinter = selectedDevice;
         var artifact = job.printArtifacts().get(plate);
+        refreshGcodeStatus(artifact, configuredPrinter);
+        if (!gcodeStatus.isEmpty()) {
+            update();
+            return;
+        }
         var source = artifact != null && FilamentRouting.canRoute(artifact) ? filamentPicker.selected() : null;
         long token = generation.get();
         busy = true;
@@ -879,12 +898,16 @@ final class PrinterPane extends VBox implements AutoCloseable {
                     profile.getItems().add(p);
                     profile.setValue(p);
                 }));
+        var profileGcode = new Button(t("profileGcode"));
+        profileGcode.setId("device-profile-gcode");
+        profileGcode.disableProperty().bind(profile.valueProperty().isNull());
+        profileGcode.setOnAction(e -> editProfileGcode(getScene().getWindow(), profile.getValue(), error));
         var content = new VBox(
                 10,
                 new HBox(8, list, add),
                 deviceField(new Label(t("name")), name),
                 deviceField(new Label(t("profile")), profile),
-                new HBox(8, newProfile, copyProfile),
+                new HBox(8, newProfile, copyProfile, profileGcode),
                 deviceField(new Label("Driver"), driver),
                 inline,
                 error);
@@ -956,6 +979,70 @@ final class PrinterPane extends VBox implements AutoCloseable {
         generation.incrementAndGet();
         jobGeneration.incrementAndGet();
         polling.stop();
+    }
+
+    private void refreshGcodeStatus(PrintArtifact artifact, Printer device) {
+        gcodeStatus = "";
+        if (artifact == null || device == null) return;
+        try {
+            var gcode = PrinterProfileGcode.resolve(
+                    configuration, device.profile().id(), document.printSetup().workspaceSettings());
+            if (!gcode.fingerprint().equals(artifact.metadata().getOrDefault(PrinterProfileGcode.ARTIFACT_KEY, ""))) {
+                gcodeStatus = t("gcodeReslice");
+            }
+        } catch (RuntimeException failure) {
+            gcodeStatus = failure.getMessage();
+            if (gcodeStatus == null || gcodeStatus.isBlank()) gcodeStatus = t("gcodeReslice");
+        }
+    }
+
+    private void editProfileGcode(Window owner, Profile profile, Label parentError) {
+        PrinterProfileGcode saved;
+        try {
+            saved = PrinterProfileGcode.load(configuration, profile.id());
+        } catch (RuntimeException failure) {
+            parentError.setText(failure.getMessage());
+            return;
+        }
+        try (var before = new GCodeEditor();
+                var after = new GCodeEditor()) {
+            before.setText(saved.before());
+            after.setText(saved.after());
+            showProfileGcode(owner, profile, before, after);
+        }
+    }
+
+    private void showProfileGcode(Window owner, Profile profile, GCodeEditor before, GCodeEditor after) {
+        var dialog = new Dialog<ButtonType>();
+        dialog.setTitle(t("profileGcode") + " — " + profile.name());
+        dialog.getDialogPane().setId("printer-profile-gcode");
+        before.setId("profile-before-print-gcode");
+        before.setPrefHeight(120);
+        after.setId("profile-after-print-gcode");
+        after.setPrefHeight(120);
+        var beforeLabel = new Label(t("beforePrintGcode"));
+        beforeLabel.setLabelFor(before);
+        var afterLabel = new Label(t("afterPrintGcode"));
+        afterLabel.setLabelFor(after);
+        var hint = new Label(t("profileGcodeHint"));
+        hint.setWrapText(true);
+        var error = new Label();
+        error.setWrapText(true);
+        var save = new ButtonType(t("save"), ButtonBar.ButtonData.OK_DONE);
+        var content = new VBox(8, beforeLabel, before, afterLabel, after, hint, error);
+        dialog.getDialogPane().setContent(content);
+        dialog.getDialogPane().getButtonTypes().addAll(save, ButtonType.CANCEL);
+        var saveButton = dialog.getDialogPane().lookupButton(save);
+        saveButton.setId("printer-gcode-save");
+        saveButton.addEventFilter(javafx.event.ActionEvent.ACTION, event -> {
+            try {
+                new PrinterProfileGcode(before.getText(), after.getText()).save(configuration, profile.id());
+            } catch (RuntimeException failure) {
+                error.setText(failure.getMessage());
+                event.consume();
+            }
+        });
+        if (Dialogs.show(dialog, owner, text).filter(save::equals).isPresent()) syncDevice(false);
     }
 
     private ComboBox<Profile> profileSelector(ComboBox<Printer> list) {

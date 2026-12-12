@@ -14,6 +14,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import javafx.animation.Animation;
 import javafx.animation.PauseTransition;
+import javafx.beans.property.BooleanProperty;
 import javafx.concurrent.Task;
 import javafx.scene.layout.BorderPane;
 import javafx.util.Duration;
@@ -94,6 +95,10 @@ public final class GCodeEditor extends BorderPane implements AutoCloseable {
 
     public boolean isEditable() {
         return area.isEditable();
+    }
+
+    public BooleanProperty editableProperty() {
+        return area.editableProperty();
     }
 
     public void setFontSize(double pixels) {

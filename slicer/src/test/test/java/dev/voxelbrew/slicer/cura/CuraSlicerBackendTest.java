@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.*;
 
 import dev.voxelbrew.api.model.printing.*;
 import dev.voxelbrew.engine.printing.*;
+import dev.voxelbrew.util.preferences.PrinterProfileGcode;
 import java.nio.file.*;
 import java.util.*;
 import org.junit.jupiter.api.Test;
@@ -32,6 +33,7 @@ class CuraSlicerBackendTest {
                         Path.of("unused"),
                         directory,
                         directory.resolve("out.gcode"),
+                        new PrinterProfileGcode("", ""),
                         new Cancellation(),
                         line -> {})))
                 .isInstanceOf(dev.voxelbrew.api.slicer.SlicerException.Configuration.class);

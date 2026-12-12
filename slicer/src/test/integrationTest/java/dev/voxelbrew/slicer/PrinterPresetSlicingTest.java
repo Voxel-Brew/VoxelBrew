@@ -2,19 +2,116 @@ package dev.voxelbrew.slicer;
 
 import static org.assertj.core.api.Assertions.*;
 
+import dev.voxelbrew.api.i18n.TranslationService;
 import dev.voxelbrew.api.model.mesh.MeshOptions;
 import dev.voxelbrew.api.model.printing.*;
+import dev.voxelbrew.engine.persistence.DocumentCodec;
 import dev.voxelbrew.engine.printing.*;
 import dev.voxelbrew.exporter.printing.PrusaConfiguration;
 import dev.voxelbrew.printer.ProfileHardware;
+import dev.voxelbrew.util.preferences.PrinterProfileGcode;
+import dev.voxelbrew.util.preferences.UserConfigServiceImpl;
+import dev.voxelbrew.util.services.Services;
+import java.io.ByteArrayInputStream;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
+import java.util.Base64;
 import java.util.Map;
+import java.util.Optional;
+import java.util.regex.Pattern;
+import javax.imageio.ImageIO;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 class PrinterPresetSlicingTest {
     @TempDir
     Path directory;
+
+    @Test
+    void appliesExtraStartAndEndCommandsOnlyToTheSelectedPrinterProfile() throws Exception {
+        var catalog = new dev.voxelbrew.printer.DefaultPrinterProfileCatalog(directory).load();
+        var config = new UserConfigServiceImpl(directory.resolve("preferences"), "settings.properties");
+        var movement = new PrinterProfileGcode("M117 profile-start\r\nG90", "M400\nM117 profile-end");
+        movement.save(config, "snapmaker-u1");
+        assertThat(PrinterProfileGcode.load(config, "generic-marlin-200-0.4"))
+                .isEqualTo(new PrinterProfileGcode("", ""));
+        var provider =
+                new dev.voxelbrew.slicer.prusa.PrusaSlicerProvider(Services.load(TranslationService.class), config);
+        var session = SlicerAcceptanceTest.cube();
+        session.setPrintSetup(
+                session.document().printSetup().withPrinter(ProfileHardware.resolve(catalog.require("snapmaker-u1"))));
+        var model = ManufacturingModels.evaluate(session.document(), MeshOptions.DEFAULT);
+        var result = SliceService.slice(
+                        provider, model, SlicerTestSupport.window(Map.of()), new Cancellation(), ignored -> {})
+                .orElseThrow();
+        var commands = result.job().lines().stream()
+                .filter(line -> !line.isBlank() && !line.startsWith(";"))
+                .toList();
+        assertThat(commands)
+                .containsSubsequence(
+                        "M190 S60", "M117 profile-start", "G90", "M400", "M117 profile-end", "M104 S0", "M140 S0");
+        var override = new PrinterProfileGcode("", "M117 project-end");
+        var original = session.document();
+        var setup = original.printSetup().withPrintTarget("test-u1");
+        session.setPrintSetup(setup.withWorkspaceSettings(
+                PrinterProfileGcode.withProjectOverride(setup.workspaceSettings(), Optional.of(override))));
+        var reopened = DocumentCodec.decode(DocumentCodec.encode(session.document()));
+        assertThat(DocumentCodec.fingerprint(reopened)).isNotEqualTo(DocumentCodec.fingerprint(original));
+        var projectModel = ManufacturingModels.evaluate(reopened, MeshOptions.DEFAULT);
+        var projectJob = SliceService.slice(
+                        provider, projectModel, SlicerTestSupport.window(Map.of()), new Cancellation(), ignored -> {})
+                .orElseThrow();
+        assertThat(projectJob.job().lines())
+                .contains("M117 project-end")
+                .doesNotContain("M117 profile-start", "M117 profile-end");
+        assertThat(projectJob.artifact().metadata())
+                .containsEntry(PrinterProfileGcode.ARTIFACT_KEY, override.fingerprint());
+        assertThat(PrinterProfileGcode.resolve(config, "snapmaker-u1", setup.workspaceSettings()))
+                .isEqualTo(movement);
+    }
+
+    @Test
+    void snapmakerSliceContainsDecodableModelThumbnails() throws Exception {
+        var catalog = new dev.voxelbrew.printer.DefaultPrinterProfileCatalog(directory).load();
+        var session = SlicerAcceptanceTest.cube();
+        session.setPrintSetup(
+                session.document().printSetup().withPrinter(ProfileHardware.resolve(catalog.require("snapmaker-u1"))));
+        var model = ManufacturingModels.evaluate(session.document(), MeshOptions.DEFAULT);
+        var target = directory.resolve("snapmaker.gcode");
+        var result = SlicerTestSupport.slice(
+                new dev.voxelbrew.slicer.prusa.PrusaSlicerProvider(),
+                model,
+                Map.of(),
+                target,
+                false,
+                new Cancellation(),
+                ignored -> {});
+        var gcode = Files.readString(target, StandardCharsets.UTF_8);
+        assertThat(gcode.lines().filter(line -> line.equals("PRINT_END")).count())
+                .isEqualTo(1);
+        var block = Pattern.compile(
+                        "(?m)^; thumbnail begin (\\d+)x(\\d+) (\\d+)\\n((?:; [A-Za-z0-9+/=]+\\n)+); thumbnail end$")
+                .matcher(gcode);
+        for (int size : new int[] {48, 300}) {
+            assertThat(block.find()).as("%sx%s PNG thumbnail", size, size).isTrue();
+            assertThat(block.group(1)).isEqualTo(Integer.toString(size));
+            assertThat(block.group(2)).isEqualTo(Integer.toString(size));
+            String data = block.group(4).replace("; ", "").replace("\n", "");
+            assertThat(data).hasSize(Integer.parseInt(block.group(3)));
+            var image =
+                    ImageIO.read(new ByteArrayInputStream(Base64.getDecoder().decode(data)));
+            assertThat(image).isNotNull();
+            assertThat(image.getWidth()).isEqualTo(size);
+            assertThat(image.getHeight()).isEqualTo(size);
+            assertThat(image.getRGB(0, 0) >>> 24).isZero();
+            assertThat(image.getRGB(size / 2, size / 2) >>> 24).isEqualTo(255);
+        }
+        assertThat(block.find()).isFalse();
+        assertThat(SliceService.inspect(model, "prusa-slicer", result.artifact())
+                        .job()
+                        .modelLayers())
+                .isEqualTo(result.job().modelLayers());
+    }
 
     @Test
     void selectedHardwareControlsRealSliceIncludingVendorPresets() throws Exception {
@@ -38,6 +135,15 @@ class PrinterPresetSlicingTest {
                 new Cancellation(),
                 ignored -> {});
         assertThat(result.job().modelLayers().isEmpty()).isFalse();
+        var clearance = Pattern.compile("^G1 Z(\\d+(?:\\.\\d+)?) F600$");
+        var move = result.job().lines().stream()
+                .map(clearance::matcher)
+                .filter(java.util.regex.Matcher::matches)
+                .findFirst()
+                .orElseThrow();
+        assertThat(Double.parseDouble(move.group(1))).isBetween(29.0, 31.0);
+        assertThat(result.job().lines()).containsSubsequence("G90", move.group(), "M104 S0", "M140 S0");
+        assertThat(target).content().doesNotContain("; thumbnail begin ");
         for (String id : java.util.List.of("bambu-lab-a1-mini", "prusa-xl-5-tool")) {
             session.setPrintSetup(
                     session.document().printSetup().withPrinter(ProfileHardware.resolve(catalog.require(id))));

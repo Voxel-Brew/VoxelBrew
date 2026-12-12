@@ -3,6 +3,7 @@ package dev.voxelbrew.slicer.internal;
 import dev.voxelbrew.api.model.printing.Cancellation;
 import dev.voxelbrew.api.model.printing.ManufacturingModel;
 import dev.voxelbrew.api.slicer.SlicerException;
+import dev.voxelbrew.util.preferences.PrinterProfileGcode;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.Map;
@@ -38,6 +39,7 @@ public interface ProcessSlicer {
             Path executable,
             Path workingDirectory,
             Path output,
+            PrinterProfileGcode profileGcode,
             Cancellation cancellation,
             Consumer<String> diagnostics) {
         public Path instanceFile(dev.voxelbrew.api.model.BodyInstance instance, int index) throws IOException {

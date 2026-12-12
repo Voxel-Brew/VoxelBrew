@@ -5,10 +5,12 @@ import dev.voxelbrew.api.model.mesh.MeshOptions;
 import dev.voxelbrew.api.model.printing.*;
 import dev.voxelbrew.api.model.vui.*;
 import dev.voxelbrew.api.slicer.*;
+import dev.voxelbrew.api.userconfig.UserConfigService;
 import dev.voxelbrew.exporter.*;
 import dev.voxelbrew.exporter.printing.PrusaProjectExporter;
 import dev.voxelbrew.importer.GcodeReader;
 import dev.voxelbrew.slicer.SliceService;
+import dev.voxelbrew.util.preferences.PrinterProfileGcode;
 import dev.voxelbrew.util.services.Services;
 import java.io.IOException;
 import java.nio.file.*;
@@ -22,6 +24,8 @@ public abstract class ProcessSlicerProvider implements SlicerProvider {
     private final Supplier<ProcessSlicer> processes;
 
     private final TranslationService translations;
+
+    private final UserConfigService configuration;
 
     @RequiredArgsConstructor
     private static final class SettingsDialog implements SlicerDialog<Map<String, String>> {
@@ -104,7 +108,11 @@ public abstract class ProcessSlicerProvider implements SlicerProvider {
     }
 
     private static PrintArtifact run(
-            ProcessSlicer process, ManufacturingModel model, Cancellation cancellation, Consumer<String> diagnostics)
+            ProcessSlicer process,
+            ManufacturingModel model,
+            PrinterProfileGcode gcode,
+            Cancellation cancellation,
+            Consumer<String> diagnostics)
             throws IOException, SlicerException {
         var descriptor = process.descriptor();
         if (!descriptor.outputFormats().contains(model.profile().printer().outputFormat())) {
@@ -146,7 +154,7 @@ public abstract class ProcessSlicerProvider implements SlicerProvider {
             }
             cancellation.check();
             var run = process.slice(new ProcessSlicer.Request(
-                    model, input, command, scratch.directory(), raw, cancellation, diagnostics));
+                    model, input, command, scratch.directory(), raw, gcode, cancellation, diagnostics));
             cancellation.check();
             long limit = run.artifact() == null ? 48L * 1024 * 1024 : 64L * 1024 * 1024;
             try {
@@ -160,6 +168,7 @@ public abstract class ProcessSlicerProvider implements SlicerProvider {
                 throw new SlicerException.InvalidArtifact("Slicer output has no identifiable model deposition layers");
             }
             var metadata = new LinkedHashMap<>(SliceService.provenance(model, descriptor.id()));
+            metadata.put(PrinterProfileGcode.ARTIFACT_KEY, gcode.fingerprint());
             var palette = dev.voxelbrew.engine.printing.PlateFilaments.read(
                     model.setup().workspaceSettings());
             metadata.putAll(palette.metadata());
@@ -207,7 +216,7 @@ public abstract class ProcessSlicerProvider implements SlicerProvider {
     }
 
     protected ProcessSlicerProvider(Supplier<ProcessSlicer> processes) {
-        this(processes, Services.load(TranslationService.class));
+        this(processes, Services.load(TranslationService.class), Services.load(UserConfigService.class));
     }
 
     @Override
@@ -242,16 +251,18 @@ public abstract class ProcessSlicerProvider implements SlicerProvider {
         var process = processes.get();
         return (model, window, cancellation, diagnostics) -> {
             cancellation.check();
+            var gcode = PrinterProfileGcode.resolve(
+                    configuration, model.profile().printer().id(), model.setup().workspaceSettings());
             if (window instanceof BundledSlicers.Window bundled) {
                 try (var scratch = new Scratch(Files.createTempDirectory("voxelbrew-bundled-slicer-"))) {
                     var configured = bundled.configure(process, model, scratch.directory(), cancellation);
-                    return Optional.of(run(configured, model, cancellation, diagnostics));
+                    return Optional.of(run(configured, model, gcode, cancellation, diagnostics));
                 }
             }
             var settings = window.show(new SettingsDialog(process, translations));
             cancellation.check();
             if (settings.isEmpty()) return Optional.empty();
-            return Optional.of(run(process.configure(settings.get()), model, cancellation, diagnostics));
+            return Optional.of(run(process.configure(settings.get()), model, gcode, cancellation, diagnostics));
         };
     }
 }

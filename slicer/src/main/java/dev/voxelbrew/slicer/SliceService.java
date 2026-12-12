@@ -124,16 +124,18 @@ public class SliceService {
         }
         var setup = model.setup();
         var target = setup.workspaceSettings().get(PrintTarget.PRINTER_ID);
+        var settings = dev.voxelbrew.util.preferences.PrinterProfileGcode.projectSettings(setup.workspaceSettings());
+        settings.putAll(filaments.metadata());
         var input = new ManufacturingModel(
                 model.documentId(),
                 model.revision(),
-                setup.withWorkspaceSettings(filaments.metadata()).withPrintTarget(target),
+                setup.withWorkspaceSettings(settings).withPrintTarget(target),
                 model.profile(),
                 model.meshes());
         var artifact = provider.create().slice(input, window, cancellation, diagnostics);
         cancellation.check();
         if (artifact.isEmpty()) return Optional.empty();
-        var result = inspect(input, id, artifact.get());
+        var result = inspect(input, id, GcodeThumbnail.forSnapmaker(input, artifact.get(), cancellation));
         cancellation.check();
         return Optional.of(result);
     }

@@ -140,6 +140,7 @@ public final class DefaultGuiFactory implements GuiComponent.Factory {
                         profiles(),
                         printerRuntime(),
                         printerVisibility(),
+                        application.configuration(),
                         documentController(),
                         printController(),
                         resources().slicers,
@@ -157,6 +158,7 @@ public final class DefaultGuiFactory implements GuiComponent.Factory {
                         printerRuntime(),
                         resources().printers,
                         profiles(),
+                        application.configuration(),
                         printerVisibility(),
                         translations,
                         resources().printer);

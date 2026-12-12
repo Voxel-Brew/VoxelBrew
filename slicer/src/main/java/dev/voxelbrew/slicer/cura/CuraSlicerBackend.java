@@ -1,5 +1,6 @@
 package dev.voxelbrew.slicer.cura;
 
+import com.google.gson.JsonObject;
 import com.google.gson.JsonParseException;
 import com.google.gson.JsonParser;
 import dev.voxelbrew.api.model.printing.*;
@@ -7,6 +8,7 @@ import dev.voxelbrew.api.slicer.SlicerException;
 import dev.voxelbrew.engine.printing.*;
 import dev.voxelbrew.slicer.internal.ProcessRunner;
 import dev.voxelbrew.slicer.internal.ProcessSlicer;
+import java.io.File;
 import java.io.IOException;
 import java.nio.file.*;
 import java.util.*;
@@ -14,6 +16,58 @@ import java.util.*;
 /** Headless CuraEngine adapter using matching, user-supplied machine definitions. */
 public final class CuraSlicerBackend implements ProcessSlicer {
     private final Map<String, String> configuration;
+
+    private static String definitionGcode(Path definition, String setting) throws IOException, SlicerException {
+        var visited = new HashSet<Path>();
+        var search = new ArrayList<Path>();
+        search.add(definition.getParent());
+        var configured = System.getenv("CURA_ENGINE_SEARCH_PATH");
+        if (configured != null) {
+            Arrays.stream(configured.split(File.pathSeparator))
+                    .filter(path -> !path.isBlank())
+                    .map(Path::of)
+                    .forEach(search::add);
+        }
+        while (visited.add(definition)) {
+            try (var reader = Files.newBufferedReader(definition)) {
+                var json = JsonParser.parseReader(reader).getAsJsonObject();
+                for (String section : List.of("overrides", "settings")) {
+                    if (json.get(section) instanceof JsonObject settings) {
+                        var value = defaultSetting(settings, setting);
+                        if (value.isPresent()) return value.get();
+                    }
+                }
+                if (!json.has("inherits")) return "";
+                String parent = json.get("inherits").getAsString();
+                definition = search.stream()
+                        .map(directory -> directory
+                                .resolve(parent + ".def.json")
+                                .toAbsolutePath()
+                                .normalize())
+                        .filter(Files::isRegularFile)
+                        .findFirst()
+                        .orElseThrow(() ->
+                                new SlicerException.Configuration("Cannot resolve Cura machine definition: " + parent));
+            } catch (JsonParseException | IllegalStateException invalid) {
+                throw new SlicerException.Configuration("Cannot read Cura machine G-code from " + definition);
+            }
+        }
+        throw new SlicerException.Configuration("Cura machine definitions have an inheritance cycle");
+    }
+
+    private static Optional<String> defaultSetting(JsonObject settings, String key) {
+        if (settings.get(key) instanceof JsonObject setting && setting.has("default_value")) {
+            return Optional.of(setting.get("default_value").getAsString());
+        }
+        for (var entry : settings.entrySet()) {
+            if (entry.getValue() instanceof JsonObject category
+                    && category.get("children") instanceof JsonObject children) {
+                var value = defaultSetting(children, key);
+                if (value.isPresent()) return value;
+            }
+        }
+        return Optional.empty();
+    }
 
     public CuraSlicerBackend() {
         this(Map.of());
@@ -161,12 +215,21 @@ public final class CuraSlicerBackend implements ProcessSlicer {
             throw new SlicerException.Configuration(
                     "Configure slicer.cura.definition with a CuraEngine definition JSON file");
         }
-        var settings = settings(request.model());
-        var arguments = new ArrayList<>(List.of(
-                request.executable().toString(),
-                "slice",
-                "-j",
-                Path.of(definition).toAbsolutePath().toString()));
+        Path definitionPath = Path.of(definition).toAbsolutePath().normalize();
+        var settings = new TreeMap<>(settings(request.model()));
+        var movement = request.profileGcode();
+        if (!movement.before().isEmpty()) {
+            String key = "machine_start_gcode";
+            String defaults = settings.containsKey(key) ? settings.get(key) : definitionGcode(definitionPath, key);
+            settings.put(key, movement.startup(defaults));
+        }
+        if (!movement.after().isEmpty()) {
+            String key = "machine_end_gcode";
+            String defaults = settings.containsKey(key) ? settings.get(key) : definitionGcode(definitionPath, key);
+            settings.put(key, movement.shutdown(defaults));
+        }
+        var arguments =
+                new ArrayList<>(List.of(request.executable().toString(), "slice", "-j", definitionPath.toString()));
         settings.forEach((key, value) -> arguments.addAll(List.of("-s", key + "=" + value)));
         arguments.addAll(List.of("-o", request.output().toString()));
         var palette = PlateFilaments.read(request.model().setup().workspaceSettings());

@@ -1719,3 +1719,160 @@
   -fx-border-color: white;
   -fx-border-insets: 2;
 }
+
+/* Device workspace */
+.device-workspace {
+  -device-page: #f1f3f8;
+  -device-card: #ffffff;
+  -device-line: #dce2ed;
+  -device-subtle: #f2f4fa;
+  -device-ink: #232938;
+  -device-muted: #566178;
+  -device-action: #5649c2;
+  -device-selected: #e8e5fd;
+}
+
+.dark .device-workspace {
+  -device-page: #1c1e26;
+  -device-card: #252831;
+  -device-line: #3a4150;
+  -device-subtle: #2e3340;
+  -device-ink: #f1f2f9;
+  -device-muted: #b7c0d3;
+  -device-action: #6358d4;
+  -device-selected: #39335d;
+}
+
+.device-workspace {
+  -fx-background-color: -device-page;
+  -fx-padding: 18;
+}
+
+.device-scroll,
+.device-scroll > .viewport,
+.device-sidebar .list-view,
+.device-sidebar .list-cell {
+  -fx-background-color: transparent;
+  -fx-background-insets: 0;
+  -fx-padding: 0;
+}
+
+.device-card {
+  -fx-padding: 14;
+  -fx-background-color: -device-card;
+  -fx-background-radius: 12;
+  -fx-border-color: -device-line;
+  -fx-border-radius: 12;
+}
+
+.device-sidebar .list-cell:filled {
+  -fx-padding: 11;
+  -fx-background-radius: 8;
+  -fx-font-size: 13px;
+  -fx-text-fill: -device-ink;
+  -fx-cursor: hand;
+}
+
+.device-sidebar .list-cell:filled:hover {
+  -fx-background-color: -device-subtle;
+}
+
+.device-sidebar .list-cell:filled:selected {
+  -fx-background-color: -device-selected;
+  -fx-font-weight: bold;
+}
+
+.device-name {
+  -fx-font-size: 26px;
+  -fx-font-weight: bold;
+  -fx-text-fill: -device-ink;
+}
+
+.device-heading {
+  -fx-padding: 2 0 2 2;
+}
+
+.device-status {
+  -fx-background-color: -device-selected;
+  -fx-background-radius: 12;
+  -fx-padding: 5 10;
+  -fx-font-weight: bold;
+  -fx-text-fill: -device-ink;
+}
+
+.device-section,
+.device-empty-label {
+  -fx-font-size: 16px;
+  -fx-font-weight: bold;
+  -fx-text-fill: -device-ink;
+}
+
+.device-note,
+.device-axis-label {
+  -fx-text-fill: -device-muted;
+}
+
+.device-axis-label {
+  -fx-font-size: 11px;
+  -fx-font-weight: bold;
+}
+
+.device-axis {
+  -fx-padding: 4;
+  -fx-background-color: -device-subtle;
+  -fx-background-radius: 8;
+}
+
+.device-workspace .button,
+.device-workspace .combo-box {
+  -fx-background-insets: 0;
+  -fx-background-radius: 7;
+  -fx-background-color: -device-subtle;
+  -fx-border-color: -device-line;
+  -fx-border-radius: 7;
+  -fx-padding: 5 8;
+  -fx-min-height: 32;
+}
+
+.device-workspace .button {
+  -fx-font-weight: bold;
+  -fx-text-fill: -device-ink;
+  -fx-cursor: hand;
+}
+
+.device-workspace .device-jog {
+  -fx-background-color: -device-card;
+  -fx-padding: 3 6;
+  -fx-min-width: 24;
+  -fx-min-height: 27;
+}
+
+.device-workspace .button:hover,
+.device-workspace .combo-box:hover {
+  -fx-border-color: -device-action;
+}
+
+.device-workspace .button:focused,
+.device-workspace .combo-box:focused,
+.device-workspace .list-view:focused {
+  -fx-border-color: -fx-focus-color;
+  -fx-border-radius: 7;
+}
+
+.device-workspace .device-primary {
+  -fx-background-color: -device-action;
+  -fx-border-color: -device-action;
+  -fx-text-fill: white;
+}
+
+.device-viewfinder {
+  -fx-background-color: #131925;
+  -fx-background-radius: 9;
+  -fx-padding: 8;
+}
+
+.device-workspace .device-camera-caption {
+  -fx-text-fill: #d0d7e7;
+  -fx-padding: 12;
+  -fx-text-alignment: center;
+}

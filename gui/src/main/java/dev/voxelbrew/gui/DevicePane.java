@@ -39,6 +39,7 @@ final class DevicePane extends BorderPane implements AutoCloseable {
     private final Configure configure;
     private final ListView<Printer> printers = new ListView<>();
     private final Label status = new Label();
+    private final Label printerName = new Label();
     private final Label message = new Label();
     private final Label motionStatus = new Label();
     private final Label lightStatus = new Label();
@@ -107,6 +108,12 @@ final class DevicePane extends BorderPane implements AutoCloseable {
         };
     }
 
+    private static VBox card(javafx.scene.Node... nodes) {
+        var card = new VBox(12, nodes);
+        card.getStyleClass().add("device-card");
+        return card;
+    }
+
     DevicePane(
             PrinterStore store,
             DriverRegistry drivers,
@@ -119,11 +126,9 @@ final class DevicePane extends BorderPane implements AutoCloseable {
         this.worker = worker;
         this.configure = configure;
         setId("device-workspace");
-        getStyleClass().add("printer-workspace");
-        setPadding(new Insets(16));
+        getStyleClass().add("device-workspace");
 
         printers.setId("device-list");
-        printers.setPlaceholder(new Label(t("empty")));
         printers.setCellFactory(view -> new ListCell<>() {
             @Override
             protected void updateItem(Printer printer, boolean empty) {
@@ -136,14 +141,19 @@ final class DevicePane extends BorderPane implements AutoCloseable {
         });
         var manage = new Button(text.translate("device.configure"));
         manage.setId("device-manage");
+        manage.getStyleClass().add("device-primary");
         manage.setOnAction(
                 event -> this.configure.show(getScene().getWindow(), List.copyOf(printers.getItems()), this::reload));
         var refresh = button("refresh", this::reload);
-        var list = new VBox(10, section("list"), printers, new FlowPane(8, 8, manage, refresh));
+        manage.setMaxWidth(Double.MAX_VALUE);
+        refresh.setMaxWidth(Double.MAX_VALUE);
+        var list = card(section("list"), printers, new VBox(8, manage, refresh));
+        list.getStyleClass().add("device-sidebar");
         VBox.setVgrow(printers, Priority.ALWAYS);
-        list.setPadding(new Insets(10));
-        list.setMinWidth(170);
-        list.setPrefWidth(250);
+        list.setMinWidth(165);
+        list.setPrefWidth(212);
+        setLeft(list);
+        BorderPane.setMargin(list, new Insets(0, 16, 0, 0));
 
         step.getItems().setAll(Step.values());
         step.setValue(Step.ONE);
@@ -153,11 +163,15 @@ final class DevicePane extends BorderPane implements AutoCloseable {
         stepLabel.setLabelFor(step);
         var home = button("home", () -> execute(new Home()));
         motionButtons.add(home);
-        var jogs = new GridPane();
-        jogs.setHgap(8);
-        jogs.setVgap(8);
+        var jogs = new HBox(6);
         for (var axis : Axis.values()) {
-            jogs.addRow(axis.ordinal(), jog(axis, false), jog(axis, true));
+            var axisTitle = new Label(axis.name());
+            axisTitle.getStyleClass().add("device-axis-label");
+            var moves = new HBox(3, jog(axis, false), jog(axis, true));
+            var group = new VBox(5, axisTitle, moves);
+            group.setAlignment(javafx.geometry.Pos.CENTER);
+            group.getStyleClass().add("device-axis");
+            jogs.getChildren().add(group);
         }
 
         lights.setConverter(display(this::lightName));
@@ -176,48 +190,82 @@ final class DevicePane extends BorderPane implements AutoCloseable {
         stopVideo = button("cameraStop", this::stopCamera);
         video.setId("device-camera-image");
         video.setPreserveRatio(true);
-        var cameraImage = new StackPane(video);
+        var cameraImage = new StackPane(video, cameraStatus);
+        cameraImage.getStyleClass().add("device-viewfinder");
         cameraImage.setMinWidth(0);
         cameraImage.setPrefWidth(320);
-        cameraImage.setMaxWidth(780);
-        cameraImage.prefHeightProperty().bind(cameraImage.widthProperty().multiply(0.65));
-        cameraImage.setMinHeight(120);
-        cameraImage.managedProperty().bind(video.imageProperty().isNotNull());
-        cameraImage.visibleProperty().bind(cameraImage.managedProperty());
+        cameraImage.prefHeightProperty().bind(cameraImage.widthProperty().multiply(0.5625));
+        cameraImage.setMinHeight(160);
+        cameraStatus.visibleProperty().bind(video.imageProperty().isNull());
         video.fitWidthProperty().bind(cameraImage.widthProperty());
         video.fitHeightProperty().bind(cameraImage.heightProperty());
 
         status.setId("device-connection-status");
+        status.getStyleClass().add("device-status");
+        printerName.getStyleClass().add("device-name");
+        printerName.setMaxWidth(Double.MAX_VALUE);
+        HBox.setHgrow(printerName, Priority.ALWAYS);
+        var heading = new HBox(12, printerName, status);
+        heading.setAlignment(javafx.geometry.Pos.CENTER_LEFT);
+        heading.getStyleClass().add("device-heading");
+
         message.setId("device-command-status");
         cameraStatus.setId("device-camera-status");
-        for (var label : List.of(status, message, motionStatus, lightStatus, cameraStatus)) {
+        cameraStatus.getStyleClass().add("device-camera-caption");
+        for (var label : List.of(message, motionStatus, lightStatus, cameraStatus)) {
             label.setWrapText(true);
             label.managedProperty().bind(label.textProperty().isNotEmpty());
+            label.getStyleClass().add("device-note");
         }
-        var controls = new VBox(
-                12,
-                section("controls"),
-                new FlowPane(8, 8, stepLabel, step, home),
-                jogs,
-                motionStatus,
-                section("light"),
-                new FlowPane(8, 8, lights, lightOn, lightOff),
-                lightStatus,
-                message);
-        controls.setPrefWidth(218);
-        controls.setMinWidth(185);
-        var cameraPanel = new VBox(
-                12, section("camera"), new FlowPane(8, 8, cameras, startVideo, stopVideo), cameraStatus, cameraImage);
-        cameraPanel.setMinWidth(150);
-        HBox.setHgrow(cameraPanel, Priority.ALWAYS);
-        var details = new VBox(
-                14, status, new HBox(18, controls, new Separator(javafx.geometry.Orientation.VERTICAL), cameraPanel));
-        details.setPadding(new Insets(10));
+        home.setMaxWidth(Double.MAX_VALUE);
+        var stepRow = new HBox(8, stepLabel, step);
+        stepRow.setAlignment(javafx.geometry.Pos.CENTER_LEFT);
+        var motion = card(section("controls"), jogs, stepRow, home, motionStatus);
+        lights.setMaxWidth(Double.MAX_VALUE);
+        var lamp = card(section("light"), lights, new HBox(6, lightOn, lightOff), lightStatus);
+        var controls = new VBox(12, motion, lamp, message);
+        controls.setMinWidth(220);
+        var cameraActions = new FlowPane(8, 8, cameras, startVideo, stopVideo);
+        var cameraPanel = card(section("camera"), cameraImage, cameraActions);
+        cameraPanel.setMinWidth(180);
+        startVideo.getStyleClass().add("device-primary");
+        stopVideo.managedProperty().bind(stopVideo.visibleProperty());
+        startVideo.managedProperty().bind(startVideo.visibleProperty());
+        var panels = new BorderPane(cameraPanel);
+        panels.setLeft(controls);
+        BorderPane.setMargin(cameraPanel, new Insets(0, 0, 0, 14));
+        panels.widthProperty().addListener((o, before, width) -> {
+            boolean compact = width.doubleValue() < 435;
+            if (compact == (panels.getTop() == controls)) return;
+            if (compact) {
+                panels.setLeft(null);
+                panels.setTop(controls);
+                BorderPane.setMargin(cameraPanel, new Insets(14, 0, 0, 0));
+            } else {
+                panels.setTop(null);
+                panels.setLeft(controls);
+                BorderPane.setMargin(cameraPanel, new Insets(0, 0, 0, 14));
+            }
+        });
+        var dashboard = new VBox(16, heading, panels);
+        dashboard.visibleProperty().bind(printerName.textProperty().isNotEmpty());
+        dashboard.managedProperty().bind(dashboard.visibleProperty());
+
+        var emptyText = new Label();
+        emptyText.textProperty().bind(status.textProperty());
+        emptyText.getStyleClass().add("device-empty-label");
+        emptyText.setWrapText(true);
+        var empty = card(emptyText);
+        empty.getStyleClass().add("device-empty");
+        empty.setAlignment(javafx.geometry.Pos.CENTER);
+        empty.visibleProperty().bind(dashboard.visibleProperty().not());
+        empty.managedProperty().bind(empty.visibleProperty());
+        var details = new StackPane(dashboard, empty);
         var scroll = new ScrollPane(details);
+        scroll.getStyleClass().add("device-scroll");
         scroll.setFitToWidth(true);
-        var split = new SplitPane(list, scroll);
-        split.setDividerPositions(0.26);
-        setCenter(split);
+        scroll.setFitToHeight(true);
+        setCenter(scroll);
         polling = new Timeline(new KeyFrame(Duration.seconds(4), event -> pollStatus()));
         polling.setCycleCount(Timeline.INDEFINITE);
         frames = new AnimationTimer() {
@@ -231,7 +279,8 @@ final class DevicePane extends BorderPane implements AutoCloseable {
 
     private Button jog(Axis axis, boolean positive) {
         String direction = axis + (positive ? "+" : "−");
-        var button = new Button(direction);
+        var button = new Button(positive ? "+" : "−");
+        button.getStyleClass().add("device-jog");
         button.setId("device-jog-" + axis.name().toLowerCase(java.util.Locale.ROOT) + (positive ? "-plus" : "-minus"));
         button.setAccessibleText(text.translate("device.live.jog", direction));
         button.setOnAction(event -> execute(new Jog(axis, step.getValue(), positive)));
@@ -248,7 +297,7 @@ final class DevicePane extends BorderPane implements AutoCloseable {
 
     private Label section(String key) {
         var label = new Label(t(key));
-        label.getStyleClass().add("printer-section-title");
+        label.getStyleClass().add("device-section");
         return label;
     }
 
@@ -314,6 +363,7 @@ final class DevicePane extends BorderPane implements AutoCloseable {
             status.setText(t(printers.getItems().isEmpty() ? "empty" : "choose"));
             return;
         }
+        printerName.setText(printer.name());
         driver = drivers.find(printer.driverId()).orElse(null);
         if (driver == null) {
             status.setText(t("driverMissing"));
@@ -326,6 +376,7 @@ final class DevicePane extends BorderPane implements AutoCloseable {
     private void resetConnection() {
         generation.incrementAndGet();
         driver = null;
+        printerName.setText("");
         observation = null;
         capabilities = null;
         reading = false;
@@ -380,7 +431,9 @@ final class DevicePane extends BorderPane implements AutoCloseable {
         }
         if (playing == null && (discovered != null || capabilities == null)) {
             cameraStatus.setText(
-                    capabilities != null && !capabilities.cameras().isEmpty() ? "" : t("cameraUnavailable"));
+                    capabilities != null && !capabilities.cameras().isEmpty()
+                            ? t("cameraStopped")
+                            : t("cameraUnavailable"));
         }
         updateControls();
     }
@@ -440,8 +493,9 @@ final class DevicePane extends BorderPane implements AutoCloseable {
         lightOn.setDisable(lightsDisabled);
         lightOff.setDisable(lightsDisabled);
         lightStatus.setText(capabilities != null && !hasLights ? t("lightUnavailable") : "");
-        startVideo.setDisable(!ready || cameras.getValue() == null || playing != null);
-        stopVideo.setDisable(playing == null);
+        startVideo.setDisable(!ready || cameras.getValue() == null);
+        startVideo.setVisible(playing == null);
+        stopVideo.setVisible(playing != null);
     }
 
     private String motionMessage(boolean motion) {
@@ -462,8 +516,8 @@ final class DevicePane extends BorderPane implements AutoCloseable {
         var frame = (StackPane) video.getParent();
         video.fitWidthProperty().unbind();
         video.fitHeightProperty().unbind();
-        video.fitWidthProperty().bind(quarterTurn ? frame.heightProperty() : frame.widthProperty());
-        video.fitHeightProperty().bind(quarterTurn ? frame.widthProperty() : frame.heightProperty());
+        video.fitWidthProperty().bind((quarterTurn ? frame.heightProperty() : frame.widthProperty()).subtract(16));
+        video.fitHeightProperty().bind((quarterTurn ? frame.widthProperty() : frame.heightProperty()).subtract(16));
         cameraStatus.setText(t("cameraConnecting"));
         playback.thread =
                 Thread.ofVirtual().name("voxelbrew-device-camera").unstarted(() -> readCamera(camera, playback));
@@ -513,7 +567,7 @@ final class DevicePane extends BorderPane implements AutoCloseable {
         }
         frames.stop();
         video.setImage(null);
-        cameraStatus.setText("");
+        cameraStatus.setText(cameras.getValue() == null ? t("cameraUnavailable") : t("cameraStopped"));
         updateControls();
     }
 

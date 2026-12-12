@@ -2,6 +2,7 @@ package dev.voxelbrew.slicer.orca;
 
 import dev.voxelbrew.api.i18n.TranslationService;
 import dev.voxelbrew.api.model.printing.Cancellation;
+import dev.voxelbrew.api.userconfig.UserConfigService;
 import dev.voxelbrew.slicer.internal.ExecutableDiscovery;
 import dev.voxelbrew.slicer.internal.ProcessSlicerProvider;
 import dev.voxelbrew.util.services.Services;
@@ -11,11 +12,12 @@ import java.util.Set;
 
 public final class OrcaSlicerProvider extends ProcessSlicerProvider {
     public OrcaSlicerProvider() {
-        this(Services.load(TranslationService.class));
+        this(Services.load(TranslationService.class), Services.load(UserConfigService.class));
     }
 
-    public OrcaSlicerProvider(@lombok.NonNull TranslationService translations) {
-        super(OrcaSlicerBackend::new, translations);
+    public OrcaSlicerProvider(
+            @lombok.NonNull TranslationService translations, @lombok.NonNull UserConfigService configuration) {
+        super(OrcaSlicerBackend::new, translations, configuration);
     }
 
     @Override

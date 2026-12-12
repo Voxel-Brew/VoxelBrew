@@ -612,6 +612,19 @@ class WorkbenchUiTest {
             ((Button) node("#profile-save")).fire();
             return null;
         });
+        Platform.runLater(() -> ((Button) node("#device-profile-gcode")).fire());
+        awaitPrinterControl("#profile-after-print-gcode");
+        fx(() -> {
+            ((GCodeEditor) node("#profile-after-print-gcode")).setText("M400");
+            Screenshot.save(
+                    stage.getScene(),
+                    Path.of(System.getProperty("voxelbrew.ui.artifacts"), "printer-profile-gcode.png"));
+            ((Button) node("#printer-gcode-save")).fire();
+            return null;
+        });
+        var profileGcode = new dev.voxelbrew.util.preferences.PrinterProfileGcode("", "M400");
+        assertThat(dev.voxelbrew.util.preferences.PrinterProfileGcode.load(configuration, "custom-fixture"))
+                .isEqualTo(profileGcode);
         fx(() -> {
             assertThat(((ComboBox<?>) node("#device-config-profile")).getValue())
                     .isInstanceOf(dev.voxelbrew.api.printer.Profile.class);
@@ -732,6 +745,64 @@ class WorkbenchUiTest {
         assertThat(store.load().devices().getFirst().profile().usableHeight()).isEqualTo(300);
         assertThat(document().printSetup().printerSnapshot().printer().usableHeight())
                 .isEqualTo(300);
+        fx(() -> {
+            String plate = document().printSetup().activePlateId();
+            var artifact = PrintArtifact.of(
+                    "gcode",
+                    "G28\nM400\n".getBytes(java.nio.charset.StandardCharsets.UTF_8),
+                    Map.of(
+                            "target_kind",
+                            "printer",
+                            "target_id",
+                            saved.id(),
+                            "target_profile",
+                            "custom-fixture",
+                            dev.voxelbrew.util.preferences.PrinterProfileGcode.ARTIFACT_KEY,
+                            profileGcode.fingerprint()));
+            ((TabPane) node("#workspaces")).getSelectionModel().select(1);
+            var slicerTabs = (TabPane) node("#print-controls");
+            var gcodeTab = slicerTabs.getTabs().stream()
+                    .filter(tab -> "print-tab-gcode".equals(tab.getId()))
+                    .findFirst()
+                    .orElseThrow();
+            slicerTabs.getSelectionModel().select(gcodeTab);
+            assertThat(gcodeTab.isSelected()).isTrue();
+            workbench.controller().attachPrintJobs(Map.of(plate, List.of("G28", "M400")), Map.of(plate, artifact));
+            assertThat(gcodeTab.isDisable()).isTrue();
+            assertThat(slicerTabs.getSelectionModel().getSelectedItem().getId()).isEqualTo("print-tab-job");
+            return null;
+        });
+        click("print-clean-slicing");
+        click("print-tab-gcode");
+        awaitPrinterControl("#slicer-gcode-save");
+        fx(() -> {
+            assertThat(((Label) node("#slicer-gcode-target")).getText()).isEqualTo("Lab Klipper");
+            var toggle = (CheckBox) node("#printer-gcode-override");
+            var after = (GCodeEditor) node("#slicer-after-print-gcode");
+            assertThat(after.getText()).isEqualTo("M400");
+            assertThat(after.isDisabled()).isTrue();
+            assertThat(toggle.isDisabled()).isFalse();
+            toggle.setSelected(true);
+            assertThat(after.isEditable()).isTrue();
+            after.setText("M117 Project override");
+            Screenshot.save(
+                    stage.getScene(), Path.of(System.getProperty("voxelbrew.ui.artifacts"), "slicer-device-gcode.png"));
+            ((Button) node("#slicer-gcode-save")).fire();
+            return null;
+        });
+        assertThat(document().printArtifacts()).isEmpty();
+        var savedProject = directory.resolve("project-gcode.vxb");
+        fx(() -> workbench.controller().save(savedProject, false)).get(20, TimeUnit.SECONDS);
+        fx(() -> workbench.controller().open(savedProject)).get(20, TimeUnit.SECONDS);
+        ready();
+        assertThat(dev.voxelbrew.util.preferences.PrinterProfileGcode.resolve(
+                                configuration,
+                                "custom-fixture",
+                                document().printSetup().workspaceSettings())
+                        .after())
+                .isEqualTo("M117 Project override");
+        assertThat(dev.voxelbrew.util.preferences.PrinterProfileGcode.load(configuration, "custom-fixture"))
+                .isEqualTo(profileGcode);
     }
 
     @Test
@@ -980,6 +1051,7 @@ class WorkbenchUiTest {
                         store,
                         registry,
                         catalog,
+                        configuration,
                         new PrinterVisibility(configuration),
                         TranslationCatalogs.forLocale(Locale.ENGLISH, directory),
                         worker);

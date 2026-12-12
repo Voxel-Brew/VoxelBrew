@@ -200,6 +200,31 @@ public final class OrcaSlicerBackend implements ProcessSlicer {
         return machine;
     }
 
+    private Path machineWithProfileGcode(Request request, JsonObject machine) throws IOException, SlicerException {
+        var machinePath = preset("machine");
+        var movement = request.profileGcode();
+        if (movement.before().isEmpty() && movement.after().isEmpty()) return machinePath;
+        if (!movement.before().isEmpty()) {
+            if (!machine.has("machine_start_gcode")) {
+                throw new SlicerException.Configuration("Export an Orca machine preset with machine_start_gcode");
+            }
+            machine.addProperty(
+                    "machine_start_gcode",
+                    movement.startup(machine.get("machine_start_gcode").getAsString()));
+        }
+        if (!movement.after().isEmpty()) {
+            if (!machine.has("machine_end_gcode")) {
+                throw new SlicerException.Configuration("Export an Orca machine preset with machine_end_gcode");
+            }
+            machine.addProperty(
+                    "machine_end_gcode",
+                    movement.shutdown(machine.get("machine_end_gcode").getAsString()));
+        }
+        machinePath = request.workingDirectory().resolve("machine.json");
+        Files.writeString(machinePath, new Gson().toJson(machine));
+        return machinePath;
+    }
+
     @Override
     public RunResult slice(Request request) throws IOException, SlicerException {
         if (!request.model().setup().supports().isEmpty()) {
@@ -260,13 +285,14 @@ public final class OrcaSlicerBackend implements ProcessSlicer {
                                     .toList()));
         }
         overrides.put("enable-prime-tower", palette.slots().size() > 1 ? "1" : "0");
+        var machinePath = machineWithProfileGcode(request, machine);
         Path packageFile = request.workingDirectory().resolve("plate.gcode.3mf");
         var command = new ArrayList<>(List.of(
                 request.executable().toString(),
                 "--logfile",
                 request.workingDirectory().resolve("orca.log").toString(),
                 "--load-settings",
-                preset("machine") + ";" + preset("process"),
+                machinePath + ";" + preset("process"),
                 "--load-filaments",
                 filaments,
                 "--slice",

@@ -162,8 +162,9 @@ public final class GCodeCommandRegistry {
         String upper = identifier.toUpperCase(Locale.ROOT);
         if (upper.length() < 3 || "GMT".indexOf(upper.charAt(0)) < 0 || upper.charAt(1) != '0') return upper;
         int first = 1;
-        while (first + 1 < upper.length() && upper.charAt(first) == '0' && Character.isDigit(upper.charAt(first + 1)))
+        while (first + 1 < upper.length() && upper.charAt(first) == '0' && Character.isDigit(upper.charAt(first + 1))) {
             first++;
+        }
         return first == 1 ? upper : upper.charAt(0) + upper.substring(first);
     }
 

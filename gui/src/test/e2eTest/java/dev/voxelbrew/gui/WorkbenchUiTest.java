@@ -1439,8 +1439,11 @@ class WorkbenchUiTest {
         openPrepared("plate-5mm.vxb");
         fx(() -> {
             var tabs = (TabPane) node("#workspaces");
-            assertThat(tabs.getTabs().size()).isEqualTo(3);
+            assertThat(tabs.getTabs())
+                    .extracting(Tab::getId)
+                    .containsExactly("workspace-design", "workspace-print", "workspace-printer", "workspace-device");
             assertThat(tabs.getTabs().get(2).isDisable()).isTrue();
+            assertThat(tabs.getTabs().get(3).isDisable()).isFalse();
             var controller = workbench.controller();
             var body = controller.build().bodies().getFirst().id();
             var setup = controller.snapshot().document().printSetup();

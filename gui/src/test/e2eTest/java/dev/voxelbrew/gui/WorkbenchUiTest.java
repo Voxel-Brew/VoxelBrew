@@ -1083,6 +1083,10 @@ class WorkbenchUiTest {
                 });
                 awaitDeviceLight(true);
                 assertThat(lampOn.get()).isTrue();
+                assertThat(fx(() -> ((javafx.scene.layout.HBox)
+                                        node("#device-jog-xy").getParent())
+                                .getAlignment()))
+                        .isEqualTo(javafx.geometry.Pos.CENTER);
                 assertDeviceJog("x-minus", "←", "G1 X-1 F1200", motion);
                 assertDeviceJog("y-plus", "↑", "G1 Y1 F1200", motion);
                 assertDeviceJog("z-minus", "↓", "G1 Z-1 F300", motion);
@@ -1095,14 +1099,16 @@ class WorkbenchUiTest {
                     return null;
                 });
                 deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
-                while (fx(() -> ((javafx.scene.image.ImageView) workbench.lookup("#device-camera-image")).getImage())
-                                == null
+                while (fx(() -> ((javafx.scene.image.ImageView) workbench.lookup("#device-camera-image")).getImage()
+                                        == null
+                                || node("#device-home").isDisabled())
                         && System.nanoTime() < deadline) {
                     Thread.sleep(25);
                 }
                 fx(() -> {
                     assertThat(((javafx.scene.image.ImageView) workbench.lookup("#device-camera-image")).getImage())
                             .isNotNull();
+                    assertThat(node("#device-home").isDisabled()).isFalse();
                     Screenshot.save(
                             stage.getScene(),
                             Path.of(System.getProperty("voxelbrew.ui.artifacts"), "device-workspace.png"));

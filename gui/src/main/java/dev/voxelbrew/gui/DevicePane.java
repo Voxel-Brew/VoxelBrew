@@ -230,11 +230,15 @@ final class DevicePane extends BorderPane implements AutoCloseable {
             label.managedProperty().bind(label.textProperty().isNotEmpty());
             label.getStyleClass().add("device-note");
         }
+        step.setMaxWidth(Double.MAX_VALUE);
         home.setMaxWidth(Double.MAX_VALUE);
         var stepRow = new HBox(8, stepLabel, step, home);
-        stepRow.setAlignment(Pos.CENTER_LEFT);
+        stepRow.setAlignment(Pos.CENTER);
+        HBox.setHgrow(step, Priority.ALWAYS);
         HBox.setHgrow(home, Priority.ALWAYS);
+        motionStatus.setTextAlignment(javafx.scene.text.TextAlignment.CENTER);
         var motion = card(section("controls"), jogs, stepRow, motionStatus);
+        motion.setAlignment(Pos.TOP_CENTER);
         lights.setMinWidth(0);
         lights.setMaxWidth(Double.MAX_VALUE);
         HBox.setHgrow(lights, Priority.ALWAYS);
@@ -310,7 +314,7 @@ final class DevicePane extends BorderPane implements AutoCloseable {
         z.setAlignment(Pos.CENTER);
         z.getStyleClass().add("device-jog-pad");
         var controls = new HBox(10, xy, z);
-        controls.setAlignment(Pos.CENTER_LEFT);
+        controls.setAlignment(Pos.CENTER);
         return controls;
     }
 

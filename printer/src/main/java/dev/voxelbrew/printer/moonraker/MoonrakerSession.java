@@ -248,6 +248,7 @@ final class MoonrakerSession implements DeviceTransport {
             boolean sameOrigin = origin.getScheme().equalsIgnoreCase(uri.getScheme())
                     && origin.getHost().equalsIgnoreCase(uri.getHost())
                     && effectivePort(origin) == effectivePort(uri);
+            if (sameOrigin && uri.getPath().endsWith(SnapmakerU1Camera.SNAPSHOT_PATH)) return Optional.empty();
             String key = sameOrigin ? device.secret() : "";
             int rotation = TransportValues.index(settings.get("rotation"));
             return Optional.of(new Camera(

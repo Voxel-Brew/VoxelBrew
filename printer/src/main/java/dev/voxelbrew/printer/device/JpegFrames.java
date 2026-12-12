@@ -13,6 +13,12 @@ public class JpegFrames {
         if (size < 4 || size > MAX_BYTES) throw new IOException("Invalid camera frame size");
         byte[] frame = input.readNBytes(size);
         if (frame.length != size) throw new EOFException("Incomplete camera frame");
+        return validate(frame);
+    }
+
+    public static byte[] validate(byte[] frame) throws IOException {
+        int size = frame.length;
+        if (size < 4 || size > MAX_BYTES) throw new IOException("Invalid camera frame size");
         if ((frame[0] & 255) != 255
                 || (frame[1] & 255) != 216
                 || (frame[size - 2] & 255) != 255

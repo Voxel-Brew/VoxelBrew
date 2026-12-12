@@ -231,9 +231,10 @@ final class DevicePane extends BorderPane implements AutoCloseable {
             label.getStyleClass().add("device-note");
         }
         home.setMaxWidth(Double.MAX_VALUE);
-        var stepRow = new HBox(8, stepLabel, step);
-        stepRow.setAlignment(javafx.geometry.Pos.CENTER_LEFT);
-        var motion = card(section("controls"), jogs, stepRow, home, motionStatus);
+        var stepRow = new HBox(8, stepLabel, step, home);
+        stepRow.setAlignment(Pos.CENTER_LEFT);
+        HBox.setHgrow(home, Priority.ALWAYS);
+        var motion = card(section("controls"), jogs, stepRow, motionStatus);
         lights.setMinWidth(0);
         lights.setMaxWidth(Double.MAX_VALUE);
         HBox.setHgrow(lights, Priority.ALWAYS);

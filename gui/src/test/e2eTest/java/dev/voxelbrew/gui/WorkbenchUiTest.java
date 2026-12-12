@@ -1087,7 +1087,10 @@ class WorkbenchUiTest {
                 assertDeviceJog("y-plus", "↑", "G1 Y1 F1200", motion);
                 assertDeviceJog("z-minus", "↓", "G1 Z-1 F300", motion);
                 fx(() -> {
-                    ((Button) node("#device-home")).fire();
+                    var home = (Button) node("#device-home");
+                    assertThat(home.getParent())
+                            .isSameAs(node("#device-jog-step").getParent());
+                    home.fire();
                     ((Button) node("#device-cameraStart")).fire();
                     return null;
                 });

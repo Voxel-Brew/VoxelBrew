@@ -44,6 +44,15 @@ class SketchProfilesTest {
     }
 
     @Test
+    void danglingBoundaryReportsItsMissingConnection() {
+        var entities = new ArrayList<>(rectangle("box", 0, 0, 4, 4));
+        entities.add(Sketches.entity("dangling", LINE, false, 4, 4, 6, 6));
+
+        assertThat(SketchProfiles.extrusionIssue(geometry(entities)))
+                .isEqualTo("Open profile at dangling because an endpoint has no adjoining boundary edge");
+    }
+
+    @Test
     void aLineLinkingTwoClosedContoursStillReportsAnOpenConnection() {
         var entities = new ArrayList<>(rectangle("left", 0, 0, 4, 4));
         entities.addAll(rectangle("right", 6, 0, 10, 4));

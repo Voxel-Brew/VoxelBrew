@@ -202,6 +202,39 @@ class SharedEdgeProfileTest {
     }
 
     @Test
+    void lineChainSnappedToCircleCanExtrudeTheWholeProfileOrJustTheExtension() {
+        var circle = Sketches.entity("circle", Kind.CIRCLE, false, 0, 0, 5);
+        var left = Sketches.entity("left", Kind.LINE, false, 0, 5, 0, 8);
+        var top = Sketches.entity("top", Kind.LINE, false, 0, 8, 3, 8);
+        var right = Sketches.entity("right", Kind.LINE, false, 3, 8, 3, 4);
+        var g = geometry(List.of(circle, left, top, right));
+        g = g.add(SketchConstraints.create(
+                g, "left-snap", Type.COINCIDENT, List.of(left.ref(Part.START), circle.ref()), 0));
+        g = g.add(SketchConstraints.create(
+                g, "right-snap", Type.COINCIDENT, List.of(right.ref(Part.END), circle.ref()), 0));
+        var sketch =
+                new Feature.Sketch("sketch", "profile", new Feature.Plane("origin-xy", 0), new Feature.Constrained(g));
+
+        assertThat(SketchProfiles.extrusionIssue(g)).isEmpty();
+        assertThat(SketchProfiles.profileContours(g)).hasSize(1);
+        assertThat(SketchProfiles.regionContours(g)).hasSize(2);
+        var extension = SketchProfiles.regionAt(g, new Vec(1, 7)).orElseThrow();
+        var profileId = SketchProfiles.selectedProfileId("profile", List.of(extension));
+        try (var whole = Solid.profilePrism(SketchProfiles.profile(g), 0, 5);
+                var separate = Solid.profilePrism(
+                        SketchProfiles.referencedRegions(sketch, profileId)
+                                .getFirst()
+                                .profile(),
+                        0,
+                        5)) {
+            assertThat(whole.contains(0, 0, 2)).isTrue();
+            assertThat(whole.contains(1, 7, 2)).isTrue();
+            assertThat(separate.contains(0, 0, 2)).isFalse();
+            assertThat(separate.contains(1, 7, 2)).isTrue();
+        }
+    }
+
+    @Test
     void radialDividersLetBothHalvesOfAnAnnulusExtrudeIndependently() {
         double outer = 28.49;
         double inner = 26.49;

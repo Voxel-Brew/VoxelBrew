@@ -168,9 +168,7 @@ public final class SketchProfiles {
 
     /** Sampled rings of the whole extrusion profile, for even-odd filling on the sketch plane. */
     public static List<List<Vec>> profileContours(SketchGeometry geometry) {
-        return profileLoops(geometry, false, false).stream()
-                .map(SketchProfiles::samples)
-                .toList();
+        return wholeProfileLoops(geometry).stream().map(SketchProfiles::samples).toList();
     }
 
     /** Display contours for each selectable face, including its immediate interior holes. */
@@ -191,6 +189,19 @@ public final class SketchProfiles {
             faces.put(regionId(loops.get(i)), List.copyOf(rings));
         }
         return faces;
+    }
+
+    private static List<List<Edge>> wholeProfileLoops(SketchGeometry geometry) {
+        try {
+            // Keep existing whole profiles and hole boundaries when they already form closed regions.
+            return profileLoops(geometry, false, false);
+        } catch (IllegalArgumentException original) {
+            if (geometry.boundary().stream().map(geometry::entity).noneMatch(entity -> entity.kind() == Kind.CIRCLE)) {
+                throw original;
+            }
+            // A chain with both ends on a circle can close through a portion of that circle.
+            return profileLoops(geometry, false, true);
+        }
     }
 
     private static List<List<Edge>> selectableLoops(SketchGeometry geometry) {
@@ -315,7 +326,7 @@ public final class SketchProfiles {
     public static String extrusionIssue(SketchGeometry g) {
         if (g.entities().isEmpty()) return "";
         try {
-            var loops = profileLoops(g, false, false);
+            var loops = wholeProfileLoops(g);
             var texts = g.boundary().stream()
                     .map(g::entity)
                     .filter(e -> e.kind() == Kind.TEXT)
@@ -417,7 +428,7 @@ public final class SketchProfiles {
     }
 
     private static List<Region> regions(SketchGeometry g, boolean individual) {
-        return buildRegions(individual ? selectableLoops(g) : profileLoops(g, false, false), individual, individual);
+        return buildRegions(individual ? selectableLoops(g) : wholeProfileLoops(g), individual, individual);
     }
 
     private static List<Region> buildRegions(List<List<Edge>> loops, boolean includeNested, boolean stableIds) {
@@ -462,8 +473,8 @@ public final class SketchProfiles {
         for (var edge : directed) {
             var outgoing = outgoingAt.get(edge.end());
             if (outgoing.size() < 2) {
-                throw new IllegalArgumentException(
-                        "Open profile at " + edge.entity().id() + "; add Coincident constraints to close it");
+                throw new IllegalArgumentException("Open profile at "
+                        + edge.entity().id() + " because an endpoint has no adjoining boundary edge");
             }
             int reverse = outgoing.indexOf(edge.reverse());
             next.put(edge, outgoing.get((reverse + outgoing.size() - 1) % outgoing.size()));

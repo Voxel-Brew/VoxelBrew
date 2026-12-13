@@ -4610,22 +4610,23 @@ class WorkbenchUiTest {
         click("constrained-sketch");
         click("choose-plane-xy");
         sketchReady();
-        sketchType(SketchTools.Tool.CIRCLE_CENTER);
-        sketchNumericPoint(20, 20);
+        click("sketch-tool-circle");
         double radius = fx(() -> {
             var editor = (SketchEditor) node("#sketch-editor");
             var center = editor.modelToScreen(new SketchGeometry.Vec(20, 20));
             var unit = editor.modelToScreen(new SketchGeometry.Vec(21, 20));
-            return Math.round(500 / center.distance(unit)) / 100.;
+            return 5 / center.distance(unit);
         });
-        sketchNumericPoint(20 + radius, 20);
-        var circle = sketchGeometry().entities().getFirst();
-        click("sketch-tool-select");
-        key(KeyCode.D);
+        sketchClick(20, 20, false);
         sketchClick(20 + radius, 20, false);
+        sketchReady();
+        var circle = sketchGeometry().entities().getFirst();
+        var rim = circle.at(0);
+        key(KeyCode.D);
+        sketchClick(rim.x(), rim.y(), false);
         sketchClick(35, 30, false);
         assertThat(fx(() -> ((FormulaField) node("#sketch-inline-dimension")).value()))
-                .isCloseTo(radius, within(.001));
+                .isCloseTo(circle.value(2), within(.001));
         text("sketch-inline-dimension", "5");
         key(KeyCode.ENTER);
         sketchReady();

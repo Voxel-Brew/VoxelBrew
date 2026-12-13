@@ -1091,7 +1091,7 @@ final class SketchEditor extends BorderPane implements AutoCloseable {
                 parameters.validate();
                 controller.edit(next, parameters);
             } else {
-                edit(next);
+                editDrawnGeometry(next, entityId, sizes);
             }
             drawing.clear();
             snaps.clear();
@@ -1370,7 +1370,7 @@ final class SketchEditor extends BorderPane implements AutoCloseable {
             var next = new SketchGeometry(entities, constraints, boundary);
             next = addSnapConstraints(next, addition, id);
             SketchConstraints.validateGeometry(next);
-            edit(next);
+            editDrawnGeometry(next, id, sizes);
             drawing.clear();
             snaps.clear();
             if (tool == Draw.LINE && (hit == null || hit.ref().part() == Part.OBJECT)) {
@@ -1910,6 +1910,19 @@ final class SketchEditor extends BorderPane implements AutoCloseable {
         error.setText("");
         dimensionValue.getStyleClass().remove("invalid");
         controller.edit(next);
+    }
+
+    private void editDrawnGeometry(SketchGeometry next, String entityId, SketchSizeEntry.Dimensions sizes) {
+        var current = controller.parameters();
+        var parameters = sizes == null ? current : sizes.bind(current, featureId, entityId);
+        if (parameters.equals(current)) {
+            edit(next);
+        } else {
+            parameters.validate();
+            error.setText("");
+            dimensionValue.getStyleClass().remove("invalid");
+            controller.edit(next, parameters);
+        }
     }
 
     private void refresh() {
@@ -2475,12 +2488,13 @@ final class SketchEditor extends BorderPane implements AutoCloseable {
 
     private void installSizeShortcuts() {
         canvas.addEventHandler(KeyEvent.KEY_TYPED, e -> {
+            String typed = e.getCharacter();
             if (!e.isShortcutDown()
                     && !e.isAltDown()
                     && canEnterSize()
-                    && e.getCharacter().matches("[0-9.,]")) {
+                    && (typed.matches("[0-9.,]") || !polygonTool() && (typed.equals("=") || typed.equals("$")))) {
                 e.consume();
-                openSizeEntry(e.getCharacter());
+                openSizeEntry(typed);
             }
         });
         canvas.addEventFilter(KeyEvent.KEY_PRESSED, e -> {
@@ -2545,7 +2559,7 @@ final class SketchEditor extends BorderPane implements AutoCloseable {
                 drawing.getFirst(),
                 cursor,
                 sizeShape(),
-                settings,
+                this::numeric,
                 translations,
                 point -> {
                     cursor = point;

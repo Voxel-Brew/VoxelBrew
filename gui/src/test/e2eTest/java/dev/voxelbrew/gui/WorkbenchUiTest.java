@@ -4338,6 +4338,87 @@ class WorkbenchUiTest {
     }
 
     @Test
+    void drawingSizeAcceptsAndKeepsAParameterFormula() throws Exception {
+        ready();
+        fx(() -> {
+            ((ButtonBase) node("#constrained-sketch")).fire();
+            ((ButtonBase) node("#choose-plane-xy")).fire();
+            var controller = ((SketchEditor) node("#sketch-editor")).controller();
+            controller.edit(
+                    controller.definition(), controller.parameters().put("diameter", ParameterUnit.MM, "32", ""));
+            return null;
+        });
+        sketchReady();
+        var field = fx(() -> {
+            ((ButtonBase) node("#sketch-tool-circle")).fire();
+            var canvas = node("#sketch-canvas");
+            var point = canvas.localToScreen(40, 40);
+            canvas.fireEvent(new MouseEvent(
+                    MouseEvent.MOUSE_CLICKED,
+                    40,
+                    40,
+                    point.getX(),
+                    point.getY(),
+                    MouseButton.PRIMARY,
+                    1,
+                    false,
+                    false,
+                    false,
+                    false,
+                    false,
+                    false,
+                    false,
+                    false,
+                    false,
+                    true,
+                    null));
+            canvas.fireEvent(new KeyEvent(KeyEvent.KEY_TYPED, "=", "", KeyCode.UNDEFINED, false, false, false, false));
+            var input = (TextField) node("#sketch-size-radius");
+            assertThat(input.getText()).isEqualTo("=");
+            return input;
+        });
+        var enter = new KeyEvent(KeyEvent.KEY_PRESSED, "", "", KeyCode.ENTER, false, false, false, false);
+        fx(() -> {
+            field.fireEvent(enter);
+            assertThat(field.getStyleClass()).contains("invalid");
+            return null;
+        });
+        assertThat(sketchGeometry().entities()).isEmpty();
+        String expression = "=diameter / 2";
+        fx(() -> {
+            field.setText(expression);
+            return null;
+        });
+        fx(() -> {
+            Screenshot.save(
+                    stage.getScene(), Path.of(System.getProperty("voxelbrew.ui.artifacts"), "sketch-size-formula.png"));
+            field.fireEvent(enter);
+            return null;
+        });
+        sketchReady();
+        var geometry = sketchGeometry();
+        assertThat(geometry.entities())
+                .singleElement()
+                .satisfies(circle -> assertThat(circle.value(2)).isCloseTo(16, within(1e-6)));
+        var radius = geometry.constraints().stream()
+                .filter(c -> c.type() == SketchGeometry.Type.RADIUS)
+                .findFirst()
+                .orElseThrow();
+        assertThat(fx(() -> ((SketchEditor) node("#sketch-editor"))
+                        .controller()
+                        .parameters()
+                        .bindings()))
+                .anySatisfy(binding -> {
+                    assertThat(binding.target().field()).isEqualTo("constraint:" + radius.id());
+                    assertThat(binding.expression()).isEqualTo(expression);
+                });
+        fx(() -> {
+            ((ButtonBase) node("#constraint-cancel")).fire();
+            return null;
+        });
+    }
+
+    @Test
     void typeRadiusAndTabThroughRectangleSizeAtPointer() throws Exception {
         ready();
         click("constrained-sketch");

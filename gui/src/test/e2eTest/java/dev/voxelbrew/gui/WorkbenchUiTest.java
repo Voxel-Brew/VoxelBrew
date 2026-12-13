@@ -4605,6 +4605,45 @@ class WorkbenchUiTest {
     }
 
     @Test
+    void dimensionShortcutSetsTheRadiusOfASmallCircle() throws Exception {
+        ready();
+        click("constrained-sketch");
+        click("choose-plane-xy");
+        sketchReady();
+        sketchType(SketchTools.Tool.CIRCLE_CENTER);
+        sketchNumericPoint(20, 20);
+        double radius = fx(() -> {
+            var editor = (SketchEditor) node("#sketch-editor");
+            var center = editor.modelToScreen(new SketchGeometry.Vec(20, 20));
+            var unit = editor.modelToScreen(new SketchGeometry.Vec(21, 20));
+            return Math.round(500 / center.distance(unit)) / 100.;
+        });
+        sketchNumericPoint(20 + radius, 20);
+        var circle = sketchGeometry().entities().getFirst();
+        key(KeyCode.D);
+        sketchClick(20 + radius, 20, false);
+        sketchClick(35, 30, false);
+        assertThat(fx(() -> ((FormulaField) node("#sketch-inline-dimension")).value()))
+                .isCloseTo(radius, within(.001));
+        text("sketch-inline-dimension", "5");
+        key(KeyCode.ENTER);
+        sketchReady();
+        var geometry = sketchGeometry();
+        assertThat(geometry.entity(circle.id()).value(2)).isCloseTo(5, within(.001));
+        assertThat(geometry.constraints().stream().filter(c -> c.type() == SketchGeometry.Type.RADIUS))
+                .singleElement()
+                .satisfies(c -> assertThat(c.refs()).containsExactly(circle.ref()));
+        key(KeyCode.ESCAPE);
+        fx(() -> {
+            Screenshot.save(
+                    stage.getScene(),
+                    Path.of(System.getProperty("voxelbrew.ui.artifacts"), "small-circle-radius-dimension.png"));
+            return null;
+        });
+        click("constraint-cancel");
+    }
+
+    @Test
     void dimensionFromCircleCenterToRectangleSide() throws Exception {
         rectangleDraft(60, 40, 0);
         sketchType(SketchTools.Tool.CIRCLE_CENTER);

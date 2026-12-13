@@ -4539,6 +4539,7 @@ class WorkbenchUiTest {
         });
         sketchNumericPoint(20 + radius, 20);
         var circle = sketchGeometry().entities().getFirst();
+        click("sketch-tool-select");
         key(KeyCode.D);
         sketchClick(20 + radius, 20, false);
         sketchClick(35, 30, false);

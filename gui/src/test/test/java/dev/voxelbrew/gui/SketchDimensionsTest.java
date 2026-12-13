@@ -132,6 +132,23 @@ class SketchDimensionsTest {
     }
 
     @Test
+    void measuresRadiusFromTheCenterAndRimOfTheSameCircleInEitherOrder() {
+        var circle = new Entity("circle", Kind.CIRCLE, List.of(10., 10., 3.), false);
+        var other = new Entity("other", Kind.CIRCLE, List.of(20., 10., 2.), false);
+        var g = new SketchGeometry(List.of(circle, other), List.of(), List.of());
+        var position = new Vec(20, 20);
+        var refs = List.of(circle.ref(), circle.ref(Part.CENTER));
+        for (var order : List.of(refs, refs.reversed())) {
+            assertThat(SketchDimensions.measure(g, order, position))
+                    .isEqualTo(new SketchDimensions.Measurement(Type.RADIUS, 3));
+            assertThat(SketchDimensions.drivingReferences(g, order, Type.RADIUS))
+                    .containsExactly(circle.ref());
+        }
+        assertThatThrownBy(() -> SketchDimensions.measure(g, List.of(circle.ref(), other.ref(Part.CENTER)), position))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
     void infersArcRadiusAndDirectedAngle() {
         var arc = new Entity("arc", Kind.ARC, List.of(0., 0., 5., 0., Math.PI), false);
         var a = new Entity("a", Kind.LINE, List.of(0., 0., 10., 0.), false);

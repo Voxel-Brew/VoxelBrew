@@ -36,6 +36,19 @@ class SketchSnappingTest {
     }
 
     @Test
+    void circleRimSnapDistinguishesTheRimFromTheCenterOfASmallCircle() {
+        var circle = Sketches.entity("circle", Kind.CIRCLE, false, 20, 20, 1.5);
+        var g = geometry(circle);
+        var center = circle.point(Part.CENTER);
+        var rim = circle.at(0);
+        assertThat(SketchSnapping.findWithCircleRim(g.entities(), rim, 4))
+                .isEqualTo(new SketchSnapping.Snap(circle.ref(), rim));
+        assertThat(SketchSnapping.findWithCircleRim(g.entities(), center, 4))
+                .isEqualTo(new SketchSnapping.Snap(circle.ref(Part.CENTER), center));
+        assertThat(SketchSnapping.find(g, rim, 4).ref()).isEqualTo(circle.ref(Part.CENTER));
+    }
+
+    @Test
     void curveSnapsLieOnExactGeometryAndProduceSatisfiedConstraints() {
         var curves = List.of(
                 Sketches.entity("circle", Kind.CIRCLE, false, 20, 20, 10),

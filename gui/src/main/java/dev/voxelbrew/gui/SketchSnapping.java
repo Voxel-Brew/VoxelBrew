@@ -3,6 +3,7 @@ package dev.voxelbrew.gui;
 import static dev.voxelbrew.api.model.sketch.SketchGeometry.*;
 
 import dev.voxelbrew.api.model.sketch.SketchGeometry;
+import java.util.List;
 
 /** Screen-sized drawing snaps, evaluated on the actual curves rather than display chords. */
 final class SketchSnapping {
@@ -20,7 +21,12 @@ final class SketchSnapping {
         return find(geometry.entities(), pointer, scale);
     }
 
-    static Snap find(java.util.List<Entity> entities, Vec pointer, double scale) {
+    static Snap findWithCircleRim(List<Entity> entities, Vec pointer, double scale) {
+        var snap = find(entities, pointer, scale);
+        return snap == null || snap.ref().part() == Part.OBJECT ? snap : preferCircleRim(entities, pointer, snap);
+    }
+
+    static Snap find(List<Entity> entities, Vec pointer, double scale) {
         double best = 8 / scale;
         Snap result = null;
         for (var entity : entities) {
@@ -42,6 +48,23 @@ final class SketchSnapping {
             if (distance < best) {
                 best = distance;
                 result = new Snap(entity.ref(), point);
+            }
+        }
+        return result;
+    }
+
+    private static Snap preferCircleRim(List<Entity> entities, Vec pointer, Snap point) {
+        var offset = pointer.minus(point.position());
+        double centerDistance = offset.length();
+        double best = centerDistance;
+        var result = point;
+        for (var entity : entities) {
+            if (entity.kind() != Kind.CIRCLE || !entity.point(Part.CENTER).equals(point.position())) continue;
+            double radius = entity.value(2);
+            double rimDistance = Math.abs(centerDistance - radius);
+            if (rimDistance < best) {
+                best = rimDistance;
+                result = new Snap(entity.ref(), point.position().plus(offset.times(radius / centerDistance)));
             }
         }
         return result;

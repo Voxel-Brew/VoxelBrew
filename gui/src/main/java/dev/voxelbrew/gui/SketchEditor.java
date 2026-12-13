@@ -1302,9 +1302,13 @@ final class SketchEditor extends BorderPane implements AutoCloseable {
 
     private Vec drawingPosition(MouseEvent event) {
         var pointer = model(event.getX(), event.getY());
-        hoverSnap = dimensionTool || auto.isSelected() && tool != Draw.SELECT
-                ? SketchSnapping.find(visibleEntities(controller.displayed()), pointer, scale)
-                : null;
+        hoverSnap = null;
+        if (dimensionTool || auto.isSelected() && tool != Draw.SELECT) {
+            var entities = visibleEntities(controller.displayed());
+            hoverSnap = dimensionTool
+                    ? SketchSnapping.findWithCircleRim(entities, pointer, scale)
+                    : SketchSnapping.find(entities, pointer, scale);
+        }
         if (hoverSnap != null) return hoverSnap.position();
         if ((tool == Draw.LINE || centerPolygonTool())
                 && drawing.size() == 1
@@ -2833,7 +2837,8 @@ final class SketchEditor extends BorderPane implements AutoCloseable {
 
     private void selectDimension(MouseEvent e) {
         // Use the same screen-space snap for hover and selection, including endpoints.
-        hoverSnap = SketchSnapping.find(visibleEntities(controller.displayed()), model(e.getX(), e.getY()), scale);
+        var pointer = model(e.getX(), e.getY());
+        hoverSnap = SketchSnapping.findWithCircleRim(visibleEntities(controller.displayed()), pointer, scale);
         if (hoverSnap != null) {
             constraints.getSelectionModel().clearSelection();
             if (selection.contains(hoverSnap.ref())) selection.remove(hoverSnap.ref());
@@ -2842,7 +2847,7 @@ final class SketchEditor extends BorderPane implements AutoCloseable {
             }
             selectionChanged();
         } else {
-            placeDimension(model(e.getX(), e.getY()));
+            placeDimension(pointer);
         }
     }
 

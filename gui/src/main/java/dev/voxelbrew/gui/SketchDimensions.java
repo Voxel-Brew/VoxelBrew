@@ -19,6 +19,7 @@ final class SketchDimensions {
 
     static List<Ref> drivingReferences(SketchGeometry g, List<Ref> selected, Type type) {
         var refs = references(g, selected);
+        if (type == Type.RADIUS) return radiusReferences(g, refs);
         if (refs.size() == 2 && (type == Type.DISTANCE_X || type == Type.DISTANCE_Y)) {
             var delta = g.point(refs.getLast()).minus(g.point(refs.getFirst()));
             if ((type == Type.DISTANCE_X ? delta.x() : delta.y()) < 0) return refs.reversed();
@@ -27,7 +28,7 @@ final class SketchDimensions {
     }
 
     static Measurement measure(SketchGeometry g, List<Ref> refs, Vec position) {
-        refs = references(g, refs);
+        refs = radiusReferences(g, references(g, refs));
         var pointLine = dev.voxelbrew.engine.sketch.SketchConstraints.pointLineDistance(g, refs);
         if (pointLine.isPresent()) {
             return new Measurement(Type.DISTANCE, pointLine.get().value());
@@ -48,6 +49,19 @@ final class SketchDimensions {
             return measurePoints(g.point(refs.get(0)), g.point(refs.get(1)), position);
         }
         throw new IllegalArgumentException("Unsupported dimension selection");
+    }
+
+    private static List<Ref> radiusReferences(SketchGeometry g, List<Ref> refs) {
+        if (refs.size() != 2) return refs;
+        var rim = refs.getFirst().part() == Part.OBJECT ? refs.getFirst() : refs.getLast();
+        var center = rim == refs.getFirst() ? refs.getLast() : refs.getFirst();
+        if (rim.part() == Part.OBJECT
+                && center.part() == Part.CENTER
+                && rim.entityId().equals(center.entityId())
+                && g.entity(rim.entityId()).kind() == Kind.CIRCLE) {
+            return List.of(rim);
+        }
+        return refs;
     }
 
     private static Measurement measureCurves(Entity a, Entity b) {

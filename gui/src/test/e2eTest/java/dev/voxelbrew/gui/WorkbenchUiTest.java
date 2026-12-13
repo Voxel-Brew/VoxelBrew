@@ -4605,7 +4605,7 @@ class WorkbenchUiTest {
     }
 
     @Test
-    void dimensionShortcutSetsTheRadiusOfASmallCircle() throws Exception {
+    void dimensionShortcutSetsTheRadiusOfASmallCircleInEitherClickOrder() throws Exception {
         ready();
         click("constrained-sketch");
         click("choose-plane-xy");
@@ -4622,9 +4622,17 @@ class WorkbenchUiTest {
         sketchReady();
         var circle = sketchGeometry().entities().getFirst();
         var rim = circle.at(0);
+        var center = circle.point(SketchGeometry.Part.CENTER);
         key(KeyCode.D);
         sketchClick(rim.x(), rim.y(), false);
-        sketchClick(35, 30, false);
+        sketchClick(center.x(), center.y(), false);
+        assertThat(fx(() -> ((FormulaField) node("#sketch-inline-dimension")).value()))
+                .isCloseTo(circle.value(2), within(.001));
+        key(KeyCode.ESCAPE);
+        key(KeyCode.ESCAPE);
+        key(KeyCode.D);
+        sketchClick(center.x(), center.y(), false);
+        sketchClick(rim.x(), rim.y(), false);
         assertThat(fx(() -> ((FormulaField) node("#sketch-inline-dimension")).value()))
                 .isCloseTo(circle.value(2), within(.001));
         text("sketch-inline-dimension", "5");

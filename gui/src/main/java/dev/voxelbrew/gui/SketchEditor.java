@@ -145,7 +145,7 @@ final class SketchEditor extends BorderPane implements AutoCloseable {
 
     private Vec dragLabelPosition;
 
-    private Ref dragPoint;
+    private Hit draggedGeometry;
     private Entity rotatingText;
     private double rotationAngle;
 
@@ -675,8 +675,8 @@ final class SketchEditor extends BorderPane implements AutoCloseable {
             dragLabelPosition = null;
             draggedDimension = null;
         }
-        if (dragPoint != null) controller.cancelDrag();
-        dragPoint = null;
+        if (draggedGeometry != null) controller.cancelDrag();
+        draggedGeometry = null;
         boxCandidate = boxSelecting = false;
         moving = false;
         drawing.clear();
@@ -2691,7 +2691,7 @@ final class SketchEditor extends BorderPane implements AutoCloseable {
                 return;
             }
         }
-        if (e.getButton() == MouseButton.PRIMARY && activeConstraint == null && !dimensionTool) beginPointDrag(e);
+        if (e.getButton() == MouseButton.PRIMARY && activeConstraint == null && !dimensionTool) prepareGeometryDrag(e);
         e.consume();
     }
 
@@ -2716,25 +2716,31 @@ final class SketchEditor extends BorderPane implements AutoCloseable {
             lastX = e.getX();
             lastY = e.getY();
             draw();
-        } else if (dragPoint != null
+        } else if (draggedGeometry != null
                 && e.isPrimaryButtonDown()
-                && Math.hypot(e.getX() - pressX, e.getY() - pressY) > 3) {
+                && (moving || Math.hypot(e.getX() - pressX, e.getY() - pressY) > 3)) {
             moving = true;
-            controller.drag(dragPoint, dragDestination(e), false);
+            dragGeometry(e, false);
         }
         lastX = e.getX();
         lastY = e.getY();
         e.consume();
     }
 
-    private Vec dragDestination(MouseEvent event) {
+    private void dragGeometry(MouseEvent event, boolean commit) {
         var position = model(event.getX(), event.getY());
-        var geometry = controller.definition();
-        var entity = geometry.entity(dragPoint.entityId());
-        if (entity.kind() == Kind.TEXT && !entity.text().pathId().isEmpty()) {
-            return new Vec(SketchTools.pathOffset(geometry.entity(entity.text().pathId()), position), 0);
+        var ref = draggedGeometry.ref();
+        if (ref.part() == Part.OBJECT) {
+            controller.drag(ref, draggedGeometry.position(), position, commit);
+            return;
         }
-        return position;
+        var geometry = controller.definition();
+        var entity = geometry.entity(ref.entityId());
+        if (entity.kind() == Kind.TEXT && !entity.text().pathId().isEmpty()) {
+            position =
+                    new Vec(SketchTools.pathOffset(geometry.entity(entity.text().pathId()), position), 0);
+        }
+        controller.drag(ref, position, commit);
     }
 
     private void updateRotation(MouseEvent event) {
@@ -2815,8 +2821,8 @@ final class SketchEditor extends BorderPane implements AutoCloseable {
             selectionChanged();
         }
         boxCandidate = false;
-        if (moving && dragPoint != null) controller.drag(dragPoint, dragDestination(e), true);
-        dragPoint = null;
+        if (moving && draggedGeometry != null) dragGeometry(e, true);
+        draggedGeometry = null;
         panning = false;
         e.consume();
     }
@@ -3418,17 +3424,17 @@ final class SketchEditor extends BorderPane implements AutoCloseable {
         return new DimensionEndpoints(a, b);
     }
 
-    private void beginPointDrag(MouseEvent e) {
+    private void prepareGeometryDrag(MouseEvent e) {
         var hit = hit(e.getX(), e.getY());
         boxCandidate = hit == null || boxAdditive || tool != Draw.SELECT;
-        dragPoint = tool == Draw.SELECT
-                        && hit != null
-                        && hit.ref().part() != Part.OBJECT
-                        && !hit.ref().equals(ORIGIN)
-                        && !FaceProjection.reference(hit.ref().entityId())
-                        && !boxAdditive
-                ? hit.ref()
-                : null;
+        if (boxCandidate
+                || hit.ref().equals(ORIGIN)
+                || FaceProjection.reference(hit.ref().entityId())) return;
+        if (hit.ref().part() == Part.OBJECT) {
+            var kind = controller.displayed().entity(hit.ref().entityId()).kind();
+            if (kind != Kind.LINE && kind != Kind.CIRCLE) return;
+        }
+        draggedGeometry = new Hit(hit.ref(), model(e.getX(), e.getY()));
     }
 
     private List<Entity> visibleEntities(SketchGeometry g) {

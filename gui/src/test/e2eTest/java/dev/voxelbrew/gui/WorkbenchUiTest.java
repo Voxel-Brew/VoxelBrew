@@ -10053,6 +10053,98 @@ class WorkbenchUiTest {
     }
 
     @Test
+    void sketchDragsLineAndRectangleEdgesAndResizesCircleRim() throws Exception {
+        ready();
+        fireSketchButton("constrained-sketch");
+        fireSketchButton("choose-plane-xy");
+        sketchReady();
+        var geometry = Sketches.rectangle("box", 5, 28, 20, 16, false)
+                .add(Sketches.entity("edge", SketchGeometry.Kind.LINE, false, 5, 10, 25, 10))
+                .add(Sketches.entity("circle", SketchGeometry.Kind.CIRCLE, false, 45, 28, 8));
+        fx(() -> {
+            ((SketchEditor) node("#sketch-editor")).controller().edit(geometry);
+            return null;
+        });
+        sketchReady();
+        fireSketchButton("sketch-fit");
+        dispatchSketchDrag(15, 10, 21, 15, false);
+        assertThat(sketchGeometry().entity("edge").at(0).distance(new SketchGeometry.Vec(11, 15)))
+                .isLessThan(0.6);
+        assertThat(sketchGeometry().entity("edge").at(1).distance(new SketchGeometry.Vec(31, 15)))
+                .isLessThan(0.6);
+        dispatchSketchDrag(15, 44, 21, 49, false);
+        assertThat(sketchGeometry().entity("box-bottom").at(0).distance(new SketchGeometry.Vec(11, 33)))
+                .isLessThan(0.6);
+        var beforeCircleDrag = sketchGeometry();
+        dispatchSketchDrag(53, 28, 58, 28, true);
+        assertThat(sketchGeometry()).isEqualTo(beforeCircleDrag);
+        dispatchSketchDrag(53, 28, 58, 28, false);
+        var circle = sketchGeometry().entity("circle");
+        assertThat(circle.point(SketchGeometry.Part.CENTER)).isEqualTo(new SketchGeometry.Vec(45, 28));
+        assertThat(circle.value(2)).isCloseTo(13, within(0.6));
+        fx(() -> {
+            Screenshot.save(
+                    stage.getScene(), Path.of(System.getProperty("voxelbrew.ui.artifacts"), "sketch-curve-drag.png"));
+            return null;
+        });
+        fireSketchButton("sketch-undo");
+        sketchReady();
+        assertThat(sketchGeometry()).isEqualTo(beforeCircleDrag);
+        fireSketchButton("constraint-cancel");
+    }
+
+    private void fireSketchButton(String id) throws Exception {
+        fx(() -> {
+            ((ButtonBase) node("#" + id)).fire();
+            return null;
+        });
+    }
+
+    private void dispatchSketchDrag(double x, double y, double toX, double toY, boolean cancel) throws Exception {
+        fx(() -> {
+            var editor = (SketchEditor) node("#sketch-editor");
+            var canvas = (javafx.scene.canvas.Canvas) node("#sketch-canvas");
+            var start = editor.modelToScreen(new SketchGeometry.Vec(x, y));
+            var end = editor.modelToScreen(new SketchGeometry.Vec(toX, toY));
+            dispatchSketchMouse(canvas, start, MouseEvent.MOUSE_PRESSED);
+            dispatchSketchMouse(canvas, end, MouseEvent.MOUSE_DRAGGED);
+            if (cancel) {
+                canvas.fireEvent(
+                        new KeyEvent(KeyEvent.KEY_PRESSED, "", "", KeyCode.ESCAPE, false, false, false, false));
+            }
+            dispatchSketchMouse(canvas, end, MouseEvent.MOUSE_RELEASED);
+            return null;
+        });
+        sketchReady();
+    }
+
+    private void dispatchSketchMouse(
+            javafx.scene.canvas.Canvas canvas, Point2D screen, javafx.event.EventType<MouseEvent> type) {
+        var local = canvas.screenToLocal(screen);
+        canvas.fireEvent(new MouseEvent(
+                canvas,
+                canvas,
+                type,
+                local.getX(),
+                local.getY(),
+                screen.getX(),
+                screen.getY(),
+                MouseButton.PRIMARY,
+                1,
+                false,
+                false,
+                false,
+                false,
+                type != MouseEvent.MOUSE_RELEASED,
+                false,
+                false,
+                false,
+                false,
+                false,
+                new PickResult(canvas, new Point3D(local.getX(), local.getY(), 0), 0)));
+    }
+
+    @Test
     void sketchPointDragsCurvatureAndRegularPolygonsUseRealControls() throws Exception {
         choice("appearance", 1);
         click("constrained-sketch");

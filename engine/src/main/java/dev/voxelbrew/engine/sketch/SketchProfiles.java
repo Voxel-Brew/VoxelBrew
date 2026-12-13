@@ -71,7 +71,7 @@ public final class SketchProfiles {
 
     /** Include all nested faces of the selection, so their shared contours cancel during extrusion. */
     public static Set<String> includingEnclosedRegions(SketchGeometry geometry, Collection<String> selected) {
-        var loops = profileLoops(geometry, true);
+        var loops = selectableLoops(geometry);
         var polygons = loops.stream().map(SketchProfiles::samples).toList();
         var parents = enclosingLoops(
                 loops,
@@ -94,7 +94,7 @@ public final class SketchProfiles {
     public static Optional<String> regionAt(SketchGeometry geometry, Vec point) {
         double smallest = Double.POSITIVE_INFINITY;
         String picked = null;
-        for (var loop : profileLoops(geometry, true)) {
+        for (var loop : selectableLoops(geometry)) {
             var polygon = samples(loop);
             double size = Math.abs(area(polygon));
             if (size < smallest && inside(point, polygon)) {
@@ -122,7 +122,7 @@ public final class SketchProfiles {
         if (profileId.startsWith(prefix)) {
             var selected = new HashSet<>(
                     Arrays.asList(profileId.substring(prefix.length()).split("\\.", -1)));
-            var loops = profileLoops(geometry, true);
+            var loops = referencedLoops(geometry, selected);
             var polygons = loops.stream().map(SketchProfiles::samples).toList();
             var parent = enclosingLoops(
                     loops,
@@ -145,22 +145,37 @@ public final class SketchProfiles {
                     .sorted(Comparator.comparing(Region::id))
                     .toList();
         }
-        return List.of(selectableRegions(geometry).stream()
+        String regionPrefix = sketch.profileId() + "/region/";
+        if (!profileId.startsWith(regionPrefix)) {
+            throw new IllegalArgumentException("Selected sketch region no longer exists");
+        }
+        var loops = referencedLoops(geometry, Set.of(profileId.substring(regionPrefix.length())));
+        return List.of(buildRegions(loops, true, true).stream()
                 .filter(region -> regionProfileId(sketch.profileId(), region).equals(profileId))
                 .findFirst()
                 .orElseThrow(() -> new IllegalArgumentException("Selected sketch region no longer exists")));
     }
 
+    private static List<List<Edge>> referencedLoops(SketchGeometry geometry, Set<String> selected) {
+        var loops = selectableLoops(geometry);
+        var available = loops.stream().map(SketchProfiles::regionId).collect(java.util.stream.Collectors.toSet());
+        if (available.containsAll(selected)) {
+            return loops;
+        }
+        // Saved region references can address a full circle from before divider junctions were supported.
+        return profileLoops(geometry, true, false);
+    }
+
     /** Sampled rings of the whole extrusion profile, for even-odd filling on the sketch plane. */
     public static List<List<Vec>> profileContours(SketchGeometry geometry) {
-        return profileLoops(geometry, false).stream()
+        return profileLoops(geometry, false, false).stream()
                 .map(SketchProfiles::samples)
                 .toList();
     }
 
     /** Display contours for each selectable face, including its immediate interior holes. */
     public static Map<String, List<List<Vec>>> regionContours(SketchGeometry geometry) {
-        var loops = profileLoops(geometry, true);
+        var loops = selectableLoops(geometry);
         var polygons = loops.stream().map(SketchProfiles::samples).toList();
         var parents = enclosingLoops(
                 loops,
@@ -178,12 +193,27 @@ public final class SketchProfiles {
         return faces;
     }
 
-    private static List<List<Edge>> profileLoops(SketchGeometry g, boolean individual) {
+    private static List<List<Edge>> selectableLoops(SketchGeometry geometry) {
+        try {
+            return profileLoops(geometry, true, true);
+        } catch (IllegalArgumentException invalid) {
+            // An incomplete circular divider may still leave the original profile usable.
+            return profileLoops(geometry, true, false);
+        }
+    }
+
+    private static List<List<Edge>> profileLoops(SketchGeometry g, boolean individual, boolean splitCircles) {
         SketchConstraints.requireSatisfied(g);
         if (g.boundary().isEmpty()) {
             throw new IllegalArgumentException("Select closed profile geometry in Edit sketch before extruding");
         }
         var boundary = g.boundary().stream().map(g::entity).toList();
+        var lines = splitCircles
+                ? boundary.stream()
+                        .filter(entity -> entity.kind() == Kind.LINE)
+                        .sorted(Comparator.comparing(Entity::id))
+                        .toList()
+                : List.<Entity>of();
         var endpoints = new ArrayList<Junction>();
         for (var entity : boundary) {
             if (entity.kind() == Kind.TEXT || entity.loop()) continue;
@@ -197,6 +227,8 @@ public final class SketchProfiles {
                 var spans = splitAtJunctions(entity, endpoints);
                 lineSpans.addAll(spans);
                 remaining.addAll(spans);
+            } else if (splitCircles && entity.kind() == Kind.CIRCLE) {
+                remaining.addAll(splitCircleAtLineEnds(entity, lines));
             } else {
                 remaining.addAll(g.curves(entity));
             }
@@ -205,6 +237,51 @@ public final class SketchProfiles {
         var duplicates = coincidentLineDuplicates(lineSpans, g.boundary());
         remaining.removeIf(duplicates::contains);
         return boundaryLoops(remaining, individual);
+    }
+
+    private static List<Entity> splitCircleAtLineEnds(Entity circle, List<Entity> lines) {
+        var center = new Vec(circle.value(0), circle.value(1));
+        double radius = circle.value(2);
+        var cuts = new TreeMap<Double, Junction>();
+        for (var line : lines) {
+            var start = line.at(0);
+            var end = line.at(1);
+            boolean startOnCircle = Math.abs(start.distance(center) - radius) <= TOLERANCE;
+            boolean endOnCircle = Math.abs(end.distance(center) - radius) <= TOLERANCE;
+            String startKey = line.id();
+            String endKey = line.id();
+            if (startOnCircle && endOnCircle) {
+                var delta = end.minus(start);
+                boolean ascending = Math.abs(delta.x()) > Math.abs(delta.y()) ? delta.x() > 0 : delta.y() > 0;
+                startKey += ascending ? ":low" : ":high";
+                endKey += ascending ? ":high" : ":low";
+            }
+            if (startOnCircle) addCircleCut(cuts, center, new Junction(startKey, start));
+            if (endOnCircle) addCircleCut(cuts, center, new Junction(endKey, end));
+        }
+        if (cuts.size() < 2) return List.of(circle);
+
+        var arcs = new ArrayList<Entity>();
+        var start = cuts.lastEntry();
+        for (var end : cuts.entrySet()) {
+            double sweep = end.getKey() - start.getKey();
+            if (sweep < 0) sweep += Math.TAU;
+            String startKey = start.getValue().id();
+            String endKey = end.getValue().id();
+            String id = UUID.nameUUIDFromBytes((circle.id() + ":" + startKey.length() + ":" + startKey + endKey)
+                            .getBytes(java.nio.charset.StandardCharsets.UTF_8))
+                    .toString();
+            arcs.add(Sketches.entity(id, Kind.ARC, false, center.x(), center.y(), radius, start.getKey(), sweep));
+            start = end;
+        }
+        return arcs;
+    }
+
+    private static void addCircleCut(TreeMap<Double, Junction> cuts, Vec center, Junction junction) {
+        if (cuts.values().stream().anyMatch(cut -> cut.position().distance(junction.position()) <= TOLERANCE)) return;
+        var offset = junction.position().minus(center);
+        double angle = Math.atan2(offset.y(), offset.x());
+        cuts.put(angle, junction);
     }
 
     private static Set<Entity> coincidentLineDuplicates(List<Entity> spans, Collection<String> boundaryIds) {
@@ -238,7 +315,7 @@ public final class SketchProfiles {
     public static String extrusionIssue(SketchGeometry g) {
         if (g.entities().isEmpty()) return "";
         try {
-            var loops = profileLoops(g, false);
+            var loops = profileLoops(g, false, false);
             var texts = g.boundary().stream()
                     .map(g::entity)
                     .filter(e -> e.kind() == Kind.TEXT)
@@ -340,7 +417,7 @@ public final class SketchProfiles {
     }
 
     private static List<Region> regions(SketchGeometry g, boolean individual) {
-        return buildRegions(profileLoops(g, individual), individual, individual);
+        return buildRegions(individual ? selectableLoops(g) : profileLoops(g, false, false), individual, individual);
     }
 
     private static List<Region> buildRegions(List<List<Edge>> loops, boolean includeNested, boolean stableIds) {

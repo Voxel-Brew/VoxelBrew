@@ -4286,6 +4286,52 @@ class WorkbenchUiTest {
     }
 
     @Test
+    void lineSnapsToConstructionLineAndSmallCircleRim() throws Exception {
+        ready();
+        click("constrained-sketch");
+        click("choose-plane-xy");
+        sketchReady();
+        click("sketch-tool-line");
+        click("sketch-construction");
+        sketchClick(45, 8, false);
+        sketchClick(45, 40, false);
+        sketchReady();
+        var guide = sketchGeometry().entities().getFirst();
+        assertThat(guide.construction()).isTrue();
+        key(KeyCode.ESCAPE);
+        click("sketch-construction");
+        sketchType(SketchTools.Tool.CIRCLE_CENTER);
+        sketchNumericPoint(20, 20);
+        sketchNumericPoint(21.5, 20);
+        var circle = sketchGeometry().entities().getLast();
+
+        click("sketch-tool-line");
+        sketchClick(guide.at(0).x() - .5, 25, false);
+        sketchClick(21.6, 20, false);
+        sketchReady();
+        var geometry = sketchGeometry();
+        assertThat(geometry.entities()).hasSize(3);
+        var line = geometry.entities().getLast();
+        assertThat(line.at(0).x()).isCloseTo(guide.at(0).x(), within(.001));
+        assertThat(line.at(1).distance(circle.point(SketchGeometry.Part.CENTER)))
+                .isCloseTo(1.5, within(.001));
+        assertThat(geometry.constraints().stream()
+                        .filter(c -> c.type() == SketchGeometry.Type.COINCIDENT)
+                        .map(SketchGeometry.Constraint::refs))
+                .containsExactly(
+                        List.of(line.ref(SketchGeometry.Part.START), guide.ref()),
+                        List.of(line.ref(SketchGeometry.Part.END), circle.ref()));
+        key(KeyCode.ESCAPE);
+        fx(() -> {
+            Screenshot.save(
+                    stage.getScene(),
+                    Path.of(System.getProperty("voxelbrew.ui.artifacts"), "line-snap-circle-rim.png"));
+            return null;
+        });
+        click("constraint-cancel");
+    }
+
+    @Test
     void lineLengthGuideFollowsTheEndpointAndAcceptsAnExactLength() throws Exception {
         ready();
         click("constrained-sketch");

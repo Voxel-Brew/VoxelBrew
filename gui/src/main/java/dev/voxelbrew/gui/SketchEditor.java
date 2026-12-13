@@ -1305,7 +1305,7 @@ final class SketchEditor extends BorderPane implements AutoCloseable {
         hoverSnap = null;
         if (dimensionTool || auto.isSelected() && tool != Draw.SELECT) {
             var entities = visibleEntities(controller.displayed());
-            hoverSnap = dimensionTool
+            hoverSnap = dimensionTool || tool == Draw.LINE
                     ? SketchSnapping.findWithCircleRim(entities, pointer, scale)
                     : SketchSnapping.find(entities, pointer, scale);
         }

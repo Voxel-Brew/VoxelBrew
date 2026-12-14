@@ -448,8 +448,10 @@ final class SketchEditor extends BorderPane implements AutoCloseable {
         createType =
                 button(translations.translate("gui.more_sketch_types"), "sketch-create-type", this::chooseSketchType);
         tools.getChildren().add(createType);
-        tools.getChildren()
-                .add(button(translations.translate("gui.sketch_dimension"), "sketch-dimension", this::startDimension));
+        var dimensionButton =
+                button(translations.translate("gui.sketch_dimension"), "sketch-dimension", this::startDimension);
+        ShortcutLabels.install(dimensionButton);
+        tools.getChildren().add(dimensionButton);
         var project =
                 button(translations.translate("sketch.projection.title"), "sketch-project", this::projectGeometry);
         ShortcutLabels.install(project);

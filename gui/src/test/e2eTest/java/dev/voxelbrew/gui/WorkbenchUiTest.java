@@ -6064,8 +6064,9 @@ class WorkbenchUiTest {
             sketchesEye.fire();
             assertThat(viewportRoot.lookup("#sketch-overlay-named-sketch0")).isNotNull();
             assertThat(viewportRoot.lookup("#sketch-overlay-named-sketch1")).isNotNull();
-            for (var id : ids)
+            for (var id : ids) {
                 assertThat(findBodyView(viewportRoot, "body-" + id).isVisible()).isTrue();
+            }
             assertThat(workbench.controller().snapshot().revision()).isEqualTo(revision);
             return null;
         });

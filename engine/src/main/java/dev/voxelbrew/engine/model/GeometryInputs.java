@@ -29,9 +29,16 @@ class GeometryInputs {
             }
             case Feature.Extrude e -> List.of(definition(e.profile().sketchId()));
             case Feature.Custom custom
-            when BodyExtrusion.modifiesBody(custom) -> {
+            when BodyExtrusion.matches(custom) -> {
                 var extrusion = BodyExtrusion.from(custom);
-                yield targets(extrusion.extrusion().profile(), extrusion.targets());
+                var inputs = new ArrayList<>(targets(extrusion.extrusion().profile(), extrusion.targets()));
+                if (extrusion.start() instanceof ExtrusionStart.Plane plane
+                        && plane.source() != ExtrusionStart.Plane.Source.ORIGIN) {
+                    inputs.add(definition(plane.id()));
+                } else if (extrusion.start() instanceof ExtrusionStart.BodyFace face) {
+                    inputs.add(face.body());
+                }
+                yield inputs;
             }
             case Feature.Custom custom
             when CutTargets.through(custom) ->
@@ -41,6 +48,8 @@ class GeometryInputs {
             case Feature.ThroughCut cut -> targets(cut.profile(), List.of(cut.body()));
             case Feature.Custom custom
             when BodyPattern.matches(custom) -> List.of(BodyPattern.from(custom).source());
+            case Feature.Custom custom
+            when BodyJoin.matches(custom) -> BodyJoin.from(custom).bodies();
             case Feature.Custom ignored -> List.of();
             case Feature.SplitBody split -> List.of(split.body());
             case Feature.EdgeFinish finish -> List.of(finish.body());

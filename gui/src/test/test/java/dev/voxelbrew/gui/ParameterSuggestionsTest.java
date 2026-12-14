@@ -97,6 +97,24 @@ class ParameterSuggestionsTest {
     }
 
     @Test
+    void numericCompletionChecksUserExpressionsInTheActiveConfiguration() {
+        var parameters = ParameterSet.empty()
+                .put("partWidth", ParameterUnit.MM, "10", "")
+                .put("partHeight", ParameterUnit.MM, "=10 / 2", "")
+                .put("partLabel", ParameterUnit.NUMBER, "42", "")
+                .addConfiguration("Variant", false)
+                .override("partLabel", "Variant", "=\"42\"");
+
+        assertThat(ParameterSuggestions.matches(parameters, "part", FormulaField.ExpressionType.NUMBER))
+                .containsExactly("partHeight", "partLabel", "partWidth");
+        var variant = parameters.select("Variant");
+        assertThat(ParameterSuggestions.matches(variant, "part", FormulaField.ExpressionType.NUMBER))
+                .containsExactly("partHeight", "partWidth");
+        assertThat(ParameterSuggestions.matches(variant, "part", FormulaField.ExpressionType.STRING))
+                .containsExactly("partHeight", "partLabel", "partWidth");
+    }
+
+    @Test
     void completesNumericBuiltinInsideArithmetic() {
         var parameters = ParameterSet.empty();
         String formula = "=$vb.project.ver+1";

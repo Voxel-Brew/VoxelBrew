@@ -80,14 +80,15 @@ final class SketchController implements AutoCloseable {
             long sequence,
             SketchGeometry geometry,
             ParameterSet parameters,
-            SketchGeometry.Ref point,
+            SketchGeometry.Ref reference,
+            SketchGeometry.Vec start,
             SketchGeometry.Vec target,
             boolean commitDrag) {}
 
     private record State(SketchGeometry geometry, ParameterSet parameters) {}
 
     private static String extrusionIssue(Request request, SketchSolver.Result solved) {
-        if (request.point() != null || !solved.solved()) return "";
+        if (request.reference() != null || !solved.solved()) return "";
         return SketchProfiles.extrusionIssue(solved.geometry());
     }
 
@@ -122,7 +123,7 @@ final class SketchController implements AutoCloseable {
         this.dispatch = dispatch;
         this.solver = solver;
         this.worker = worker;
-        submit(null, null, false);
+        submit(null, null, null, false);
     }
 
     SketchController(
@@ -155,7 +156,7 @@ final class SketchController implements AutoCloseable {
         remember();
         definition = displayed = next;
         parameters = nextParameters;
-        submit(null, null, false);
+        submit(null, null, null, false);
     }
 
     private void remember() {
@@ -171,7 +172,7 @@ final class SketchController implements AutoCloseable {
         var previous = undo.pop();
         definition = displayed = previous.geometry();
         parameters = previous.parameters();
-        submit(null, null, false);
+        submit(null, null, null, false);
     }
 
     void redo() {
@@ -181,24 +182,29 @@ final class SketchController implements AutoCloseable {
         var next = redo.pop();
         definition = displayed = next.geometry();
         parameters = next.parameters();
-        submit(null, null, false);
+        submit(null, null, null, false);
     }
 
     void drag(SketchGeometry.Ref point, SketchGeometry.Vec target, boolean commit) {
+        drag(point, null, target, commit);
+    }
+
+    void drag(SketchGeometry.Ref reference, SketchGeometry.Vec start, SketchGeometry.Vec target, boolean commit) {
         interactionError = "";
-        submit(point, target, commit);
+        submit(reference, start, target, commit);
     }
 
     void cancelDrag() {
         displayed = definition;
-        submit(null, null, false);
+        submit(null, null, null, false);
     }
 
-    private void submit(SketchGeometry.Ref point, SketchGeometry.Vec target, boolean commit) {
+    private void submit(
+            SketchGeometry.Ref reference, SketchGeometry.Vec start, SketchGeometry.Vec target, boolean commit) {
         if (closed) return;
         busy = true;
-        dragging = point != null;
-        var request = new Request(sequence.incrementAndGet(), definition, parameters, point, target, commit);
+        dragging = reference != null;
+        var request = new Request(sequence.incrementAndGet(), definition, parameters, reference, start, target, commit);
         synchronized (lock) {
             pending = request;
             if (!running) {
@@ -207,6 +213,24 @@ final class SketchController implements AutoCloseable {
             }
         }
         onChanged.run();
+    }
+
+    private SketchSolver.Result solveRequest(Request request) {
+        var geometry = FeatureDimensions.resolveSketch(request.geometry(), featureId, request.parameters());
+        if (request.reference() == null) return solver.apply(geometry);
+        var solved = request.start() == null
+                ? Sketches.drag(geometry, request.reference(), request.target())
+                : Sketches.dragCurve(geometry, request.reference().entityId(), request.start(), request.target());
+        if (!solved.solved()) return solved;
+        var positioned = SketchDimensions.moveLabels(geometry, solved.geometry());
+        return positioned == solved.geometry()
+                ? solved
+                : new SketchSolver.Result(
+                        positioned,
+                        solved.degreesOfFreedom(),
+                        solved.redundantEquations(),
+                        solved.problems(),
+                        solved.fullyConstrainedReferences());
     }
 
     private void drain() {
@@ -222,10 +246,7 @@ final class SketchController implements AutoCloseable {
             }
             SketchSolver.Result solved;
             try {
-                var geometry = FeatureDimensions.resolveSketch(request.geometry(), featureId, request.parameters());
-                solved = request.point() == null
-                        ? solver.apply(geometry)
-                        : Sketches.drag(geometry, request.point(), request.target());
+                solved = solveRequest(request);
             } catch (CancellationException cancelled) {
                 if (closed) return;
                 continue;
@@ -244,21 +265,22 @@ final class SketchController implements AutoCloseable {
                 busy = false;
                 result = completed;
                 // Drag previews retain the committed profile warning so the canvas stays under the pointer.
-                if (request.point() == null) extrusionIssue = issue;
+                if (request.reference() == null) extrusionIssue = issue;
                 displayed = completed.solved() ? completed.geometry() : definition;
-                if (request.point() == null && completed.solved()) definition = completed.geometry();
+                if (request.reference() == null && completed.solved()) definition = completed.geometry();
                 if (request.commitDrag()) {
                     dragging = false;
                     if (completed.solved()) {
-                        remember();
-                        definition = displayed = completed.geometry();
-                        submit(null, null, false);
-                        return;
+                        if (!completed.geometry().equals(definition)) {
+                            remember();
+                            definition = displayed = completed.geometry();
+                        }
+                    } else {
+                        interactionError =
+                                "That geometry cannot move to the requested position while its constraints are active.";
+                        displayed = definition;
                     }
-                    interactionError =
-                            "That point cannot move to the requested position while its constraints are active.";
-                    displayed = definition;
-                    submit(null, null, false);
+                    submit(null, null, null, false);
                     return;
                 }
                 onChanged.run();

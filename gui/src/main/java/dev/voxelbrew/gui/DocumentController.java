@@ -82,7 +82,7 @@ public final class DocumentController implements AutoCloseable {
 
     private Feature preview;
 
-    private String previewExpression = "";
+    private Map<String, String> previewExpressions = Map.of();
 
     @Getter
     @Accessors(fluent = true)
@@ -354,6 +354,10 @@ public final class DocumentController implements AutoCloseable {
         return new DisplayEvaluator(pluginDirectory).apply(document);
     }
 
+    static boolean numericLiteral(String expression) {
+        return expression.matches("[+-]?(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)(?:[eE][+-]?[0-9]+)?");
+    }
+
     private static Build build(Evaluation evaluation, List<Body> bodies) {
         var inputs = new ArrayList<ConstructionFeature.Input>();
         var zero = new dev.voxelbrew.api.model.construction.ConstructionGeometry.Vector(0, 0, 0);
@@ -534,7 +538,7 @@ public final class DocumentController implements AutoCloseable {
 
     boolean canCommitExtrusion() {
         return preview != null
-                && (!BodyExtrusion.modifiesBody(preview) || !rebuilding && displayedPreview && build.valid());
+                && (preview instanceof Feature.Extrude || !rebuilding && displayedPreview && build.valid());
     }
 
     boolean hasEditableBodies() {
@@ -709,12 +713,42 @@ public final class DocumentController implements AutoCloseable {
         schedule(session.document(), false);
     }
 
+    CompletableFuture<List<Feature.BodyRef>> extrusionTargets(
+            Feature.ProfileRef profile, double distance, ExtrusionStart start, BodyExtrusion.Operation operation) {
+        var document = session.document();
+        String id = "extrusion-probe-" + java.util.UUID.randomUUID();
+        var temporary = new ModelSession(document);
+        temporary.add(new BodyExtrusion(
+                        new Feature.Extrude(id, profile, distance),
+                        BodyExtrusion.Operation.NEW_BODY,
+                        null,
+                        List.of(),
+                        start)
+                .feature());
+        var candidate = temporary.document();
+        return CompletableFuture.supplyAsync(
+                () -> {
+                    try (var evaluation = Evaluator.evaluate(candidate, pluginDirectory)) {
+                        return Evaluator.extrusionTargets(evaluation, id, operation == BodyExtrusion.Operation.CUT);
+                    }
+                },
+                worker);
+    }
+
     public void previewExtrusion(Feature.Sketch sketch, double distance) {
         previewExtrusion(sketch, sketch.profileId(), distance);
     }
 
     public void previewExtrusion(Feature.Sketch sketch, String profileId, double distance) {
-        previewExtrusion(sketch, profileId, distance, BodyExtrusion.Operation.NEW_BODY, null, List.of());
+        previewExtrusion(
+                sketch,
+                profileId,
+                distance,
+                BodyExtrusion.Operation.NEW_BODY,
+                null,
+                List.of(),
+                dev.voxelbrew.engine.model.ExtrusionStart.Sketch.PLANE,
+                Map.of());
     }
 
     private void previewExtrusion(
@@ -723,8 +757,9 @@ public final class DocumentController implements AutoCloseable {
             double distance,
             BodyExtrusion.Operation operation,
             Feature.BodyRef target,
-            List<Feature.BodyRef> additionalTargets) {
-        previewExpression = "";
+            List<Feature.BodyRef> additionalTargets,
+            dev.voxelbrew.engine.model.ExtrusionStart start,
+            Map<String, String> expressions) {
         String id = preview == null
                 ? "extrude-" + session.document().uuidGenerator().next()
                 : preview.id();
@@ -732,11 +767,13 @@ public final class DocumentController implements AutoCloseable {
                         new Feature.Extrude(id, new Feature.ProfileRef(sketch.id(), profileId), distance),
                         operation,
                         target,
-                        additionalTargets)
+                        additionalTargets,
+                        start)
                 .feature();
         var temporary = new ModelSession(session.document());
         temporary.add(candidate);
         preview = candidate;
+        previewExpressions = expressions;
         schedule(temporary.document(), true);
     }
 
@@ -745,7 +782,15 @@ public final class DocumentController implements AutoCloseable {
     }
 
     public void previewExtrusion(Feature.Sketch sketch, String profileId, String expression) {
-        previewExtrusion(sketch, profileId, expression, BodyExtrusion.Operation.NEW_BODY, null, List.of());
+        previewExtrusion(
+                sketch,
+                profileId,
+                expression,
+                BodyExtrusion.Operation.NEW_BODY,
+                null,
+                List.of(),
+                dev.voxelbrew.engine.model.ExtrusionStart.Sketch.PLANE,
+                "");
     }
 
     void previewExtrusion(
@@ -754,29 +799,31 @@ public final class DocumentController implements AutoCloseable {
             String expression,
             BodyExtrusion.Operation operation,
             Feature.BodyRef target,
-            List<Feature.BodyRef> additionalTargets) {
+            List<Feature.BodyRef> additionalTargets,
+            dev.voxelbrew.engine.model.ExtrusionStart start,
+            String offsetExpression) {
         double value =
                 session.document().parameters().value(expression, dev.voxelbrew.api.model.parameters.ParameterUnit.MM);
-        previewExtrusion(sketch, profileId, value, operation, target, additionalTargets);
-        if (!expression.matches("[+-]?(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)(?:[eE][+-]?[0-9]+)?")) {
-            previewExpression = expression;
+        var expressions = new LinkedHashMap<String, String>();
+        if (!numericLiteral(expression)) expressions.put("distance", expression);
+        if (!offsetExpression.isEmpty() && !numericLiteral(offsetExpression)) {
+            expressions.put("startOffset", offsetExpression);
         }
+        previewExtrusion(sketch, profileId, value, operation, target, additionalTargets, start, expressions);
     }
 
     public void commitPreview() {
         if (preview == null) return;
         var feature = preview;
-        if (previewExpression.isEmpty()) add(feature);
+        if (previewExpressions.isEmpty()) add(feature);
         else {
-            var parameters = session.document()
-                    .parameters()
-                    .bind(
-                            new dev.voxelbrew.api.model.parameters.ParameterSet.Target(feature.id(), "distance"),
-                            previewExpression);
-            session.add(feature, parameters);
-            preview = null;
-            previewExpression = "";
-            schedule(session.document(), false);
+            var parameters = session.document().parameters();
+            for (var entry : previewExpressions.entrySet()) {
+                parameters = parameters.bind(
+                        new dev.voxelbrew.api.model.parameters.ParameterSet.Target(feature.id(), entry.getKey()),
+                        entry.getValue());
+            }
+            add(feature, parameters);
         }
     }
 

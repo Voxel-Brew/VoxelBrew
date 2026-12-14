@@ -14,6 +14,7 @@ import dev.voxelbrew.engine.model.*;
 import dev.voxelbrew.engine.parameters.*;
 import dev.voxelbrew.engine.persistence.proto.DocumentProto;
 import dev.voxelbrew.engine.printing.*;
+import dev.voxelbrew.engine.sketch.SketchConstraints;
 import dev.voxelbrew.engine.sketch.SketchTools;
 import dev.voxelbrew.engine.sketch.Sketches;
 import dev.voxelbrew.exporter.DocumentWriter;
@@ -50,6 +51,7 @@ import javafx.geometry.Point3D;
 import javafx.scene.*;
 import javafx.scene.control.*;
 import javafx.scene.input.*;
+import javafx.scene.layout.HBox;
 import javafx.scene.layout.Pane;
 import javafx.scene.robot.Robot;
 import javafx.scene.shape.Polygon;
@@ -885,16 +887,16 @@ class WorkbenchUiTest {
         assertThat(fx(() -> ((TabPane) node("#workspaces"))
                         .getTabs().stream().map(Tab::getText).toList()))
                 .satisfiesExactly(
-                        text -> assertThat(text).endsWith(" (F2)"),
-                        text -> assertThat(text).endsWith(" (F3)"),
-                        text -> assertThat(text).endsWith(" (F4)"),
-                        text -> assertThat(text).endsWith(" (F5)"));
-        key(KeyCode.F4);
+                        text -> assertThat(text).endsWith(" (F5)"),
+                        text -> assertThat(text).endsWith(" (F6)"),
+                        text -> assertThat(text).endsWith(" (F7)"),
+                        text -> assertThat(text).endsWith(" (F8)"));
+        key(KeyCode.F7);
         assertThat(selectedWorkspace()).isEqualTo("workspace-design");
-        key(KeyCode.F3);
+        key(KeyCode.F6);
         assertThat(selectedWorkspace()).isEqualTo("workspace-print");
         assertThat(fx(slicerTab::getContent)).isInstanceOf(PrintingPane.class);
-        key(KeyCode.F2);
+        key(KeyCode.F5);
         assertThat(selectedWorkspace()).isEqualTo("workspace-design");
         shortcut(KeyCode.DIGIT3, false);
         assertThat(selectedWorkspace()).isEqualTo("workspace-design");
@@ -904,9 +906,9 @@ class WorkbenchUiTest {
         assertThat(selectedWorkspace()).isEqualTo("workspace-device");
         shortcut(KeyCode.LEFT, false);
         assertThat(selectedWorkspace()).isEqualTo("workspace-print");
-        key(KeyCode.F5);
+        key(KeyCode.F8);
         assertThat(selectedWorkspace()).isEqualTo("workspace-device");
-        key(KeyCode.F2);
+        key(KeyCode.F5);
         assertThat(selectedWorkspace()).isEqualTo("workspace-design");
         shortcut(KeyCode.DIGIT4, false);
         assertThat(selectedWorkspace()).isEqualTo("workspace-device");
@@ -917,9 +919,9 @@ class WorkbenchUiTest {
             ((TabPane) node("#workspaces")).requestFocus();
             return null;
         });
-        key(KeyCode.F4);
+        key(KeyCode.F7);
         assertThat(selectedWorkspace()).isEqualTo("workspace-printer");
-        key(KeyCode.F2);
+        key(KeyCode.F5);
         assertThat(selectedWorkspace()).isEqualTo("workspace-design");
         shortcut(KeyCode.DIGIT3, false);
         assertThat(selectedWorkspace()).isEqualTo("workspace-printer");
@@ -1049,7 +1051,7 @@ class WorkbenchUiTest {
                 store.save(new Printer("device-camera-fixture", "Workshop Klipper", "moonraker", settings, profile));
                 store.save(
                         new Printer("second-device-camera-fixture", "Workshop spare", "moonraker", settings, profile));
-                key(KeyCode.F5);
+                key(KeyCode.F8);
                 assertThat(selectedWorkspace()).isEqualTo("workspace-device");
                 long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
                 while (fx(() -> ((ListView<?>) node("#device-list")).getItems().size()) != 2
@@ -1122,7 +1124,7 @@ class WorkbenchUiTest {
                 });
                 assertThat(streamEnded.await(10, TimeUnit.SECONDS)).isTrue();
                 assertThat(motion.get()).contains("G28");
-                key(KeyCode.F2);
+                key(KeyCode.F5);
                 assertThat(selectedWorkspace()).isEqualTo("workspace-design");
             } finally {
                 server.stop(0);
@@ -4286,6 +4288,91 @@ class WorkbenchUiTest {
     }
 
     @Test
+    void rectangleOriginSnapCreatesACornerConstraint() throws Exception {
+        ready();
+        fireOriginSnapControl("constrained-sketch");
+        fireOriginSnapControl("choose-plane-xy");
+        sketchReady();
+        fireOriginSnapControl("sketch-tool-rectangle");
+        dispatchSketchClick(0, 0);
+        dispatchSketchClick(24, 16);
+        sketchReady();
+
+        fx(() -> {
+            Platform.runLater(((ButtonBase) node("#sketch-create-type"))::fire);
+            return null;
+        });
+        fx(() -> {
+            ((ListView<?>) node("#sketch-type-results"))
+                    .getSelectionModel()
+                    .select(SketchTools.Tool.RECTANGLE_TWO_POINT.ordinal());
+            return null;
+        });
+        fireOriginSnapControl("sketch-type-confirm");
+        dispatchSketchClick(-24, -16);
+        dispatchSketchClick(0, 0);
+        sketchReady();
+
+        var geometry = sketchGeometry();
+        assertThat(geometry.entities()).hasSize(8);
+        var originSnaps = geometry.constraints().stream()
+                .filter(c ->
+                        c.type() == SketchGeometry.Type.COINCIDENT && c.refs().contains(SketchGeometry.ORIGIN))
+                .toList();
+        assertThat(originSnaps).hasSize(2).allSatisfy(c -> {
+            var corner = c.refs().getFirst();
+            assertThat(geometry.point(corner).length()).isLessThan(.001);
+        });
+        fireOriginSnapControl("constraint-cancel");
+    }
+
+    @Test
+    void lineSnapsToConstructionLineAndSmallCircleRim() throws Exception {
+        ready();
+        click("constrained-sketch");
+        click("choose-plane-xy");
+        sketchReady();
+        click("sketch-tool-line");
+        click("sketch-construction");
+        sketchClick(45, 8, false);
+        sketchClick(45, 40, false);
+        sketchReady();
+        var guide = sketchGeometry().entities().getFirst();
+        assertThat(guide.construction()).isTrue();
+        key(KeyCode.ESCAPE);
+        click("sketch-construction");
+        sketchType(SketchTools.Tool.CIRCLE_CENTER);
+        sketchNumericPoint(20, 20);
+        sketchNumericPoint(21.5, 20);
+        var circle = sketchGeometry().entities().getLast();
+
+        click("sketch-tool-line");
+        sketchClick(guide.at(0).x() - .5, 25, false);
+        sketchClick(21.6, 20, false);
+        sketchReady();
+        var geometry = sketchGeometry();
+        assertThat(geometry.entities()).hasSize(3);
+        var line = geometry.entities().getLast();
+        assertThat(line.at(0).x()).isCloseTo(guide.at(0).x(), within(.001));
+        assertThat(line.at(1).distance(circle.point(SketchGeometry.Part.CENTER)))
+                .isCloseTo(1.5, within(.001));
+        assertThat(geometry.constraints().stream()
+                        .filter(c -> c.type() == SketchGeometry.Type.COINCIDENT)
+                        .map(SketchGeometry.Constraint::refs))
+                .containsExactly(
+                        List.of(line.ref(SketchGeometry.Part.START), guide.ref()),
+                        List.of(line.ref(SketchGeometry.Part.END), circle.ref()));
+        key(KeyCode.ESCAPE);
+        fx(() -> {
+            Screenshot.save(
+                    stage.getScene(),
+                    Path.of(System.getProperty("voxelbrew.ui.artifacts"), "line-snap-circle-rim.png"));
+            return null;
+        });
+        click("constraint-cancel");
+    }
+
+    @Test
     void lineLengthGuideFollowsTheEndpointAndAcceptsAnExactLength() throws Exception {
         ready();
         click("constrained-sketch");
@@ -4335,6 +4422,87 @@ class WorkbenchUiTest {
         assertThat(next).isCloseTo(20, within(pointerTolerance));
         key(KeyCode.ESCAPE);
         click("constraint-cancel");
+    }
+
+    @Test
+    void drawingSizeAcceptsAndKeepsAParameterFormula() throws Exception {
+        ready();
+        fx(() -> {
+            ((ButtonBase) node("#constrained-sketch")).fire();
+            ((ButtonBase) node("#choose-plane-xy")).fire();
+            var controller = ((SketchEditor) node("#sketch-editor")).controller();
+            controller.edit(
+                    controller.definition(), controller.parameters().put("diameter", ParameterUnit.MM, "32", ""));
+            return null;
+        });
+        sketchReady();
+        var field = fx(() -> {
+            ((ButtonBase) node("#sketch-tool-circle")).fire();
+            var canvas = node("#sketch-canvas");
+            var point = canvas.localToScreen(40, 40);
+            canvas.fireEvent(new MouseEvent(
+                    MouseEvent.MOUSE_CLICKED,
+                    40,
+                    40,
+                    point.getX(),
+                    point.getY(),
+                    MouseButton.PRIMARY,
+                    1,
+                    false,
+                    false,
+                    false,
+                    false,
+                    false,
+                    false,
+                    false,
+                    false,
+                    false,
+                    true,
+                    null));
+            canvas.fireEvent(new KeyEvent(KeyEvent.KEY_TYPED, "=", "", KeyCode.UNDEFINED, false, false, false, false));
+            var input = (TextField) node("#sketch-size-radius");
+            assertThat(input.getText()).isEqualTo("=");
+            return input;
+        });
+        var enter = new KeyEvent(KeyEvent.KEY_PRESSED, "", "", KeyCode.ENTER, false, false, false, false);
+        fx(() -> {
+            field.fireEvent(enter);
+            assertThat(field.getStyleClass()).contains("invalid");
+            return null;
+        });
+        assertThat(sketchGeometry().entities()).isEmpty();
+        String expression = "=diameter / 2";
+        fx(() -> {
+            field.setText(expression);
+            return null;
+        });
+        fx(() -> {
+            Screenshot.save(
+                    stage.getScene(), Path.of(System.getProperty("voxelbrew.ui.artifacts"), "sketch-size-formula.png"));
+            field.fireEvent(enter);
+            return null;
+        });
+        sketchReady();
+        var geometry = sketchGeometry();
+        assertThat(geometry.entities())
+                .singleElement()
+                .satisfies(circle -> assertThat(circle.value(2)).isCloseTo(16, within(1e-6)));
+        var radius = geometry.constraints().stream()
+                .filter(c -> c.type() == SketchGeometry.Type.RADIUS)
+                .findFirst()
+                .orElseThrow();
+        assertThat(fx(() -> ((SketchEditor) node("#sketch-editor"))
+                        .controller()
+                        .parameters()
+                        .bindings()))
+                .anySatisfy(binding -> {
+                    assertThat(binding.target().field()).isEqualTo("constraint:" + radius.id());
+                    assertThat(binding.expression()).isEqualTo(expression);
+                });
+        fx(() -> {
+            ((ButtonBase) node("#constraint-cancel")).fire();
+            return null;
+        });
     }
 
     @Test
@@ -4521,6 +4689,55 @@ class WorkbenchUiTest {
             return null;
         });
         Thread.sleep(100);
+    }
+
+    @Test
+    void dimensionShortcutSetsTheRadiusOfASmallCircleInEitherClickOrder() throws Exception {
+        ready();
+        click("constrained-sketch");
+        click("choose-plane-xy");
+        sketchReady();
+        click("sketch-tool-circle");
+        double radius = fx(() -> {
+            var editor = (SketchEditor) node("#sketch-editor");
+            var center = editor.modelToScreen(new SketchGeometry.Vec(20, 20));
+            var unit = editor.modelToScreen(new SketchGeometry.Vec(21, 20));
+            return 5 / center.distance(unit);
+        });
+        sketchClick(20, 20, false);
+        sketchClick(20 + radius, 20, false);
+        sketchReady();
+        var circle = sketchGeometry().entities().getFirst();
+        var rim = circle.at(0);
+        var center = circle.point(SketchGeometry.Part.CENTER);
+        key(KeyCode.D);
+        sketchClick(rim.x(), rim.y(), false);
+        sketchClick(center.x(), center.y(), false);
+        assertThat(fx(() -> ((FormulaField) node("#sketch-inline-dimension")).value()))
+                .isCloseTo(circle.value(2), within(.001));
+        key(KeyCode.ESCAPE);
+        key(KeyCode.ESCAPE);
+        key(KeyCode.D);
+        sketchClick(center.x(), center.y(), false);
+        sketchClick(rim.x(), rim.y(), false);
+        assertThat(fx(() -> ((FormulaField) node("#sketch-inline-dimension")).value()))
+                .isCloseTo(circle.value(2), within(.001));
+        text("sketch-inline-dimension", "5");
+        key(KeyCode.ENTER);
+        sketchReady();
+        var geometry = sketchGeometry();
+        assertThat(geometry.entity(circle.id()).value(2)).isCloseTo(5, within(.001));
+        assertThat(geometry.constraints().stream().filter(c -> c.type() == SketchGeometry.Type.RADIUS))
+                .singleElement()
+                .satisfies(c -> assertThat(c.refs()).containsExactly(circle.ref()));
+        key(KeyCode.ESCAPE);
+        fx(() -> {
+            Screenshot.save(
+                    stage.getScene(),
+                    Path.of(System.getProperty("voxelbrew.ui.artifacts"), "small-circle-radius-dimension.png"));
+            return null;
+        });
+        click("constraint-cancel");
     }
 
     @Test
@@ -4838,6 +5055,198 @@ class WorkbenchUiTest {
             return null;
         });
         Thread.sleep(150);
+    }
+
+    @Test
+    void extrusionOffersPlanarBodyFacesAndPicksTheClickedFace() throws Exception {
+        var plane = Feature.Plane.origin("XY");
+        var base = new Feature.Sketch("base", "base-profile", plane, new Feature.Rectangle(0, 0, 25, 20));
+        var solid = new Feature.Extrude("solid", new Feature.ProfileRef("base", "base-profile"), 12);
+        var profile = new Feature.Sketch("profile", "circle", plane, new Feature.Circle(10, 10, 4));
+        var input = directory.resolve("body plane.vxb");
+        DocumentWriter.save(new CadDocument("extrusion-face", List.of(base, solid, profile), 3), input, false);
+        fx(() -> workbench.controller().openOriginal(input)).get(20, TimeUnit.SECONDS);
+        ready();
+        fx(() -> {
+            ((Button) node("#history-2")).fire();
+            ((MenuButton) node("#operations-menu"))
+                    .getItems().stream()
+                            .filter(item -> "extrude".equals(item.getId()))
+                            .findFirst()
+                            .orElseThrow()
+                            .fire();
+            workbench.viewport().standardView("Top");
+            return null;
+        });
+        ready();
+        fx(() -> {
+            robot.mouseMove(workbench.viewport().modelToScreen(new Point3D(12, 12, 12)));
+            robot.mouseClick(MouseButton.PRIMARY);
+            return null;
+        });
+        ready();
+        fx(() -> {
+            assertThat(((ComboBox<?>) node("#extrude-start"))
+                            .getSelectionModel()
+                            .getSelectedIndex())
+                    .isEqualTo(2);
+            assertThat(((ComboBox<?>) node("#extrude-start-plane")).getItems())
+                    .hasSize(2)
+                    .allMatch(ExtrusionStart.BodyFace.class::isInstance);
+            var selected = (ExtrusionStart.BodyFace) ((ComboBox<?>) node("#extrude-start-plane")).getValue();
+            assertThat(selected.nz()).isCloseTo(1, within(1e-8));
+            ((Button) node("#commit-extrusion")).fire();
+            return null;
+        });
+        ready();
+        assertThat(BodyExtrusion.from(document().features().getLast()).start())
+                .isInstanceOf(ExtrusionStart.BodyFace.class);
+        assertThat(fx(() -> ((TreeView<?>) node("#model-tree"))
+                        .getRoot()
+                        .getChildren()
+                        .getFirst()
+                        .getChildren()
+                        .getLast()
+                        .getValue()
+                        .toString()))
+                .isEqualTo("4  Extrude");
+        assertThat(fx(() -> workbench
+                        .controller()
+                        .build()
+                        .bodies()
+                        .getLast()
+                        .bounds()
+                        .minZ()))
+                .isCloseTo(12, within(1e-6));
+    }
+
+    @Test
+    void extrusionJoinListsOnlyBodiesThatCanUnionWithItsCurrentOffset() throws Exception {
+        var plane = Feature.Plane.origin("XY");
+        var lower = new Feature.Sketch("lower-profile", "lower", plane, new Feature.Rectangle(0, 0, 10, 10));
+        var lowerBody = new Feature.Extrude("lower", new Feature.ProfileRef(lower.id(), lower.profileId()), 4);
+        var upper = new Feature.Sketch(
+                "upper-profile", "upper", new Feature.Plane("elevated", 12), new Feature.Rectangle(0, 0, 10, 10));
+        var upperBody = new Feature.Extrude("upper", new Feature.ProfileRef(upper.id(), upper.profileId()), 4);
+        var sketch = new Feature.Sketch("tool", "profile", plane, new Feature.Circle(5, 5, 4));
+        var input = directory.resolve("join targets.vxb");
+        DocumentWriter.save(
+                new CadDocument("join-targets", List.of(lower, lowerBody, upper, upperBody, sketch), 5), input, false);
+        fx(() -> workbench.controller().openOriginal(input)).get(20, TimeUnit.SECONDS);
+        ready();
+        fx(() -> {
+            ((Button) node("#history-4")).fire();
+            ((MenuButton) node("#operations-menu"))
+                    .getItems().stream()
+                            .filter(item -> "extrude".equals(item.getId()))
+                            .findFirst()
+                            .orElseThrow()
+                            .fire();
+            ((ComboBox<?>) node("#extrude-operation"))
+                    .getSelectionModel()
+                    .select(BodyExtrusion.Operation.JOIN.ordinal());
+            return null;
+        });
+        awaitExtrusionTargets("lower");
+        fx(() -> {
+            ((ComboBox<?>) node("#extrude-start")).getSelectionModel().select(1);
+            ((TextField) node("#extrude-start-offset")).setText("12");
+            return null;
+        });
+        awaitExtrusionTargets("upper");
+        fx(() -> {
+            ((Button) node("#commit-extrusion")).fire();
+            return null;
+        });
+        ready();
+        assertThat(BodyExtrusion.from(document().features().getLast()).target())
+                .isEqualTo(new Feature.BodyRef("upper", "body"));
+    }
+
+    @Test
+    void extrusionExplainsWhenThereIsNoOtherParallelPlane() throws Exception {
+        var profile = new Feature.Sketch("profile", "circle", Feature.Plane.origin("XY"), new Feature.Circle(0, 0, 4));
+        var input = directory.resolve("sketch only.vxb");
+        DocumentWriter.save(new CadDocument("extrusion-without-plane", List.of(profile), 1), input, false);
+        fx(() -> workbench.controller().openOriginal(input)).get(20, TimeUnit.SECONDS);
+        ready();
+        fx(() -> {
+            ((Button) node("#history-0")).fire();
+            ((MenuButton) node("#operations-menu"))
+                    .getItems().stream()
+                            .filter(item -> "extrude".equals(item.getId()))
+                            .findFirst()
+                            .orElseThrow()
+                            .fire();
+            var start = (ComboBox<?>) node("#extrude-start");
+            assertThat(start.getTooltip().getText()).contains("parallel");
+            start.getSelectionModel().select(2);
+            assertThat(start.getSelectionModel().getSelectedIndex()).isZero();
+            return null;
+        });
+    }
+
+    @Test
+    void extrusionStartsFromOffsetAndCanBeEditedToUseAReferencePlane() throws Exception {
+        var plane = new ConstructionFeature(
+                "datum",
+                dev.voxelbrew.api.model.construction.ConstructionTools.Tool.OFFSET_PLANE,
+                List.of(ConstructionFeature.Input.originPlane(2)),
+                24,
+                false);
+        var sketch = new Feature.Sketch(
+                "profile", "rectangle", Feature.Plane.origin("XY"), new Feature.Rectangle(0, 0, 10, 8));
+        Path input = directory.resolve("extrusion start.vxb");
+        DocumentWriter.save(new CadDocument("extrusion-start", List.of(plane, sketch), 2), input, false);
+        fx(() -> workbench.controller().openOriginal(input)).get(20, TimeUnit.SECONDS);
+        ready();
+        fx(() -> {
+            ((Button) node("#history-1")).fire();
+            ((MenuButton) node("#operations-menu"))
+                    .getItems().stream()
+                            .filter(item -> "extrude".equals(item.getId()))
+                            .findFirst()
+                            .orElseThrow()
+                            .fire();
+            ((ComboBox<?>) node("#extrude-start")).getSelectionModel().select(1);
+            ((TextField) node("#extrude-start-offset")).setText("1 cm");
+            return null;
+        });
+        ready();
+        fx(() -> {
+            Screenshot.save(
+                    stage.getScene(),
+                    Path.of(System.getProperty("voxelbrew.ui.artifacts"), "extrude-start-offset.png"));
+            return null;
+        });
+        fx(() -> {
+            var commit = (Button) node("#commit-extrusion");
+            assertThat(commit.isDisabled()).isFalse();
+            commit.fire();
+            return null;
+        });
+        ready();
+        assertThat(BodyExtrusion.from(document().features().getLast()).start())
+                .isEqualTo(new ExtrusionStart.Offset(10));
+
+        fx(() -> {
+            ((ComboBox<?>) node("#extrude-start")).getSelectionModel().select(2);
+            ((Button) node("#apply-extrude-start")).fire();
+            return null;
+        });
+        ready();
+        var saved = document();
+        assertThat(BodyExtrusion.from(saved.features().getLast()).start())
+                .isEqualTo(new ExtrusionStart.Plane(ExtrusionStart.Plane.Source.CONSTRUCTION, "datum"));
+        assertThat(saved.parameters().bindings()).isEmpty();
+        assertThat(fx(() -> workbench
+                        .controller()
+                        .build()
+                        .bodies()
+                        .getFirst()
+                        .bounds()
+                        .minZ()))
+                .isCloseTo(24, within(1e-6));
     }
 
     @Test
@@ -5256,6 +5665,154 @@ class WorkbenchUiTest {
     }
 
     @Test
+    void projectBodyShortcutCreatesFixedReferencesOnAnOriginPlane() throws Exception {
+        openPrepared("plate-5mm.vxb");
+        click("constrained-sketch");
+        click("choose-plane-xy");
+        sketchReady();
+
+        key(KeyCode.P);
+        sketchClick(30, 0, false);
+        sketchReady();
+        var projected = sketchGeometry();
+        assertThat(projected.entities()).hasSize(4).allMatch(SketchGeometry.Entity::construction);
+        assertThat(projected.boundary()).isEmpty();
+        click("sketch-undo");
+        sketchReady();
+        assertThat(sketchGeometry().entities()).isEmpty();
+        click("sketch-redo");
+        sketchReady();
+        assertThat(sketchGeometry()).isEqualTo(projected);
+        sketchDrag(30, 0, 30, 5, false);
+        sketchReady();
+        assertThat(sketchGeometry()).isEqualTo(projected);
+
+        click("sketch-tool-line");
+        sketchClick(15, 12, false);
+        sketchClick(45, 12, false);
+        sketchReady();
+        click("sketch-tool-select");
+        key(KeyCode.D);
+        sketchClick(30, 0, false);
+        sketchClick(30, 12, false);
+        text("sketch-inline-dimension", "18");
+        key(KeyCode.ENTER);
+        sketchReady();
+        var constrained = sketchGeometry();
+        assertThat(constrained.entities()).containsAll(projected.entities());
+        var line = constrained.entities().getLast();
+        assertThat(line.at(.5).y()).isCloseTo(18, within(.001));
+        assertThat(constrained.boundary()).containsExactly(line.id());
+        fx(() -> {
+            Screenshot.save(
+                    stage.getScene(), Path.of(System.getProperty("voxelbrew.ui.artifacts"), "body-projection.png"));
+            return null;
+        });
+
+        click("constraint-finish");
+        ready();
+        Path file = directory.resolve("projected body.vxb");
+        save(file);
+        open(file);
+        click("history-2");
+        click("edit-sketch-constraints");
+        sketchReady();
+        assertThat(sketchGeometry()).isEqualTo(constrained);
+        click("constraint-cancel");
+    }
+
+    @Test
+    void projectsAnotherSketchBeforeAnyBodyExists() throws Exception {
+        ready();
+        click("constrained-sketch");
+        click("choose-plane-xy");
+        sketchReady();
+        assertThat(fx(() -> node("#sketch-project").isDisabled())).isTrue();
+        sketchType(SketchTools.Tool.RECTANGLE_TWO_POINT);
+        sketchNumericPoint(10, 10);
+        sketchNumericPoint(50, 40);
+        click("constraint-finish");
+        ready();
+        click("constrained-sketch");
+        click("choose-plane-xy");
+        sketchReady();
+        sketchType(SketchTools.Tool.RECTANGLE_TWO_POINT);
+        sketchNumericPoint(60, 10);
+        sketchNumericPoint(100, 40);
+        click("constraint-finish");
+        ready();
+        assertThat(fx(() -> workbench.controller().build().bodies())).isEmpty();
+
+        click("constrained-sketch");
+        click("choose-plane-xy");
+        sketchReady();
+        fx(() -> {
+            var project = (Button) node("#sketch-project");
+            var caption = (javafx.scene.layout.HBox) project.getGraphic();
+            assertThat(project.getText()).isEqualTo("Project Geometry");
+            assertThat(caption.getChildren())
+                    .extracting(part -> ((javafx.scene.text.Text) part).getText())
+                    .containsExactly("", "P", "roject Geometry");
+            var key = (javafx.scene.text.Text) caption.getChildren().get(1);
+            assertThat(key.isUnderline()).isTrue();
+            project.setText("Rzutuj geometrię");
+            assertThat(caption.getChildren())
+                    .extracting(part -> ((javafx.scene.text.Text) part).getText())
+                    .containsExactly("Rzutuj geometrię (", "P", ")");
+            project.setText("Project Geometry");
+
+            var dimension = (Button) node("#sketch-dimension");
+            var dimensionCaption = (javafx.scene.layout.HBox) dimension.getGraphic();
+            assertThat(dimension.getText()).isEqualTo("Dimension");
+            assertThat(dimensionCaption.getChildren())
+                    .extracting(part -> ((javafx.scene.text.Text) part).getText())
+                    .containsExactly("", "D", "imension");
+            assertThat(((javafx.scene.text.Text) dimensionCaption.getChildren().get(1)).isUnderline())
+                    .isTrue();
+            dimension.setText("Wymiar");
+            assertThat(dimensionCaption.getChildren())
+                    .extracting(part -> ((javafx.scene.text.Text) part).getText())
+                    .containsExactly("Wymiar (", "D", ")");
+            dimension.setText("Dimension");
+            return null;
+        });
+        key(KeyCode.P);
+        key(KeyCode.ESCAPE);
+        assertThat(sketchGeometry().entities()).isEmpty();
+        click("sketch-project");
+        fx(() -> {
+            var editor = (SketchEditor) node("#sketch-editor");
+            robot.mouseMove(editor.modelToScreen(new SketchGeometry.Vec(100, 25)));
+            return null;
+        });
+        Thread.sleep(150);
+        assertThat(fx(() -> ((Label) node("#sketch-projection-hover")).getText()))
+                .startsWith("2.");
+        fx(() -> {
+            Screenshot.save(
+                    stage.getScene(), Path.of(System.getProperty("voxelbrew.ui.artifacts"), "projection-picker.png"));
+            return null;
+        });
+        sketchClick(100, 25, false);
+        sketchReady();
+        var projected = sketchGeometry();
+        assertThat(projected.entities()).hasSize(4).allMatch(SketchGeometry.Entity::construction);
+        assertThat(projected.boundary()).isEmpty();
+        assertThat(projected.entities()).allMatch(entity -> entity.at(0).x() >= 60 - 1e-6);
+        sketchDrag(80, 10, 80, 17, false);
+        sketchReady();
+        assertThat(sketchGeometry()).isEqualTo(projected);
+        fx(() -> {
+            Screenshot.save(
+                    stage.getScene(), Path.of(System.getProperty("voxelbrew.ui.artifacts"), "sketch-projection.png"));
+            return null;
+        });
+        click("constraint-finish");
+        ready();
+        assertThat(document().features()).hasSize(3);
+    }
+
+    @Test
     void cutsTwoSelectedBodiesInOneHistoryStep() throws Exception {
         var session = new ModelSession(CadDocument.empty());
         var plane = Feature.Plane.origin("XY");
@@ -5274,8 +5831,14 @@ class WorkbenchUiTest {
             if (!through) {
                 choice("extrude-operation", BodyExtrusion.Operation.CUT.ordinal());
                 text("extrude-distance", "2");
+                awaitExtrusionTargets("solid0", "solid1");
             }
             click("add-cut-target");
+            if (!through) {
+                var options = fx(() -> ((ComboBox<?>) node("#cut-target-2"))
+                        .getItems().stream().map(Feature.BodyRef.class::cast).toList());
+                assertThat(options).containsExactly(new Feature.BodyRef("solid1", "body"));
+            }
             if (through) {
                 fx(() -> {
                     Screenshot.save(
@@ -5788,6 +6351,75 @@ class WorkbenchUiTest {
     }
 
     @Test
+    void modelTreeEyesToggleSketchesAndBodiesIndependently() throws Exception {
+        createRenameBodies();
+        fx(() -> {
+            var tree = (TreeView<?>) node("#model-tree");
+            var bodies = tree.getRoot().getChildren().get(1);
+            var selected = bodies.getChildren().getLast();
+            int row = java.util.stream.IntStream.range(0, tree.getExpandedItemCount())
+                    .filter(index -> tree.getTreeItem(index) == selected)
+                    .findFirst()
+                    .orElseThrow();
+            tree.getSelectionModel().select(row);
+            tree.scrollTo(row - 2);
+            tree.layout();
+            var revision = workbench.controller().snapshot().revision();
+            var ids = workbench.controller().build().bodies().stream()
+                    .map(DocumentController.Body::id)
+                    .toList();
+            var viewportRoot = ((SubScene) node("#viewport-scene")).getRoot();
+            var sketchEye = (Button) node("#sketch-visibility-named-sketch0");
+            var sketchesEye = (Button) node("#sketch-visibility");
+            var bodiesEye = (Button) node("#body-visibility");
+            var firstBodyEye = tree.lookupAll(".model-visibility").stream()
+                    .filter(eye -> ("body-visibility-" + ids.getFirst()).equals(eye.getId()))
+                    .map(Button.class::cast)
+                    .findFirst()
+                    .orElseThrow();
+
+            sketchEye.fire();
+            assertThat(viewportRoot.lookup("#sketch-overlay-named-sketch0")).isNull();
+            assertThat(viewportRoot.lookup("#sketch-overlay-named-sketch1")).isNotNull();
+            assertThat(findBodyView(viewportRoot, "body-" + ids.getFirst()).isVisible())
+                    .isTrue();
+            assertThat(tree.getSelectionModel().getSelectedItem()).isSameAs(selected);
+            assertThat(sketchEye.getAccessibleText()).isEqualTo("Show named-sketch0");
+
+            firstBodyEye.fire();
+            assertThat(findBodyView(viewportRoot, "body-" + ids.getFirst()).isVisible())
+                    .isFalse();
+            assertThat(findBodyView(viewportRoot, "outline-" + ids.getFirst()).isVisible())
+                    .isFalse();
+            assertThat(findBodyView(viewportRoot, "body-" + ids.getLast()).isVisible())
+                    .isTrue();
+            Screenshot.save(
+                    tree.getScene(),
+                    Path.of(System.getProperty("voxelbrew.ui.artifacts"), "model-tree-visibility.png"));
+
+            sketchesEye.fire();
+            bodiesEye.fire();
+            assertThat(viewportRoot.lookup("#sketch-overlay-named-sketch1")).isNull();
+            for (var id : ids) {
+                assertThat(findBodyView(viewportRoot, "body-" + id).isVisible()).isFalse();
+                assertThat(findBodyView(viewportRoot, "outline-" + id).isVisible())
+                        .isFalse();
+            }
+            assertThat(tree.getSelectionModel().getSelectedItem()).isSameAs(selected);
+
+            bodiesEye.fire();
+            sketchesEye.fire();
+            assertThat(viewportRoot.lookup("#sketch-overlay-named-sketch0")).isNotNull();
+            assertThat(viewportRoot.lookup("#sketch-overlay-named-sketch1")).isNotNull();
+            for (var id : ids) {
+                assertThat(findBodyView(viewportRoot, "body-" + id).isVisible()).isTrue();
+            }
+            assertThat(workbench.controller().snapshot().revision()).isEqualTo(revision);
+            return null;
+        });
+    }
+
+    @Test
     void designerGridShowsSolidPositiveAndDashedNegativeAxes() throws Exception {
         ready();
         fx(() -> {
@@ -6159,10 +6791,13 @@ class WorkbenchUiTest {
             }
             assertThat(rows).isNotEmpty();
             for (var row : rows) {
-                assertThat(row.getGraphic())
-                        .as(row.getText())
-                        .isNotNull()
-                        .isSameAs(row.getTreeItem().getGraphic());
+                var icon = row.getTreeItem().getGraphic();
+                var graphic = row.getGraphic();
+                if (graphic instanceof HBox group) {
+                    assertThat(group.getChildren()).as(row.getText()).contains(icon);
+                } else {
+                    assertThat(graphic).as(row.getText()).isSameAs(icon);
+                }
             }
             Screenshot.save(
                     tree.getScene(), Path.of(System.getProperty("voxelbrew.ui.artifacts"), "model-tree-icons.png"));
@@ -6387,7 +7022,13 @@ class WorkbenchUiTest {
         var point = fx(() -> {
             stage.getScene().getRoot().applyCss();
             stage.getScene().getRoot().layout();
-            var cell = node("#model-tree").lookupAll(".tree-cell").stream()
+            var view = (TreeView<?>) node("#model-tree");
+            if (targetRow == view.getExpandedItemCount() - 1
+                    && view.lookup(".scroll-bar:vertical") instanceof ScrollBar scrollbar) {
+                scrollbar.setValue(scrollbar.getMax());
+                view.layout();
+            }
+            var cell = view.lookupAll(".tree-cell").stream()
                     .filter(n ->
                             n instanceof TreeCell<?> row && row.getIndex() == targetRow && label.equals(row.getText()))
                     .findFirst()
@@ -7349,6 +7990,7 @@ class WorkbenchUiTest {
                     "chamfer",
                     "shell",
                     "split-body",
+                    "join-bodies-command",
                     "body-rectangular",
                     "body-circular",
                     "body-mirror" -> "operations-menu";
@@ -7854,6 +8496,24 @@ class WorkbenchUiTest {
                 .isEqualTo(index);
     }
 
+    private void awaitExtrusionTargets(String... expectedFeatures) throws Exception {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+        while (System.nanoTime() < deadline) {
+            if (fx(() -> !node("#commit-extrusion").isDisabled())) {
+                var ids = fx(() -> ((ComboBox<?>) node("#extrude-target"))
+                        .getItems().stream()
+                                .map(item -> ((DocumentController.Body) item)
+                                        .output()
+                                        .featureId())
+                                .toList());
+                assertThat(ids).containsExactly(expectedFeatures);
+                return;
+            }
+            Thread.sleep(25);
+        }
+        fail("The extrusion preview did not offer " + Arrays.toString(expectedFeatures));
+    }
+
     private void ready() throws Exception {
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
         while (System.nanoTime() < deadline) {
@@ -8271,6 +8931,44 @@ class WorkbenchUiTest {
         assertThat(fx(() -> ((SketchEditor) node("#sketch-editor")).controller().busy()))
                 .isFalse();
         Thread.sleep(100);
+    }
+
+    private void fireOriginSnapControl(String id) throws Exception {
+        fx(() -> {
+            ((ButtonBase) node("#" + id)).fire();
+            return null;
+        });
+    }
+
+    private void dispatchSketchClick(double x, double y) throws Exception {
+        fx(() -> {
+            var editor = (SketchEditor) node("#sketch-editor");
+            var canvas = (javafx.scene.canvas.Canvas) node("#sketch-canvas");
+            var screen = editor.modelToScreen(new SketchGeometry.Vec(x, y));
+            var local = canvas.screenToLocal(screen);
+            canvas.fireEvent(new MouseEvent(
+                    canvas,
+                    canvas,
+                    MouseEvent.MOUSE_CLICKED,
+                    local.getX(),
+                    local.getY(),
+                    screen.getX(),
+                    screen.getY(),
+                    MouseButton.PRIMARY,
+                    1,
+                    false,
+                    false,
+                    false,
+                    false,
+                    false,
+                    false,
+                    false,
+                    false,
+                    false,
+                    true,
+                    new PickResult(canvas, new Point3D(local.getX(), local.getY(), 0), 0)));
+            return null;
+        });
     }
 
     private void sketchClick(double x, double y, boolean shift) throws Exception {
@@ -9652,6 +10350,61 @@ class WorkbenchUiTest {
     }
 
     @Test
+    void joinBodiesCombinesViewportAndListSelection() throws Exception {
+        var features = new java.util.ArrayList<Feature>();
+        for (int i = 0; i < 3; i++) {
+            String sketch = "join-sketch-" + i;
+            features.add(new Feature.Sketch(
+                    sketch, "rectangle", Feature.Plane.origin("XY"), new Feature.Rectangle(i * 8, 0, 10, 10)));
+            features.add(new Feature.Extrude("join-source-" + i, new Feature.ProfileRef(sketch, "rectangle"), 10));
+        }
+        Path input = directory.resolve("join bodies.vxb");
+        DocumentWriter.save(new CadDocument("join-test", features, features.size()), input, false);
+        fx(() -> workbench.controller().openOriginal(input)).get(20, TimeUnit.SECONDS);
+        ready();
+        fx(() -> {
+            workbench.viewport().standardView("Top");
+            return null;
+        });
+        click("join-bodies-command");
+        assertThat(fx(() -> node("#join-apply").isDisabled())).isTrue();
+        var viewportSelected = new CountDownLatch(1);
+        fx(() -> {
+            var list = (javafx.scene.layout.VBox) node("#join-bodies");
+            var first = (CheckBox) list.getChildren().getFirst();
+            first.selectedProperty().addListener((observable, previous, selected) -> {
+                if (selected) viewportSelected.countDown();
+            });
+            var point = workbench.viewport().modelToScreen(new Point3D(4, 5, 10));
+            assertThat(point).isNotNull();
+            robot.mouseMove(point);
+            robot.mouseClick(MouseButton.PRIMARY);
+            return null;
+        });
+        assertThat(viewportSelected.await(5, TimeUnit.SECONDS)).isTrue();
+        fx(() -> {
+            var list = (javafx.scene.layout.VBox) node("#join-bodies");
+            assertThat(node("#join-apply").isDisabled()).isTrue();
+            ((CheckBox) list.getChildren().get(1)).fire();
+            ((CheckBox) list.getChildren().get(2)).fire();
+            assertThat(node("#join-apply").isDisabled()).isFalse();
+            return null;
+        });
+        click("join-keep-originals");
+        fx(() -> {
+            Screenshot.save(stage.getScene(), Path.of(System.getProperty("voxelbrew.ui.artifacts"), "join-bodies.png"));
+            return null;
+        });
+        click("join-apply");
+        ready();
+        assertThat(fx(() -> workbench.controller().build().bodies())).hasSize(4);
+        var join =
+                dev.voxelbrew.engine.model.BodyJoin.from(document().features().getLast());
+        assertThat(join.bodies()).hasSize(3);
+        assertThat(join.keepOriginals()).isTrue();
+    }
+
+    @Test
     void extrudeCanJoinAndThenEditTheSameFeatureIntoABlindCut() throws Exception {
         openPrepared("plate-5mm.vxb");
         double original = volume();
@@ -9705,7 +10458,10 @@ class WorkbenchUiTest {
         choice("extrude-operation", 2);
         assertThat(fx(() -> ((FormulaField) workbench.lookup("#repair-output")).expressionType()))
                 .isEqualTo(FormulaField.ExpressionType.STRING);
-        text("repair-output", "=\"bo\"+\"dy\"");
+        fx(() -> {
+            ((FormulaField) node("#repair-output")).setText("=\"bo\"+\"dy\"");
+            return null;
+        });
         click("repair");
         ready();
         text("dimension-distance", "-2");
@@ -9874,6 +10630,113 @@ class WorkbenchUiTest {
             });
         }
         sketchReady();
+    }
+
+    @Test
+    void sketchDragsLineAndRectangleEdgesAndResizesCircleRim() throws Exception {
+        ready();
+        fireSketchButton("constrained-sketch");
+        fireSketchButton("choose-plane-xy");
+        sketchReady();
+        var geometry = Sketches.rectangle("box", 5, 28, 20, 16, false)
+                .add(Sketches.entity("edge", SketchGeometry.Kind.LINE, false, 5, 10, 25, 10))
+                .add(Sketches.entity("circle", SketchGeometry.Kind.CIRCLE, false, 45, 28, 8));
+        var width = SketchConstraints.positionLabel(
+                SketchConstraints.create(
+                        geometry,
+                        "edge-length",
+                        SketchGeometry.Type.LENGTH,
+                        List.of(geometry.entity("edge").ref()),
+                        20),
+                new SketchGeometry.Vec(15, 3));
+        var dimensioned = geometry.add(width);
+        fx(() -> {
+            ((SketchEditor) node("#sketch-editor")).controller().edit(dimensioned);
+            return null;
+        });
+        sketchReady();
+        fireSketchButton("sketch-fit");
+        dispatchSketchDrag(15, 10, 21, 15, false);
+        assertThat(sketchGeometry().entity("edge").at(0).distance(new SketchGeometry.Vec(11, 15)))
+                .isLessThan(0.6);
+        assertThat(sketchGeometry().entity("edge").at(1).distance(new SketchGeometry.Vec(31, 15)))
+                .isLessThan(0.6);
+        var movedWidth = sketchGeometry().constraints().stream()
+                .filter(c -> c.id().equals(width.id()))
+                .findFirst()
+                .orElseThrow();
+        assertThat(SketchConstraints.labelPosition(movedWidth).orElseThrow().distance(new SketchGeometry.Vec(21, 8)))
+                .isLessThan(0.6);
+        dispatchSketchDrag(15, 44, 21, 49, false);
+        assertThat(sketchGeometry().entity("box-bottom").at(0).distance(new SketchGeometry.Vec(11, 33)))
+                .isLessThan(0.6);
+        var beforeCircleDrag = sketchGeometry();
+        dispatchSketchDrag(53, 28, 58, 28, true);
+        assertThat(sketchGeometry()).isEqualTo(beforeCircleDrag);
+        dispatchSketchDrag(53, 28, 58, 28, false);
+        var circle = sketchGeometry().entity("circle");
+        assertThat(circle.point(SketchGeometry.Part.CENTER)).isEqualTo(new SketchGeometry.Vec(45, 28));
+        assertThat(circle.value(2)).isCloseTo(13, within(0.6));
+        fx(() -> {
+            Screenshot.save(
+                    stage.getScene(), Path.of(System.getProperty("voxelbrew.ui.artifacts"), "sketch-curve-drag.png"));
+            return null;
+        });
+        fireSketchButton("sketch-undo");
+        sketchReady();
+        assertThat(sketchGeometry()).isEqualTo(beforeCircleDrag);
+        fireSketchButton("constraint-cancel");
+    }
+
+    private void fireSketchButton(String id) throws Exception {
+        fx(() -> {
+            ((ButtonBase) node("#" + id)).fire();
+            return null;
+        });
+    }
+
+    private void dispatchSketchDrag(double x, double y, double toX, double toY, boolean cancel) throws Exception {
+        fx(() -> {
+            var editor = (SketchEditor) node("#sketch-editor");
+            var canvas = (javafx.scene.canvas.Canvas) node("#sketch-canvas");
+            var start = editor.modelToScreen(new SketchGeometry.Vec(x, y));
+            var end = editor.modelToScreen(new SketchGeometry.Vec(toX, toY));
+            dispatchSketchMouse(canvas, start, MouseEvent.MOUSE_PRESSED);
+            dispatchSketchMouse(canvas, end, MouseEvent.MOUSE_DRAGGED);
+            if (cancel) {
+                canvas.fireEvent(
+                        new KeyEvent(KeyEvent.KEY_PRESSED, "", "", KeyCode.ESCAPE, false, false, false, false));
+            }
+            dispatchSketchMouse(canvas, end, MouseEvent.MOUSE_RELEASED);
+            return null;
+        });
+        sketchReady();
+    }
+
+    private void dispatchSketchMouse(
+            javafx.scene.canvas.Canvas canvas, Point2D screen, javafx.event.EventType<MouseEvent> type) {
+        var local = canvas.screenToLocal(screen);
+        canvas.fireEvent(new MouseEvent(
+                canvas,
+                canvas,
+                type,
+                local.getX(),
+                local.getY(),
+                screen.getX(),
+                screen.getY(),
+                MouseButton.PRIMARY,
+                1,
+                false,
+                false,
+                false,
+                false,
+                type != MouseEvent.MOUSE_RELEASED,
+                false,
+                false,
+                false,
+                false,
+                false,
+                new PickResult(canvas, new Point3D(local.getX(), local.getY(), 0), 0)));
     }
 
     @Test

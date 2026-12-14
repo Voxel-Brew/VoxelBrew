@@ -212,6 +212,111 @@ class SketchControllerTest {
     }
 
     @Test
+    void draggingRectangleEdgeMovesTheJoinedEdgesAndCommitsOnce() throws Exception {
+        var queue = new ConcurrentLinkedQueue<Runnable>();
+        var original = Sketches.rectangle("r", 0, 0, 60, 40, false);
+        var edge = original.entity("r-bottom").ref();
+        var start = new Vec(20, 0);
+        var destination = new Vec(27, 8);
+        try (var controller = new SketchController(original, queue::add)) {
+            await(controller, queue);
+            controller.drag(edge, start, destination, false);
+            await(controller, queue);
+            assertThat(controller.displayed().entity("r-top").at(0)).isEqualTo(new Vec(67, 48));
+            assertThat(controller.definition()).isEqualTo(original);
+            controller.cancelDrag();
+            await(controller, queue);
+            assertThat(controller.displayed()).isEqualTo(original);
+            assertThat(controller.canUndo()).isFalse();
+
+            controller.drag(edge, start, destination, true);
+            await(controller, queue);
+            assertThat(controller.definition().entity("r-bottom").at(0)).isEqualTo(new Vec(7, 8));
+            assertThat(controller.definition().constraints()).isEqualTo(original.constraints());
+            controller.undo();
+            await(controller, queue);
+            assertThat(controller.definition()).isEqualTo(original);
+            assertThat(controller.canUndo()).isFalse();
+        }
+    }
+
+    @Test
+    void draggingCircleRimChangesOnlyTheFreeRadius() throws Exception {
+        var queue = new ConcurrentLinkedQueue<Runnable>();
+        var circle = Sketches.entity("circle", Kind.CIRCLE, false, 2, 3, 5);
+        var original = new SketchGeometry(List.of(circle), List.of(), List.of(circle.id()));
+        original = original.add(
+                SketchConstraints.create(original, "center", Type.FIX, List.of(circle.ref(Part.CENTER)), 0));
+        var start = new Vec(7.5, 3);
+        var destination = new Vec(10.5, 3);
+        try (var controller = new SketchController(original, queue::add)) {
+            await(controller, queue);
+            controller.drag(circle.ref(), start, destination, true);
+            await(controller, queue);
+            assertThat(controller.definition().entity(circle.id()).values()).containsExactly(2.0, 3.0, 8.0);
+            assertThat(controller.definition().constraints()).isEqualTo(original.constraints());
+        }
+
+        var dimensioned =
+                original.add(SketchConstraints.create(original, "diameter", Type.DIAMETER, List.of(circle.ref()), 10));
+        try (var controller = new SketchController(dimensioned, queue::add)) {
+            await(controller, queue);
+            controller.drag(circle.ref(), start, destination, true);
+            await(controller, queue);
+            assertThat(controller.definition()).isEqualTo(dimensioned);
+            assertThat(controller.canUndo()).isFalse();
+        }
+    }
+
+    @Test
+    void draggingFullyConstrainedRectangleEdgeLeavesNoUndoEntry() throws Exception {
+        var queue = new ConcurrentLinkedQueue<Runnable>();
+        var original = Sketches.rectangle("r", 0, 0, 60, 40, true);
+        try (var controller = new SketchController(original, queue::add)) {
+            await(controller, queue);
+            controller.drag(original.entity("r-bottom").ref(), new Vec(20, 0), new Vec(27, 8), true);
+            await(controller, queue);
+            assertThat(controller.definition()).isEqualTo(original);
+            assertThat(controller.canUndo()).isFalse();
+        }
+    }
+
+    @Test
+    void placedDimensionsFollowTheSolvedMotionDuringPreviewAndUndoWithTheGeometry() throws Exception {
+        var queue = new ConcurrentLinkedQueue<Runnable>();
+        var original = Sketches.rectangle("r", 0, 0, 60, 40, false);
+        var edge = original.entity("r-bottom").ref();
+        var label = new Vec(20, -12);
+        var length = SketchConstraints.positionLabel(
+                SketchConstraints.create(original, "width", Type.LENGTH, List.of(edge), 60), label);
+        original = original.add(length);
+        var start = new Vec(20, 0);
+        var destination = new Vec(27, 8);
+        var movedLabel = new Vec(27, -4);
+
+        try (var controller = new SketchController(original, queue::add)) {
+            await(controller, queue);
+            controller.drag(edge, start, destination, false);
+            await(controller, queue);
+            assertThat(controller.displayed().constraints())
+                    .contains(SketchConstraints.positionLabel(length, movedLabel));
+            assertThat(controller.definition().constraints()).contains(length);
+            controller.cancelDrag();
+            await(controller, queue);
+            assertThat(controller.displayed()).isEqualTo(original);
+
+            controller.drag(edge, start, destination, true);
+            await(controller, queue);
+            assertThat(controller.definition().constraints())
+                    .contains(SketchConstraints.positionLabel(length, movedLabel));
+            controller.undo();
+            await(controller, queue);
+            assertThat(controller.definition()).isEqualTo(original);
+            assertThat(controller.canUndo()).isFalse();
+        }
+    }
+
+    @Test
     void fixedPointDragDoesNotChangeHistoryOrLeaveAFailedDraft() throws Exception {
         var queue = new ConcurrentLinkedQueue<Runnable>();
         var original = Sketches.rectangle("r", 0, 0, 60, 40, true);

@@ -83,6 +83,8 @@ final class NativeKernel {
 
     static native long combine(long body, long[] tools, boolean subtract);
 
+    static native long join(long body, long[] tools);
+
     static native long[] split(long body, double nx, double ny, double nz, double offset);
 
     static native long edgeFinish(long body, boolean fillet, double size, int[] edges);

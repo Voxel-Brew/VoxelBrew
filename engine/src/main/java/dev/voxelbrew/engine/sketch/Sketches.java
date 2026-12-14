@@ -5,10 +5,17 @@ import static dev.voxelbrew.api.model.sketch.SketchGeometry.*;
 import dev.voxelbrew.api.model.Feature;
 import dev.voxelbrew.api.model.sketch.SketchGeometry;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 /** Shared construction and editing operations; frontends never implement constraint equations. */
 public final class Sketches {
+    public static boolean projected(String id) {
+        return FaceProjection.reference(id) || BodyProjection.reference(id) || SketchProjection.reference(id);
+    }
+
     public static Entity entity(String id, Kind kind, boolean construction, double... values) {
         return new Entity(id, kind, java.util.Arrays.stream(values).boxed().toList(), construction);
     }
@@ -124,6 +131,7 @@ public final class Sketches {
     }
 
     public static SketchSolver.Result reshape(SketchGeometry g, Entity entity) {
+        if (projected(entity.id())) return SketchSolver.solve(g);
         var input = g.replace(entity);
         var target =
                 SketchConstraints.create(input, temporaryId(g, "reshape-target"), Type.FIX, List.of(entity.ref()), 0);
@@ -136,6 +144,7 @@ public final class Sketches {
     }
 
     public static SketchSolver.Result drag(SketchGeometry g, Ref point, Vec destination) {
+        if (projected(point.entityId())) return SketchSolver.solve(g);
         var target = new Constraint(
                 temporaryId(g, "drag-target"), Type.FIX, List.of(point), List.of(destination.x(), destination.y()));
         var result = SketchSolver.solve(g.add(target));
@@ -144,6 +153,74 @@ public final class Sketches {
                 result.degreesOfFreedom(),
                 result.redundantEquations(),
                 result.problems());
+    }
+
+    /** Drags a line with its joined lines, or changes a circle's radius around its current center. */
+    public static SketchSolver.Result dragCurve(SketchGeometry g, String id, Vec start, Vec destination) {
+        if (projected(id)) return SketchSolver.solve(g);
+        var entity = g.entity(id);
+        if (entity.kind() == Kind.CIRCLE) {
+            var center = entity.point(Part.CENTER);
+            double change = center.distance(destination) - center.distance(start);
+            double radius = Math.max(1e-6, entity.value(2) + change);
+            if (Math.abs(radius - entity.value(2)) <= 1e-8) return SketchSolver.solve(g);
+            var resized = reshape(g, entity.withValues(List.of(center.x(), center.y(), radius)));
+            return SketchSolver.solve(resized.solved() ? resized.geometry() : g);
+        }
+        if (entity.kind() != Kind.LINE) throw new IllegalArgumentException("Expected a line or circle");
+        var delta = destination.minus(start);
+        if (delta.length() <= 1e-8) return SketchSolver.solve(g);
+        // Move coincident line endpoints together before solving to preserve a free profile's shape.
+        var joined = joinedLines(g, id);
+        var moved = g.withEntities(g.entities().stream()
+                .map(e -> joined.contains(e.id()) ? translateLine(e, delta) : e)
+                .toList());
+        var result = SketchSolver.solve(moved);
+        var line = result.geometry().entity(id);
+        if (result.solved()
+                && (line.at(0).distance(entity.at(0)) > 1e-7 || line.at(1).distance(entity.at(1)) > 1e-7)) {
+            return result;
+        }
+        return SketchSolver.solve(g);
+    }
+
+    private static Set<String> joinedLines(SketchGeometry g, String id) {
+        var movable = g.entities().stream()
+                .filter(entity -> entity.kind() == Kind.LINE && !projected(entity.id()))
+                .map(Entity::id)
+                .collect(java.util.stream.Collectors.toCollection(HashSet::new));
+        for (var constraint : g.constraints()) {
+            if (SketchCopies.linked(constraint)) {
+                movable.remove(constraint.refs().get(1).entityId());
+            }
+        }
+        var joined = new HashSet<String>();
+        if (!movable.contains(id)) return joined;
+        var neighbors = new HashMap<String, List<String>>();
+        for (var constraint : g.constraints()) {
+            if (constraint.type() != Type.COINCIDENT) continue;
+            var a = constraint.refs().getFirst();
+            var b = constraint.refs().getLast();
+            if (a.part() == Part.OBJECT || b.part() == Part.OBJECT) continue;
+            if (!movable.contains(a.entityId()) || !movable.contains(b.entityId())) continue;
+            neighbors.computeIfAbsent(a.entityId(), key -> new ArrayList<>()).add(b.entityId());
+            neighbors.computeIfAbsent(b.entityId(), key -> new ArrayList<>()).add(a.entityId());
+        }
+        var pending = new ArrayList<String>();
+        pending.add(id);
+        joined.add(id);
+        for (int i = 0; i < pending.size(); i++) {
+            for (var neighbor : neighbors.getOrDefault(pending.get(i), List.of())) {
+                if (joined.add(neighbor)) pending.add(neighbor);
+            }
+        }
+        return joined;
+    }
+
+    private static Entity translateLine(Entity line, Vec delta) {
+        var start = line.point(Part.START).plus(delta);
+        var end = line.point(Part.END).plus(delta);
+        return line.withValues(List.of(start.x(), start.y(), end.x(), end.y()));
     }
 
     private static String temporaryId(SketchGeometry g, String prefix) {

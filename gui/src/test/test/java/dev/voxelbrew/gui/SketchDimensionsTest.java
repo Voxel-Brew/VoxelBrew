@@ -3,6 +3,7 @@ package dev.voxelbrew.gui;
 import static dev.voxelbrew.api.model.sketch.SketchGeometry.*;
 import static org.assertj.core.api.Assertions.*;
 
+import dev.voxelbrew.api.model.parameters.ParameterSet;
 import dev.voxelbrew.api.model.sketch.SketchGeometry;
 import java.util.List;
 import org.junit.jupiter.api.Test;
@@ -32,24 +33,36 @@ class SketchDimensionsTest {
     void keyboardSizesCreateEditableConstraintsOnlyForEnteredFields() {
         var g = dev.voxelbrew.engine.sketch.Sketches.rectangle("r", 0, 0, 20, 8, false);
         for (var shape : List.of(SketchSizeEntry.Shape.RECTANGLE, SketchSizeEntry.Shape.CENTER_RECTANGLE)) {
-            var sized = new SketchSizeEntry.Dimensions(shape, 20., 8.).apply(g, "r");
-            assertThat(sized.constraints().stream()
-                            .filter(c -> c.type().dimension())
-                            .map(c -> c.values().getFirst()))
-                    .containsExactly(20., 8.);
+            var sizes = new SketchSizeEntry.Dimensions(
+                    shape, new SketchSizeEntry.Size(20, "=10 * 2"), new SketchSizeEntry.Size(8, "8"));
+            var constraints = sizes.apply(g, "r").constraints().stream()
+                    .filter(c -> c.type().dimension())
+                    .toList();
+            assertThat(constraints).extracting(c -> c.values().getFirst()).containsExactly(20., 8.);
+            var parameters = sizes.bind(ParameterSet.empty(), "sketch", "r");
+            assertThat(parameters.binding(new ParameterSet.Target(
+                            "sketch", "constraint:" + constraints.getFirst().id())))
+                    .isEqualTo("=10 * 2");
+            assertThat(parameters.binding(new ParameterSet.Target(
+                            "sketch", "constraint:" + constraints.getLast().id())))
+                    .isEmpty();
         }
         var line = new Entity("line", Kind.LINE, List.of(0., 0., -3., 4.), false);
         var circle = new Entity("circle", Kind.CIRCLE, List.of(1., 2., 6.), false);
         var curves = new SketchGeometry(List.of(line, circle), List.of(), List.of());
-        var length = new SketchSizeEntry.Dimensions(SketchSizeEntry.Shape.LINE, 5., null).apply(curves, "line");
+        var length = new SketchSizeEntry.Dimensions(SketchSizeEntry.Shape.LINE, new SketchSizeEntry.Size(5, "5"), null)
+                .apply(curves, "line");
         assertThat(length.constraints())
                 .singleElement()
                 .satisfies(c -> assertThat(c.values()).containsExactly(5.));
-        var angle = new SketchSizeEntry.Dimensions(SketchSizeEntry.Shape.LINE, null, 45.).apply(curves, "line");
+        var angle = new SketchSizeEntry.Dimensions(SketchSizeEntry.Shape.LINE, null, new SketchSizeEntry.Size(45, "45"))
+                .apply(curves, "line");
         assertThat(angle.constraints())
                 .singleElement()
                 .satisfies(c -> assertThat(c.type()).isEqualTo(Type.ANGLE));
-        var radius = new SketchSizeEntry.Dimensions(SketchSizeEntry.Shape.CIRCLE, 6., null).apply(curves, "circle");
+        var radius = new SketchSizeEntry.Dimensions(
+                        SketchSizeEntry.Shape.CIRCLE, new SketchSizeEntry.Size(6, "6"), null)
+                .apply(curves, "circle");
         assertThat(radius.constraints())
                 .singleElement()
                 .satisfies(c -> assertThat(c.values()).containsExactly(6.));
@@ -129,6 +142,23 @@ class SketchDimensionsTest {
         assertThat(solved.solved()).as(solved.problems().toString()).isTrue();
         assertThat(solved.geometry().entity("circle").value(2))
                 .isCloseTo(12, org.assertj.core.data.Offset.offset(1e-6));
+    }
+
+    @Test
+    void measuresRadiusFromTheCenterAndRimOfTheSameCircleInEitherOrder() {
+        var circle = new Entity("circle", Kind.CIRCLE, List.of(10., 10., 3.), false);
+        var other = new Entity("other", Kind.CIRCLE, List.of(20., 10., 2.), false);
+        var g = new SketchGeometry(List.of(circle, other), List.of(), List.of());
+        var position = new Vec(20, 20);
+        var refs = List.of(circle.ref(), circle.ref(Part.CENTER));
+        for (var order : List.of(refs, refs.reversed())) {
+            assertThat(SketchDimensions.measure(g, order, position))
+                    .isEqualTo(new SketchDimensions.Measurement(Type.RADIUS, 3));
+            assertThat(SketchDimensions.drivingReferences(g, order, Type.RADIUS))
+                    .containsExactly(circle.ref());
+        }
+        assertThatThrownBy(() -> SketchDimensions.measure(g, List.of(circle.ref(), other.ref(Part.CENTER)), position))
+                .isInstanceOf(IllegalArgumentException.class);
     }
 
     @Test

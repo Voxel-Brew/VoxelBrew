@@ -77,7 +77,7 @@ class PrintOrientationTest {
     void automaticOrientationReducesFootprintAndPreservesVertexHeights() {
         var mesh = box();
         var source = new BodyInstance(
-                "instance", "body", Transform.translation(20, 30, 7).compose(Transform.rotation(43, 0, 30)));
+                "instance", "body", Transform.translation(20, 30, 7).compose(Transform.rotation(0, 0, 30)));
         var before = MeshGeometry.bounds(MeshGeometry.transform(mesh, source.transform()));
         var result = PrintOrientation.autoOrient(mesh, source.transform());
         var after = MeshGeometry.bounds(MeshGeometry.transform(mesh, result));
@@ -93,6 +93,21 @@ class PrintOrientationTest {
                 .isCloseTo((before.minX() + before.maxX()) / 2, org.assertj.core.data.Offset.offset(1e-8));
         assertThat((after.minY() + after.maxY()) / 2)
                 .isCloseTo((before.minY() + before.maxY()) / 2, org.assertj.core.data.Offset.offset(1e-8));
+    }
+
+    @Test
+    void automaticOrientationPutsTheBroadFaceDownFromAnArbitrarilyTiltedPose() {
+        var mesh = box();
+        var current = Transform.translation(20, 30, 7).compose(Transform.rotation(77, 12, 31));
+        var before = MeshGeometry.bounds(MeshGeometry.transform(mesh, current));
+        var result = PrintOrientation.autoOrient(mesh, current);
+        var after = MeshGeometry.bounds(MeshGeometry.transform(mesh, result));
+        var tolerance = org.assertj.core.data.Offset.offset(1e-8);
+        assertThat(after.maxZ() - after.minZ()).isCloseTo(8, tolerance);
+        assertThat(after.minZ()).isCloseTo(before.minZ(), tolerance);
+        assertThat(after.minX() + after.maxX()).isCloseTo(before.minX() + before.maxX(), tolerance);
+        assertThat(after.minY() + after.maxY()).isCloseTo(before.minY() + before.maxY(), tolerance);
+        assertThat(PrintOrientation.autoOrient(mesh, result)).isSameAs(result);
     }
 
     @Test

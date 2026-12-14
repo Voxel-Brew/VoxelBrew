@@ -5665,6 +5665,99 @@ class WorkbenchUiTest {
     }
 
     @Test
+    void projectBodyShortcutCreatesFixedReferencesOnAnOriginPlane() throws Exception {
+        openPrepared("plate-5mm.vxb");
+        click("constrained-sketch");
+        click("choose-plane-xy");
+        sketchReady();
+
+        key(KeyCode.P);
+        click("sketch-projection-apply");
+        sketchReady();
+        var projected = sketchGeometry();
+        assertThat(projected.entities()).hasSize(4).allMatch(SketchGeometry.Entity::construction);
+        assertThat(projected.boundary()).isEmpty();
+        click("sketch-undo");
+        sketchReady();
+        assertThat(sketchGeometry().entities()).isEmpty();
+        click("sketch-redo");
+        sketchReady();
+        assertThat(sketchGeometry()).isEqualTo(projected);
+        sketchDrag(30, 0, 30, 5, false);
+        sketchReady();
+        assertThat(sketchGeometry()).isEqualTo(projected);
+
+        click("sketch-tool-line");
+        sketchClick(15, 12, false);
+        sketchClick(45, 12, false);
+        sketchReady();
+        click("sketch-tool-select");
+        key(KeyCode.D);
+        sketchClick(30, 0, false);
+        sketchClick(30, 12, false);
+        text("sketch-inline-dimension", "18");
+        key(KeyCode.ENTER);
+        sketchReady();
+        var constrained = sketchGeometry();
+        assertThat(constrained.entities()).containsAll(projected.entities());
+        var line = constrained.entities().getLast();
+        assertThat(line.at(.5).y()).isCloseTo(18, within(.001));
+        assertThat(constrained.boundary()).containsExactly(line.id());
+        fx(() -> {
+            Screenshot.save(
+                    stage.getScene(), Path.of(System.getProperty("voxelbrew.ui.artifacts"), "body-projection.png"));
+            return null;
+        });
+
+        click("constraint-finish");
+        ready();
+        Path file = directory.resolve("projected body.vxb");
+        save(file);
+        open(file);
+        click("history-2");
+        click("edit-sketch-constraints");
+        sketchReady();
+        assertThat(sketchGeometry()).isEqualTo(constrained);
+        click("constraint-cancel");
+    }
+
+    @Test
+    void projectsAnotherSketchBeforeAnyBodyExists() throws Exception {
+        ready();
+        click("constrained-sketch");
+        click("choose-plane-xy");
+        sketchReady();
+        assertThat(fx(() -> node("#sketch-project").isDisabled())).isTrue();
+        sketchType(SketchTools.Tool.RECTANGLE_TWO_POINT);
+        sketchNumericPoint(10, 10);
+        sketchNumericPoint(50, 40);
+        click("constraint-finish");
+        ready();
+        assertThat(fx(() -> workbench.controller().build().bodies())).isEmpty();
+
+        click("constrained-sketch");
+        click("choose-plane-xy");
+        sketchReady();
+        key(KeyCode.P);
+        click("sketch-projection-apply");
+        sketchReady();
+        var projected = sketchGeometry();
+        assertThat(projected.entities()).hasSize(4).allMatch(SketchGeometry.Entity::construction);
+        assertThat(projected.boundary()).isEmpty();
+        sketchDrag(30, 10, 30, 17, false);
+        sketchReady();
+        assertThat(sketchGeometry()).isEqualTo(projected);
+        fx(() -> {
+            Screenshot.save(
+                    stage.getScene(), Path.of(System.getProperty("voxelbrew.ui.artifacts"), "sketch-projection.png"));
+            return null;
+        });
+        click("constraint-finish");
+        ready();
+        assertThat(document().features()).hasSize(2);
+    }
+
+    @Test
     void cutsTwoSelectedBodiesInOneHistoryStep() throws Exception {
         var session = new ModelSession(CadDocument.empty());
         var plane = Feature.Plane.origin("XY");

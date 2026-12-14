@@ -12,6 +12,10 @@ import java.util.Set;
 
 /** Shared construction and editing operations; frontends never implement constraint equations. */
 public final class Sketches {
+    public static boolean projected(String id) {
+        return FaceProjection.reference(id) || BodyProjection.reference(id) || SketchProjection.reference(id);
+    }
+
     public static Entity entity(String id, Kind kind, boolean construction, double... values) {
         return new Entity(id, kind, java.util.Arrays.stream(values).boxed().toList(), construction);
     }
@@ -127,6 +131,7 @@ public final class Sketches {
     }
 
     public static SketchSolver.Result reshape(SketchGeometry g, Entity entity) {
+        if (projected(entity.id())) return SketchSolver.solve(g);
         var input = g.replace(entity);
         var target =
                 SketchConstraints.create(input, temporaryId(g, "reshape-target"), Type.FIX, List.of(entity.ref()), 0);
@@ -139,6 +144,7 @@ public final class Sketches {
     }
 
     public static SketchSolver.Result drag(SketchGeometry g, Ref point, Vec destination) {
+        if (projected(point.entityId())) return SketchSolver.solve(g);
         var target = new Constraint(
                 temporaryId(g, "drag-target"), Type.FIX, List.of(point), List.of(destination.x(), destination.y()));
         var result = SketchSolver.solve(g.add(target));
@@ -151,6 +157,7 @@ public final class Sketches {
 
     /** Drags a line with its joined lines, or changes a circle's radius around its current center. */
     public static SketchSolver.Result dragCurve(SketchGeometry g, String id, Vec start, Vec destination) {
+        if (projected(id)) return SketchSolver.solve(g);
         var entity = g.entity(id);
         if (entity.kind() == Kind.CIRCLE) {
             var center = entity.point(Part.CENTER);
@@ -179,7 +186,7 @@ public final class Sketches {
 
     private static Set<String> joinedLines(SketchGeometry g, String id) {
         var movable = g.entities().stream()
-                .filter(entity -> entity.kind() == Kind.LINE && !FaceProjection.reference(entity.id()))
+                .filter(entity -> entity.kind() == Kind.LINE && !projected(entity.id()))
                 .map(Entity::id)
                 .collect(java.util.stream.Collectors.toCollection(HashSet::new));
         for (var constraint : g.constraints()) {

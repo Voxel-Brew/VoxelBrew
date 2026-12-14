@@ -5760,6 +5760,20 @@ class WorkbenchUiTest {
                     .extracting(part -> ((javafx.scene.text.Text) part).getText())
                     .containsExactly("Rzutuj geometrię (", "P", ")");
             project.setText("Project Geometry");
+
+            var dimension = (Button) node("#sketch-dimension");
+            var dimensionCaption = (javafx.scene.layout.HBox) dimension.getGraphic();
+            assertThat(dimension.getText()).isEqualTo("Dimension");
+            assertThat(dimensionCaption.getChildren())
+                    .extracting(part -> ((javafx.scene.text.Text) part).getText())
+                    .containsExactly("", "D", "imension");
+            assertThat(((javafx.scene.text.Text) dimensionCaption.getChildren().get(1)).isUnderline())
+                    .isTrue();
+            dimension.setText("Wymiar");
+            assertThat(dimensionCaption.getChildren())
+                    .extracting(part -> ((javafx.scene.text.Text) part).getText())
+                    .containsExactly("Wymiar (", "D", ")");
+            dimension.setText("Dimension");
             return null;
         });
         key(KeyCode.P);

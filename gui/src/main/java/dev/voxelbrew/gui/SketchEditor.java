@@ -2793,12 +2793,13 @@ final class SketchEditor extends BorderPane implements AutoCloseable {
     }
 
     private void pressCanvas(MouseEvent e) {
-        if (projectionPreview != null && e.getButton() == MouseButton.PRIMARY) {
+        boolean primary = e.getButton() == MouseButton.PRIMARY;
+        if (projectionPreview != null && primary) {
             canvas.requestFocus();
             moving = false;
             return;
         }
-        if (dimensionEntry != null && e.getButton() == MouseButton.PRIMARY) return;
+        if (dimensionEntry != null && primary) return;
         canvas.requestFocus();
         lastX = pressX = e.getX();
         lastY = pressY = e.getY();
@@ -2806,65 +2807,73 @@ final class SketchEditor extends BorderPane implements AutoCloseable {
         panning = e.getButton() == MouseButton.SECONDARY;
         boxCandidate = boxSelecting = false;
         boxAdditive = e.isControlDown() || e.isShiftDown();
-        if (e.getButton() == MouseButton.PRIMARY && tool == Draw.SELECT && activeConstraint == null) {
-            var geometry = controller.displayed();
-            var text = selectedTextAnchor(geometry);
-            if (text != null && !boxAdditive) {
-                var anchor = displayPoint(geometry, text, text.ref(Part.POINT));
-                double distance = Math.hypot(e.getX() - px(anchor), e.getY() - py(anchor));
-                if (Math.abs(distance - TEXT_ROTATION_RADIUS) <= 6) {
-                    if (!rotationLocked(text)) {
-                        rotatingText = text;
-                        rotationAngle = text.value(3);
-                    }
-                    moving = true;
-                    e.consume();
-                    return;
-                }
-            }
-            draggedDimension = hitDimension(e.getX(), e.getY());
-            if (draggedDimension != null) {
-                dragLabelPosition = null;
-                constraints.getSelectionModel().select(draggedDimension.constraint());
-                e.consume();
-                return;
-            }
+        if (primary && tool == Draw.SELECT && activeConstraint == null && startSelectionHandle(e)) {
+            e.consume();
+            return;
         }
-        if (e.getButton() == MouseButton.PRIMARY && activeConstraint == null && !dimensionTool) prepareGeometryDrag(e);
+        if (primary && activeConstraint == null && !dimensionTool) prepareGeometryDrag(e);
         e.consume();
     }
 
+    private boolean startSelectionHandle(MouseEvent e) {
+        var geometry = controller.displayed();
+        var text = selectedTextAnchor(geometry);
+        if (text != null && !boxAdditive) {
+            var anchor = displayPoint(geometry, text, text.ref(Part.POINT));
+            double distance = Math.hypot(e.getX() - px(anchor), e.getY() - py(anchor));
+            if (Math.abs(distance - TEXT_ROTATION_RADIUS) <= 6) {
+                if (!rotationLocked(text)) {
+                    rotatingText = text;
+                    rotationAngle = text.value(3);
+                }
+                moving = true;
+                return true;
+            }
+        }
+        draggedDimension = hitDimension(e.getX(), e.getY());
+        if (draggedDimension == null) return false;
+        dragLabelPosition = null;
+        constraints.getSelectionModel().select(draggedDimension.constraint());
+        return true;
+    }
+
     private void dragCanvas(MouseEvent e) {
-        if (projectionPreview != null && !panning) return;
         if (panning) {
             centerX -= (e.getX() - lastX) / scale;
             centerY += (e.getY() - lastY) / scale;
             draw();
-        } else if (rotatingText != null && e.isPrimaryButtonDown()) {
+        } else if (projectionPreview != null) {
+            return;
+        } else if (e.isPrimaryButtonDown()) {
+            dragSelection(e);
+        }
+        lastX = e.getX();
+        lastY = e.getY();
+        e.consume();
+    }
+
+    private void dragSelection(MouseEvent e) {
+        boolean pastThreshold = Math.hypot(e.getX() - pressX, e.getY() - pressY) > 3;
+        if (rotatingText != null) {
             updateRotation(e);
             draw();
-        } else if (draggedDimension != null && e.isPrimaryButtonDown()) {
-            if (Math.hypot(e.getX() - pressX, e.getY() - pressY) > 3) {
+        } else if (draggedDimension != null) {
+            if (pastThreshold) {
                 moving = true;
                 dragLabelPosition =
                         draggedDimension.label().plus(model(e.getX(), e.getY()).minus(model(pressX, pressY)));
                 draw();
             }
-        } else if (boxCandidate && e.isPrimaryButtonDown() && Math.hypot(e.getX() - pressX, e.getY() - pressY) > 3) {
+        } else if (boxCandidate && pastThreshold) {
             moving = boxSelecting = true;
             selectToolForGesture();
             lastX = e.getX();
             lastY = e.getY();
             draw();
-        } else if (draggedGeometry != null
-                && e.isPrimaryButtonDown()
-                && (moving || Math.hypot(e.getX() - pressX, e.getY() - pressY) > 3)) {
+        } else if (draggedGeometry != null && (moving || pastThreshold)) {
             moving = true;
             dragGeometry(e, false);
         }
-        lastX = e.getX();
-        lastY = e.getY();
-        e.consume();
     }
 
     private void dragGeometry(MouseEvent event, boolean commit) {

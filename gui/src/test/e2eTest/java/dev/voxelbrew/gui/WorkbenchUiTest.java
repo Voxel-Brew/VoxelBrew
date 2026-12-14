@@ -5746,7 +5746,22 @@ class WorkbenchUiTest {
         click("constrained-sketch");
         click("choose-plane-xy");
         sketchReady();
-        assertThat(fx(() -> ((Button) node("#sketch-project")).getText())).endsWith("(P)");
+        fx(() -> {
+            var project = (Button) node("#sketch-project");
+            var caption = (javafx.scene.layout.HBox) project.getGraphic();
+            assertThat(project.getText()).isEqualTo("Project Geometry");
+            assertThat(caption.getChildren())
+                    .extracting(part -> ((javafx.scene.text.Text) part).getText())
+                    .containsExactly("", "P", "roject Geometry");
+            var key = (javafx.scene.text.Text) caption.getChildren().get(1);
+            assertThat(key.isUnderline()).isTrue();
+            project.setText("Rzutuj geometrię");
+            assertThat(caption.getChildren())
+                    .extracting(part -> ((javafx.scene.text.Text) part).getText())
+                    .containsExactly("Rzutuj geometrię (", "P", ")");
+            project.setText("Project Geometry");
+            return null;
+        });
         key(KeyCode.P);
         key(KeyCode.ESCAPE);
         assertThat(sketchGeometry().entities()).isEmpty();

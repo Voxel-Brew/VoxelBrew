@@ -178,13 +178,14 @@ public final class Sketches {
     }
 
     private static Set<String> joinedLines(SketchGeometry g, String id) {
-        var movable = new HashSet<String>();
-        for (var entity : g.entities()) {
-            if (entity.kind() == Kind.LINE && !FaceProjection.reference(entity.id())) movable.add(entity.id());
-        }
+        var movable = g.entities().stream()
+                .filter(entity -> entity.kind() == Kind.LINE && !FaceProjection.reference(entity.id()))
+                .map(Entity::id)
+                .collect(java.util.stream.Collectors.toCollection(HashSet::new));
         for (var constraint : g.constraints()) {
-            if (SketchCopies.linked(constraint))
+            if (SketchCopies.linked(constraint)) {
                 movable.remove(constraint.refs().get(1).entityId());
+            }
         }
         var joined = new HashSet<String>();
         if (!movable.contains(id)) return joined;

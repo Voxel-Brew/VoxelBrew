@@ -14,6 +14,8 @@ final class AdditionalCutTargets extends VBox {
     private final Button add;
     private final Button remove;
     private final Map<BodyRef, String> choices;
+    private List<BodyRef> eligible;
+    private boolean primaryExcluded;
     private Runnable changed = () -> {};
 
     AdditionalCutTargets(
@@ -21,13 +23,14 @@ final class AdditionalCutTargets extends VBox {
         super(4);
         this.choices = new LinkedHashMap<>(choices);
         for (var ref : initial) this.choices.putIfAbsent(ref, ref.featureId() + "." + ref.outputName());
+        eligible = List.copyOf(this.choices.keySet());
         add = new Button(tr.translate("gui.add"));
         remove = new Button(tr.translate("gui.remove"));
         add.setId("add-cut-target");
         remove.setId("remove-cut-target");
         UiHelp.install(add, tr);
         UiHelp.install(remove, tr);
-        add.setOnAction(event -> this.choices.keySet().stream()
+        add.setOnAction(event -> eligible.stream()
                 .filter(ref -> !ref.equals(first.get()) && !selected().contains(ref))
                 .findFirst()
                 .ifPresent(this::append));
@@ -44,7 +47,7 @@ final class AdditionalCutTargets extends VBox {
     private void append(BodyRef ref) {
         var choice = new ComboBox<BodyRef>();
         choice.setId("cut-target-" + (slots.size() + 2));
-        choice.getItems().setAll(choices.keySet());
+        choice.getItems().setAll(eligible);
         UiText.choices(choice, choices::get);
         choice.setValue(ref);
         choice.setOnAction(event -> changed.run());
@@ -54,13 +57,30 @@ final class AdditionalCutTargets extends VBox {
     }
 
     private void update() {
-        add.setDisable(slots.size() + 1 >= choices.size());
+        add.setDisable(slots.size() >= eligible.size() - (primaryExcluded ? 0 : 1));
         remove.setDisable(slots.isEmpty());
         changed.run();
     }
 
     void onChange(Runnable callback) {
         changed = callback;
+    }
+
+    void restrictTo(Set<BodyRef> compatible) {
+        var next = choices.keySet().stream().filter(compatible::contains).toList();
+        if (primaryExcluded && eligible.equals(next)) return;
+        eligible = next;
+        primaryExcluded = true;
+        slots.removeIf(slot -> !eligible.contains(slot.getValue()));
+        rows.getChildren().setAll(slots);
+        for (int i = 0; i < slots.size(); i++) {
+            var slot = slots.get(i);
+            var selected = slot.getValue();
+            slot.getItems().setAll(eligible);
+            slot.setValue(selected);
+            slot.setId("cut-target-" + (i + 2));
+        }
+        update();
     }
 
     List<BodyRef> selected() {

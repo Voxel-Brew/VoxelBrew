@@ -1,6 +1,9 @@
 package dev.voxelbrew.engine.model;
 
+import dev.voxelbrew.api.model.FaceSupport;
 import dev.voxelbrew.api.model.Feature;
+import dev.voxelbrew.api.model.geometry.PlanarFace;
+import java.util.List;
 import lombok.NonNull;
 
 /** The start of a sweep along the sketch normal. Offsets are signed millimeters. */
@@ -15,7 +18,36 @@ public sealed interface ExtrusionStart {
         }
     }
 
-    record Plane(@NonNull Source source, @NonNull String id) implements ExtrusionStart {
+    sealed interface Reference extends ExtrusionStart {}
+
+    record BodyFace(@NonNull Feature.BodyRef body, double nx, double ny, double nz, int rank, int count)
+            implements Reference {
+        // FaceSupport supplies the oriented-plane ranking. The actual output is resolved
+        // separately because generated region outputs can exceed the sketch support ID limit.
+        private static final Feature.BodyRef PLANE_GEOMETRY = new Feature.BodyRef("face", "body");
+
+        public static BodyFace attach(Feature.BodyRef body, List<PlanarFace> faces, int faceIndex) {
+            var support = FaceSupport.attach(PLANE_GEOMETRY, faces, faceIndex).support();
+            return new BodyFace(body, support.nx(), support.ny(), support.nz(), support.rank(), support.count());
+        }
+
+        public BodyFace {
+            new FaceSupport(PLANE_GEOMETRY, nx, ny, nz, rank, count);
+        }
+
+        Feature.Plane resolve(List<PlanarFace> faces) {
+            var frame = faces.stream()
+                    .filter(face ->
+                            Math.abs(face.nx() - nx) + Math.abs(face.ny() - ny) + Math.abs(face.nz() - nz) < 1e-8)
+                    .findFirst()
+                    .orElseThrow(() -> new IllegalArgumentException("The extrusion start face is unavailable"))
+                    .frame();
+            var support = new FaceSupport(PLANE_GEOMETRY, nx, ny, nz, rank, count);
+            return new Feature.Plane("extrusion-start-face", 0, support.resolve(faces, frame), null);
+        }
+    }
+
+    record Plane(@NonNull Source source, @NonNull String id) implements Reference {
         public enum Source {
             ORIGIN,
             CONSTRUCTION,

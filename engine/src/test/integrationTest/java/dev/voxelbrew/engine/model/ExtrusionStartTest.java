@@ -8,7 +8,9 @@ import dev.voxelbrew.api.model.CadDocument;
 import dev.voxelbrew.api.model.ConstructionFeature;
 import dev.voxelbrew.api.model.Feature;
 import dev.voxelbrew.api.model.construction.ConstructionTools;
+import dev.voxelbrew.api.model.sketch.SketchGeometry;
 import dev.voxelbrew.engine.persistence.DocumentCodec;
+import dev.voxelbrew.engine.sketch.Sketches;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 
@@ -71,6 +73,37 @@ class ExtrusionStartTest {
             assertThat(bounds.maxZ()).isCloseTo(22, offset(1e-6));
             assertThat(bounds.minX()).isCloseTo(2, offset(1e-6));
             assertThat(bounds.minY()).isCloseTo(3, offset(1e-6));
+        }
+    }
+
+    @Test
+    void followsABodyFaceWithALongGeneratedOutputAfterSavingAndEditingTheSource() throws Exception {
+        var session = sketchOn(XY);
+        var first = Sketches.entity("a".repeat(126), SketchGeometry.Kind.CIRCLE, false, 5, 5, 4);
+        var second = Sketches.entity("b".repeat(126), SketchGeometry.Kind.CIRCLE, false, 20, 5, 4);
+        var geometry = new SketchGeometry(List.of(first, second), List.of(), List.of(first.id(), second.id()));
+        session.add(new Feature.Sketch("base-profile", "base", XY, new Feature.Constrained(geometry)));
+        session.add(new Feature.Extrude("base", new Feature.ProfileRef("base-profile", "base"), 12));
+        ExtrusionStart.BodyFace start;
+        try (var result = session.evaluate()) {
+            var body = result.bodies().stream()
+                    .filter(candidate -> candidate.output().outputName().length() > 128)
+                    .findFirst()
+                    .orElseThrow();
+            var faces = body.solid().planarFaces();
+            var top = faces.stream().filter(face -> face.nz() > .99).findFirst().orElseThrow();
+            start = ExtrusionStart.BodyFace.attach(body.output(), faces, top.faceIndex());
+        }
+        session.add(extrusion(start, 4));
+        var reopened = new ModelSession(DocumentCodec.decode(DocumentCodec.encode(session.document())));
+        assertThat(BodyExtrusion.from(reopened.document().features().getLast()).start())
+                .isEqualTo(start);
+        reopened.editDimension("base", "distance", 18);
+        try (var result = reopened.evaluate()) {
+            assertThat(result.valid()).as(result.diagnostics().toString()).isTrue();
+            var bounds = result.bodies().getLast().solid().bounds();
+            assertThat(bounds.minZ()).isCloseTo(18, offset(1e-6));
+            assertThat(bounds.maxZ()).isCloseTo(22, offset(1e-6));
         }
     }
 

@@ -123,6 +123,9 @@ public final class Viewport extends StackPane {
     private double planeZ;
 
     private Consumer<MouseEvent> extrusionPick;
+    private java.util.function.BiPredicate<DocumentController.Body, Integer> extrusionStartFacePick;
+    private java.util.function.Predicate<String> extrusionStartDatumPick;
+    private java.util.Set<String> extrusionStartSourceBodies = java.util.Set.of();
 
     private double handleDistance;
 
@@ -351,6 +354,7 @@ public final class Viewport extends StackPane {
 
     private void pickSketchOnClick(MouseEvent e) {
         if (e.getButton() != MouseButton.PRIMARY || !e.isStillSincePress()) return;
+        if (extrusionStartFacePick != null && pickExtrusionReference(e)) return;
         if (extrusionPick != null) {
             extrusionPick.accept(e);
             e.consume();
@@ -365,6 +369,28 @@ public final class Viewport extends StackPane {
             selection.accept(featureId, -1);
             e.consume();
         }
+    }
+
+    private boolean pickExtrusionReference(MouseEvent event) {
+        var pick = event.getPickResult();
+        var node = pick.getIntersectedNode();
+        if (node instanceof MeshView view && view.getParent() == bodies && pick.getIntersectedFace() >= 0) {
+            var body = shownBodies.get(view.getId().substring("body-".length()));
+            if (body != null && extrusionStartFacePick.test(body, body.mesh().faceIndex(pick.getIntersectedFace()))) {
+                event.consume();
+                return true;
+            }
+        }
+        for (var hit = node; hit != null; hit = hit.getParent()) {
+            if (hit == planeTargets || hit == handle) return true;
+            if (hit.getParent() == construction
+                    && hit.getId() != null
+                    && extrusionStartDatumPick.test(hit.getId().substring("construction-".length()))) {
+                event.consume();
+                return true;
+            }
+        }
+        return false;
     }
 
     QuickMenu quickMenu(
@@ -492,9 +518,32 @@ public final class Viewport extends StackPane {
         planeHover = hover;
         sketches.setMouseTransparent(true);
         home();
+        showOriginPlaneTargets(name -> true, choose);
+    }
+
+    void pickExtrusionStartPlane(
+            java.util.function.Predicate<String> originAvailable,
+            Consumer<Feature.Plane> origin,
+            java.util.function.Predicate<String> datum,
+            java.util.function.BiPredicate<DocumentController.Body, Integer> face,
+            BiConsumer<String, Integer> hover,
+            java.util.Set<String> sourceBodies) {
+        stopPlaneSelection();
+        extrusionStartFacePick = face;
+        extrusionStartDatumPick = datum;
+        extrusionStartSourceBodies = java.util.Set.copyOf(sourceBodies);
+        planeHover = hover;
+        pressedSketch = null;
+        bodyViews.forEach((id, view) -> view.setMouseTransparent(!sourceBodies.contains(id)));
+        showOriginPlaneTargets(originAvailable, origin);
+    }
+
+    private void showOriginPlaneTargets(
+            java.util.function.Predicate<String> originAvailable, Consumer<Feature.Plane> choose) {
         String[] names = {"XY", "XZ", "YZ"};
         String[] colors = {"#df9e35", "#5297d8", "#42a783"};
         for (int i = 0; i < names.length; i++) {
+            if (!originAvailable.test(names[i])) continue;
             var plane = Feature.Plane.origin(names[i]);
             var color = Color.web(colors[i]);
             var mesh = new TriangleMesh();
@@ -649,6 +698,10 @@ public final class Viewport extends StackPane {
         planeLabels.getChildren().clear();
         highlightFace(null, -1);
         planeHover = null;
+        extrusionStartFacePick = null;
+        extrusionStartDatumPick = null;
+        extrusionStartSourceBodies = java.util.Set.of();
+        bodyViews.values().forEach(view -> view.setMouseTransparent(false));
         sketches.setMouseTransparent(false);
     }
 
@@ -1074,6 +1127,7 @@ public final class Viewport extends StackPane {
         var data = body.mesh();
         MeshView view = meshView(data);
         view.setId("body-" + id);
+        view.setMouseTransparent(extrusionStartFacePick != null && !extrusionStartSourceBodies.contains(id));
         view.setOnMouseMoved(e -> {
             if (planeHover != null) {
                 int triangle = e.getPickResult().getIntersectedFace();

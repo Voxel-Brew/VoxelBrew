@@ -10,14 +10,17 @@ import java.util.function.Function;
 import java.util.function.Supplier;
 import javafx.scene.control.ComboBox;
 import javafx.scene.control.Label;
+import javafx.scene.control.ListCell;
+import javafx.scene.control.Tooltip;
 import javafx.scene.layout.VBox;
 
 final class ExtrusionStartFields extends VBox {
     private final ComboBox<Mode> mode = new ComboBox<>();
-    private final ComboBox<ExtrusionStart.Plane> plane = new ComboBox<>();
+    private final ComboBox<ExtrusionStart.Reference> plane = new ComboBox<>();
     private final FormulaField offset;
-    private final Map<ExtrusionStart.Plane, Feature.Plane> planes;
+    private final Map<ExtrusionStart.Reference, Feature.Plane> planes;
     private final TranslationService translations;
+    private final ExtrusionStart initial;
 
     private enum Mode {
         SKETCH,
@@ -28,29 +31,50 @@ final class ExtrusionStartFields extends VBox {
     ExtrusionStartFields(
             TranslationService translations,
             Supplier<ParameterSet> parameters,
-            Map<ExtrusionStart.Plane, Feature.Plane> planes,
-            Function<ExtrusionStart.Plane, String> planeName,
+            Map<ExtrusionStart.Reference, Feature.Plane> planes,
+            Function<ExtrusionStart.Reference, String> planeName,
             ExtrusionStart initial,
             String offsetExpression) {
         super(5);
         this.translations = translations;
         this.planes = planes;
+        this.initial = initial;
         mode.setId("extrude-start");
         mode.getItems().setAll(Mode.values());
         UiText.enums(mode, translations, "extrude.start.");
+        if (planes.isEmpty()) {
+            String reason = translations.translate("extrude.noStartPlane");
+            mode.setTooltip(new Tooltip(reason));
+            mode.setCellFactory(list -> new ListCell<>() {
+                @Override
+                protected void updateItem(Mode item, boolean empty) {
+                    super.updateItem(item, empty);
+                    setText(empty ? null : mode.getConverter().toString(item));
+                    boolean unavailable = !empty && item == Mode.PLANE;
+                    setDisable(unavailable);
+                    setTooltip(unavailable ? new Tooltip(reason) : null);
+                }
+            });
+        } else {
+            mode.setTooltip(new Tooltip(translations.translate("extrude.pickStartPlaneHint")));
+        }
         mode.setValue(
                 switch (initial) {
                     case ExtrusionStart.Sketch ignored -> Mode.SKETCH;
                     case ExtrusionStart.Offset ignored -> Mode.OFFSET;
-                    case ExtrusionStart.Plane ignored -> Mode.PLANE;
+                    case ExtrusionStart.Reference ignored -> Mode.PLANE;
                 });
+        mode.valueProperty().addListener((observable, previous, selected) -> {
+            if (selected == Mode.PLANE && planes.isEmpty() && previous != Mode.PLANE) mode.setValue(previous);
+        });
         plane.setId("extrude-start-plane");
         plane.getItems().setAll(planes.keySet());
-        if (initial instanceof ExtrusionStart.Plane saved && !planes.containsKey(saved)) {
+        plane.setDisable(planes.isEmpty());
+        if (initial instanceof ExtrusionStart.Reference saved && !planes.containsKey(saved)) {
             plane.getItems().add(saved);
         }
         plane.setValue(
-                initial instanceof ExtrusionStart.Plane saved
+                initial instanceof ExtrusionStart.Reference saved
                         ? saved
                         : plane.getItems().stream().findFirst().orElse(null));
         UiText.choices(plane, planeName);
@@ -74,6 +98,16 @@ final class ExtrusionStartFields extends VBox {
                         planeField);
     }
 
+    boolean offers(ExtrusionStart.Reference reference) {
+        return planes.containsKey(reference);
+    }
+
+    void selectPickedPlane(ExtrusionStart.Reference reference) {
+        if (!offers(reference)) return;
+        plane.setValue(reference);
+        mode.setValue(Mode.PLANE);
+    }
+
     javafx.beans.binding.BooleanBinding startsOnSketch() {
         return mode.valueProperty().isEqualTo(Mode.SKETCH);
     }
@@ -83,7 +117,7 @@ final class ExtrusionStartFields extends VBox {
             case SKETCH -> ExtrusionStart.Sketch.PLANE;
             case OFFSET -> new ExtrusionStart.Offset(offset.value());
             case PLANE -> {
-                if (!planes.containsKey(plane.getValue())) {
+                if (!planes.containsKey(plane.getValue()) && !initial.equals(plane.getValue())) {
                     throw new IllegalArgumentException(translations.translate("extrude.chooseParallelPlane"));
                 }
                 yield plane.getValue();
@@ -95,7 +129,7 @@ final class ExtrusionStartFields extends VBox {
         return switch (start) {
             case ExtrusionStart.Sketch ignored -> 0;
             case ExtrusionStart.Offset shift -> shift.millimeters();
-            case ExtrusionStart.Plane selected ->
+            case ExtrusionStart.Reference selected ->
                 ExtrusionStart.planeOffset(sketch, planes.get(selected)) - sketch.offsetZ();
         };
     }
@@ -106,7 +140,9 @@ final class ExtrusionStartFields extends VBox {
 
     void onChange(Runnable change) {
         mode.valueProperty().addListener((o, a, b) -> change.run());
-        plane.valueProperty().addListener((o, a, b) -> change.run());
+        plane.valueProperty().addListener((o, a, b) -> {
+            if (mode.getValue() == Mode.PLANE) change.run();
+        });
         offset.textProperty().addListener((o, a, b) -> change.run());
     }
 }

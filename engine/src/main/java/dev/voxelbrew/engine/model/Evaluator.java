@@ -10,6 +10,7 @@ import dev.voxelbrew.api.model.Transform;
 import dev.voxelbrew.api.model.construction.ConstructionGeometry;
 import dev.voxelbrew.api.model.sketch.SketchGeometry.Entity;
 import dev.voxelbrew.engine.feature.FeatureRegistry;
+import dev.voxelbrew.engine.geometry.GeometryException;
 import dev.voxelbrew.engine.geometry.Solid;
 import dev.voxelbrew.engine.sketch.FaceProjection;
 import dev.voxelbrew.engine.sketch.SketchSolver;
@@ -151,6 +152,14 @@ public final class Evaluator {
                 case ExtrusionStart.Offset offset -> sketch.plane().offsetZ() + offset.millimeters();
                 case ExtrusionStart.Plane reference ->
                     ExtrusionStart.planeOffset(sketch.plane(), extrusionPlane(e.id(), reference));
+                case ExtrusionStart.BodyFace reference -> {
+                    var source = outputs.get(reference.body());
+                    if (source == null) {
+                        throw new ModelException(e.id(), "Missing body output for extrusion start face");
+                    }
+                    yield ExtrusionStart.planeOffset(
+                            sketch.plane(), reference.resolve(source.solid().planarFaces()));
+                }
             };
             if (!Double.isFinite(start) || !Double.isFinite(start + e.distance())) {
                 throw new ModelException(e.id(), "Extrusion start and end must be finite");
@@ -363,6 +372,26 @@ public final class Evaluator {
         Blocked(String message) {
             super(message);
         }
+    }
+
+    /** Checks each earlier body with the native boolean operation used to commit the extrusion. */
+    public static List<Feature.BodyRef> extrusionTargets(Evaluation evaluation, String extrusionId, boolean subtract) {
+        var bodies = evaluation.requireCompleteDocument();
+        var tools = bodies.stream()
+                .filter(body -> body.output().featureId().equals(extrusionId))
+                .map(Evaluation.Body::solid)
+                .toList();
+        if (tools.isEmpty()) return List.of();
+        var eligible = new ArrayList<Feature.BodyRef>();
+        for (var body : bodies) {
+            if (body.output().featureId().equals(extrusionId)) continue;
+            try (var result = body.solid().combine(tools, subtract)) {
+                if (result.volume() > 0) eligible.add(body.output());
+            } catch (GeometryException incompatible) {
+                log.debug("Extrusion cannot modify {}", body.output(), incompatible);
+            }
+        }
+        return List.copyOf(eligible);
     }
 
     public static Evaluation evaluate(CadDocument document) {

@@ -51,6 +51,7 @@ import javafx.geometry.Point3D;
 import javafx.scene.*;
 import javafx.scene.control.*;
 import javafx.scene.input.*;
+import javafx.scene.layout.HBox;
 import javafx.scene.layout.Pane;
 import javafx.scene.robot.Robot;
 import javafx.scene.shape.Polygon;
@@ -6444,10 +6445,13 @@ class WorkbenchUiTest {
             }
             assertThat(rows).isNotEmpty();
             for (var row : rows) {
-                assertThat(row.getGraphic())
-                        .as(row.getText())
-                        .isNotNull()
-                        .isSameAs(row.getTreeItem().getGraphic());
+                var icon = row.getTreeItem().getGraphic();
+                var graphic = row.getGraphic();
+                if (graphic instanceof HBox group) {
+                    assertThat(group.getChildren()).as(row.getText()).contains(icon);
+                } else {
+                    assertThat(graphic).as(row.getText()).isSameAs(icon);
+                }
             }
             Screenshot.save(
                     tree.getScene(), Path.of(System.getProperty("voxelbrew.ui.artifacts"), "model-tree-icons.png"));
@@ -6672,7 +6676,13 @@ class WorkbenchUiTest {
         var point = fx(() -> {
             stage.getScene().getRoot().applyCss();
             stage.getScene().getRoot().layout();
-            var cell = node("#model-tree").lookupAll(".tree-cell").stream()
+            var view = (TreeView<?>) node("#model-tree");
+            if (targetRow == view.getExpandedItemCount() - 1
+                    && view.lookup(".scroll-bar:vertical") instanceof ScrollBar scrollbar) {
+                scrollbar.setValue(scrollbar.getMax());
+                view.layout();
+            }
+            var cell = view.lookupAll(".tree-cell").stream()
                     .filter(n ->
                             n instanceof TreeCell<?> row && row.getIndex() == targetRow && label.equals(row.getText()))
                     .findFirst()

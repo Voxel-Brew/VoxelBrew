@@ -291,7 +291,7 @@ public final class Workbench extends BorderPane implements AutoCloseable {
         private final ContextMenu featureMenu = new ContextMenu();
         private final SVGPath eye = new SVGPath();
         private final Button visibility = new Button();
-        private final Tooltip visibilityHint = new Tooltip();
+        private final Tooltip visibilityHint = UiHelp.tooltip("");
         private final HBox rowGraphic = new HBox(4);
         private final InvalidationListener visibilityListener = observable -> updateVisibility();
         private TextField editor;
@@ -448,6 +448,7 @@ public final class Workbench extends BorderPane implements AutoCloseable {
                     translations.translate(visible ? "gui.visibility.hide" : "gui.visibility.show", entry.label());
             visibilityHint.setText(label);
             visibility.setAccessibleText(label);
+            visibility.setAccessibleHelp(label);
         }
 
         @Override

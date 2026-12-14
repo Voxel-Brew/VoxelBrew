@@ -215,6 +215,24 @@ final class SketchController implements AutoCloseable {
         onChanged.run();
     }
 
+    private SketchSolver.Result solveRequest(Request request) {
+        var geometry = FeatureDimensions.resolveSketch(request.geometry(), featureId, request.parameters());
+        if (request.reference() == null) return solver.apply(geometry);
+        var solved = request.start() == null
+                ? Sketches.drag(geometry, request.reference(), request.target())
+                : Sketches.dragCurve(geometry, request.reference().entityId(), request.start(), request.target());
+        if (!solved.solved()) return solved;
+        var positioned = SketchDimensions.moveLabels(geometry, solved.geometry());
+        return positioned == solved.geometry()
+                ? solved
+                : new SketchSolver.Result(
+                        positioned,
+                        solved.degreesOfFreedom(),
+                        solved.redundantEquations(),
+                        solved.problems(),
+                        solved.fullyConstrainedReferences());
+    }
+
     private void drain() {
         while (!closed) {
             Request request;
@@ -228,26 +246,7 @@ final class SketchController implements AutoCloseable {
             }
             SketchSolver.Result solved;
             try {
-                var geometry = FeatureDimensions.resolveSketch(request.geometry(), featureId, request.parameters());
-                if (request.reference() == null) {
-                    solved = solver.apply(geometry);
-                } else if (request.start() == null) {
-                    solved = Sketches.drag(geometry, request.reference(), request.target());
-                } else {
-                    solved = Sketches.dragCurve(
-                            geometry, request.reference().entityId(), request.start(), request.target());
-                }
-                if (request.reference() != null && solved.solved()) {
-                    var positioned = SketchDimensions.moveLabels(geometry, solved.geometry());
-                    if (positioned != solved.geometry()) {
-                        solved = new SketchSolver.Result(
-                                positioned,
-                                solved.degreesOfFreedom(),
-                                solved.redundantEquations(),
-                                solved.problems(),
-                                solved.fullyConstrainedReferences());
-                    }
-                }
+                solved = solveRequest(request);
             } catch (CancellationException cancelled) {
                 if (closed) return;
                 continue;

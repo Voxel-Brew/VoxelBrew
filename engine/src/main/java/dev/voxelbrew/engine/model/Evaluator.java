@@ -46,6 +46,8 @@ public final class Evaluator {
                 when BodyExtrusion.matches(custom) -> rebuildExtrude(BodyExtrusion.from(custom));
                 case Feature.Custom custom
                 when BodyPattern.matches(custom) -> rebuildPattern(custom.id(), BodyPattern.from(custom));
+                case Feature.Custom custom
+                when BodyJoin.matches(custom) -> rebuildJoin(custom.id(), BodyJoin.from(custom));
                 case Feature.Custom custom when CutTargets.through(custom) -> rebuildThroughCut(custom);
                 case Feature.Custom custom -> rebuildCustom(custom, customEvaluator);
                 case Feature.Extrude e -> rebuildExtrude(BodyExtrusion.from(e));
@@ -232,6 +234,25 @@ public final class Evaluator {
             throw new ModelException(id, "Missing extrusion start plane " + reference.id());
         }
 
+        private void rebuildJoin(String id, BodyJoin join) {
+            var inputs = new ArrayList<Evaluation.Body>();
+            for (var ref : join.bodies()) {
+                var input = outputs.get(ref);
+                if (input == null || active.get(input.id()) != input) {
+                    throw new ModelException(id, "Join body is missing or superseded: " + ref);
+                }
+                inputs.add(input);
+            }
+            var solid = inputs.getFirst()
+                    .solid()
+                    .join(inputs.stream().skip(1).map(Evaluation.Body::solid).toList());
+            owned.add(solid);
+            var body = new Evaluation.Body(id + ".body", new Feature.BodyRef(id, "body"), solid);
+            if (!join.keepOriginals()) inputs.forEach(input -> active.remove(input.id()));
+            outputs.put(body.output(), body);
+            active.put(body.id(), body);
+        }
+
         private void rebuildPattern(String id, BodyPattern pattern) {
             var source = outputs.get(pattern.source());
             if (source == null || active.get(source.id()) != source) {
@@ -404,6 +425,7 @@ public final class Evaluator {
                 .noneMatch(f -> f instanceof Feature.Custom
                         && !BodyExtrusion.matches(f)
                         && !BodyPattern.matches(f)
+                        && !BodyJoin.matches(f)
                         && !CutTargets.through(f))) {
             return replay(document, custom -> {
                 throw new AssertionError("No custom features");

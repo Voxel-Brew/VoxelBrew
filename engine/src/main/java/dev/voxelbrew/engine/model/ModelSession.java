@@ -140,6 +140,13 @@ public final class ModelSession {
                         .feature(feature.id());
             }
         }
+        if (BodyJoin.matches(feature)) {
+            var join = BodyJoin.from(feature);
+            var inputs = new ArrayList<>(join.bodies());
+            if (java.util.Collections.replaceAll(inputs, previous, replacement)) {
+                return new BodyJoin(inputs, join.keepOriginals()).feature(feature.id());
+            }
+        }
         // Edge and face indices belong to their original solid and need explicit reselection.
         return feature;
     }
@@ -294,7 +301,8 @@ public final class ModelSession {
         Feature feature = features.get(index(featureId));
         if (feature instanceof Feature.Custom custom
                 && !BodyExtrusion.matches(feature)
-                && !BodyPattern.matches(feature)) {
+                && !BodyPattern.matches(feature)
+                && !BodyJoin.matches(feature)) {
             try (var registry = new dev.voxelbrew.engine.feature.FeatureRegistry(pluginDirectory)) {
                 replace(registry.edit(custom, java.util.Map.of(field, value)));
             } catch (java.io.IOException failure) {

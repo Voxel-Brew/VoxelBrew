@@ -13,6 +13,8 @@ final class FeatureValidation {
             validate(BodyExtrusion.from(feature).extrusion());
         } else if (BodyPattern.matches(feature)) {
             BodyPattern.from(feature);
+        } else if (BodyJoin.matches(feature)) {
+            BodyJoin.from(feature);
         } else if (CutTargets.through(feature)) {
             CutTargets.throughTargets(feature);
         } else if (feature instanceof Feature.Extrude extrusion) {

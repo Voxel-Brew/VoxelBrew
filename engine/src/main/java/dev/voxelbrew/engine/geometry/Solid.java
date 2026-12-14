@@ -129,6 +129,18 @@ public final class Solid implements AutoCloseable {
         }
     }
 
+    private static long[] handles(java.util.List<Solid> tools) {
+        long[] handles = new long[tools.size()];
+        for (int i = 0; i < handles.length; i++) {
+            var tool = tools.get(i);
+            synchronized (tool.lock) {
+                tool.requireOpen();
+                handles[i] = tool.token;
+            }
+        }
+        return handles;
+    }
+
     private Solid(long token) {
         if (token == 0) {
             throw new GeometryException("Kernel returned an empty solid handle");
@@ -153,17 +165,19 @@ public final class Solid implements AutoCloseable {
     }
 
     public Solid combine(java.util.List<Solid> tools, boolean subtract) {
-        long[] handles = new long[tools.size()];
-        for (int i = 0; i < handles.length; i++) {
-            var tool = tools.get(i);
-            synchronized (tool.lock) {
-                tool.requireOpen();
-                handles[i] = tool.token;
-            }
-        }
+        long[] handles = handles(tools);
         synchronized (lock) {
             requireOpen();
             return new Solid(NativeKernel.combine(token, handles, subtract));
+        }
+    }
+
+    public Solid join(java.util.List<Solid> tools) {
+        if (tools.isEmpty()) throw new IllegalArgumentException("Choose at least two bodies");
+        long[] handles = handles(tools);
+        synchronized (lock) {
+            requireOpen();
+            return new Solid(NativeKernel.join(token, handles));
         }
     }
 

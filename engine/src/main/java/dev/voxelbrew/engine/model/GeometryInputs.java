@@ -48,6 +48,8 @@ class GeometryInputs {
             case Feature.ThroughCut cut -> targets(cut.profile(), List.of(cut.body()));
             case Feature.Custom custom
             when BodyPattern.matches(custom) -> List.of(BodyPattern.from(custom).source());
+            case Feature.Custom custom
+            when BodyJoin.matches(custom) -> BodyJoin.from(custom).bodies();
             case Feature.Custom ignored -> List.of();
             case Feature.SplitBody split -> List.of(split.body());
             case Feature.EdgeFinish finish -> List.of(finish.body());

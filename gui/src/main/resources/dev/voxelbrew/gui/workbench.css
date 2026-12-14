@@ -509,7 +509,10 @@
 .button.model-visibility {
   -fx-background-color: transparent;
   -fx-border-color: transparent;
-  -fx-padding: 1 3;
+  -fx-padding: 0 3;
+  -fx-min-height: 20;
+  -fx-pref-height: 20;
+  -fx-max-height: 20;
 }
 .button.model-visibility:hover {
   -fx-background-color: -fx-base;

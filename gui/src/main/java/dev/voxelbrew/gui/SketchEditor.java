@@ -452,6 +452,8 @@ final class SketchEditor extends BorderPane implements AutoCloseable {
                 .add(button(translations.translate("gui.sketch_dimension"), "sketch-dimension", this::startDimension));
         var project =
                 button(translations.translate("sketch.projection.title"), "sketch-project", this::projectGeometry);
+        KeyboardShortcuts.letter(project.getId())
+                .ifPresent(key -> project.setText(project.getText() + " (" + key + ")"));
         project.setDisable(projectionSources.isEmpty());
         tools.getChildren().add(project);
         splineDegree.getItems().setAll(3, 5);

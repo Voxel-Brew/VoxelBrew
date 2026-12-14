@@ -51,12 +51,13 @@ public record BodyExtrusion(
                 case START_NOT_SET -> ExtrusionStart.Sketch.PLANE;
             };
             boolean newBody = custom.payloadVersion() == 3 && !data.hasTarget();
+            Operation operation = data.getSubtract() ? Operation.CUT : Operation.JOIN;
             return new BodyExtrusion(
                     new Feature.Extrude(
                             feature.id(),
                             new Feature.ProfileRef(profile.getSketchId(), profile.getProfileId()),
                             data.getExtrusion().getDistance()),
-                    newBody ? Operation.NEW_BODY : data.getSubtract() ? Operation.CUT : Operation.JOIN,
+                    newBody ? Operation.NEW_BODY : operation,
                     newBody
                             ? null
                             : new Feature.BodyRef(
@@ -124,7 +125,10 @@ public record BodyExtrusion(
                 }
             }
         }
-        int version = start == ExtrusionStart.Sketch.PLANE ? (additionalTargets.isEmpty() ? 1 : 2) : 3;
+        int version = 3;
+        if (start == ExtrusionStart.Sketch.PLANE) {
+            version = additionalTargets.isEmpty() ? 1 : 2;
+        }
         return new Feature.Custom(
                 extrusion.id(),
                 "dev.voxelbrew",

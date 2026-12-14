@@ -3,11 +3,18 @@ package dev.voxelbrew.gui;
 import static dev.voxelbrew.api.model.sketch.SketchGeometry.*;
 
 import dev.voxelbrew.api.model.sketch.SketchGeometry;
+import dev.voxelbrew.engine.sketch.SketchConstraints;
 import java.util.List;
 
 /** Infers a driving measurement from the selected references and annotation placement. */
 final class SketchDimensions {
     record Measurement(Type type, double value) {}
+
+    record Endpoints(Vec start, Vec end) {
+        Vec midpoint() {
+            return start.plus(end).times(0.5);
+        }
+    }
 
     static List<Ref> references(SketchGeometry g, List<Ref> refs) {
         return refs.stream()
@@ -29,7 +36,7 @@ final class SketchDimensions {
 
     static Measurement measure(SketchGeometry g, List<Ref> refs, Vec position) {
         refs = radiusReferences(g, references(g, refs));
-        var pointLine = dev.voxelbrew.engine.sketch.SketchConstraints.pointLineDistance(g, refs);
+        var pointLine = SketchConstraints.pointLineDistance(g, refs);
         if (pointLine.isPresent()) {
             return new Measurement(Type.DISTANCE, pointLine.get().value());
         }
@@ -97,6 +104,72 @@ final class SketchDimensions {
         return vertical
                 ? new Measurement(Type.DISTANCE_Y, Math.abs(b.y() - a.y()))
                 : new Measurement(Type.DISTANCE_X, Math.abs(b.x() - a.x()));
+    }
+
+    static SketchGeometry moveLabels(SketchGeometry before, SketchGeometry after) {
+        var annotations = after.constraints().stream()
+                .map(c -> moveLabel(c, before, after))
+                .toList();
+        return annotations.equals(after.constraints()) ? after : after.withConstraints(annotations);
+    }
+
+    private static Constraint moveLabel(Constraint c, SketchGeometry before, SketchGeometry after) {
+        var label = SketchConstraints.labelPosition(c);
+        if (label.isEmpty()) return c;
+        try {
+            var delta =
+                    endpoints(c, after).midpoint().minus(endpoints(c, before).midpoint());
+            return delta.length() <= 1e-8
+                    ? c
+                    : SketchConstraints.positionLabel(c, label.get().plus(delta));
+        } catch (IllegalArgumentException broken) {
+            // An annotation that cannot be drawn should not prevent the sketch from moving.
+            return c;
+        }
+    }
+
+    static Endpoints endpoints(Constraint c, SketchGeometry g) {
+        if (c.type() == Type.DISTANCE) {
+            var pointLine = SketchConstraints.pointLineDistance(g, c.refs());
+            if (pointLine.isPresent()) {
+                var measurement = pointLine.get();
+                return new Endpoints(measurement.point(), measurement.foot());
+            }
+        }
+        return curveOrPointEndpoints(c, g);
+    }
+
+    private static Endpoints curveOrPointEndpoints(Constraint c, SketchGeometry g) {
+        var ref = c.refs().getFirst();
+        var entity = ref.part() == Part.OBJECT ? g.entity(ref.entityId()) : null;
+        Vec a = entity == null ? g.point(ref) : entity.at(0);
+        Vec b;
+        if (c.refs().size() == 2) {
+            b = (c.refs().get(1).part() == Part.OBJECT
+                    ? g.entity(c.refs().get(1).entityId()).at(0.5)
+                    : g.point(c.refs().get(1)));
+        } else {
+            if (entity == null) {
+                b = a;
+            } else {
+                b = entity.at(1);
+            }
+        }
+        if (c.type() == Type.RADIUS || c.type() == Type.DIAMETER) {
+            a = entity.point(Part.CENTER);
+            b = a.plus(new Vec(entity.value(2), 0));
+            if (c.type() == Type.DIAMETER) a = a.minus(new Vec(entity.value(2), 0));
+        }
+        if (c.type() == Type.DISTANCE && c.refs().stream().allMatch(r -> r.part() == Part.OBJECT)) {
+            var other = g.entity(c.refs().getLast().entityId());
+            var line = entity.kind() == Kind.LINE ? entity : other;
+            var target = line == entity ? other : entity;
+            var direction = line.at(1).minus(line.at(0)).unit();
+            if (target.kind() == Kind.CIRCLE) b = target.point(Part.CENTER);
+            a = line.at(0).plus(direction.times(b.minus(line.at(0)).dot(direction)));
+            if (target.kind() == Kind.CIRCLE) b = b.plus(a.minus(b).unit().times(target.value(2)));
+        }
+        return new Endpoints(a, b);
     }
 
     private SketchDimensions() {}

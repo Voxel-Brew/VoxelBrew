@@ -175,8 +175,6 @@ final class SketchEditor extends BorderPane implements AutoCloseable {
 
     private record TextEdit(SketchGeometry geometry, ParameterSet parameters) {}
 
-    private record DimensionEndpoints(Vec start, Vec end) {}
-
     private record Badge(Constraint constraint, double x, double y) {}
 
     private record DimensionHit(
@@ -1677,7 +1675,7 @@ final class SketchEditor extends BorderPane implements AutoCloseable {
         var refs = SketchDimensions.drivingReferences(g, List.copyOf(selection), type);
         var reference = SketchConstraints.referenceDimension(g, id("dimension"), type, refs);
         if (position == null) {
-            var ends = dimensionEndpoints(reference, g);
+            var ends = SketchDimensions.endpoints(reference, g);
             position = ends.start().mix(ends.end(), .5).minus(new Vec(0, 24 / scale));
         }
         reference = SketchConstraints.positionLabel(reference, position);
@@ -2290,14 +2288,14 @@ final class SketchEditor extends BorderPane implements AutoCloseable {
 
     private void drawDimension(Constraint c, SketchGeometry g) {
         var graphics = canvas.getGraphicsContext2D();
-        var endpoints = dimensionEndpoints(c, g);
+        var endpoints = SketchDimensions.endpoints(c, g);
         var a = endpoints.start();
         var b = endpoints.end();
         var label = draggedDimension != null
                         && draggedDimension.constraint().id().equals(c.id())
                         && dragLabelPosition != null
                 ? dragLabelPosition
-                : SketchConstraints.labelPosition(c).orElse(a.plus(b).times(0.5).plus(new Vec(0, 20 / scale)));
+                : SketchConstraints.labelPosition(c).orElse(endpoints.midpoint().plus(new Vec(0, 20 / scale)));
         double x = px(label), y = py(label);
         String text = dimensionLabel(c, g);
         double width = Math.max(40, text.length() * 8);
@@ -3378,50 +3376,6 @@ final class SketchEditor extends BorderPane implements AutoCloseable {
             }
         }
         return next;
-    }
-
-    private DimensionEndpoints dimensionEndpoints(Constraint c, SketchGeometry g) {
-        if (c.type() == Type.DISTANCE) {
-            var pointLine = SketchConstraints.pointLineDistance(g, c.refs());
-            if (pointLine.isPresent()) {
-                var measurement = pointLine.get();
-                return new DimensionEndpoints(measurement.point(), measurement.foot());
-            }
-        }
-        return curveOrPointEndpoints(c, g);
-    }
-
-    private DimensionEndpoints curveOrPointEndpoints(Constraint c, SketchGeometry g) {
-        var ref = c.refs().getFirst();
-        var entity = ref.part() == Part.OBJECT ? g.entity(ref.entityId()) : null;
-        Vec a = entity == null ? g.point(ref) : entity.at(0);
-        Vec b;
-        if (c.refs().size() == 2) {
-            b = (c.refs().get(1).part() == Part.OBJECT
-                    ? g.entity(c.refs().get(1).entityId()).at(0.5)
-                    : g.point(c.refs().get(1)));
-        } else {
-            if (entity == null) {
-                b = a;
-            } else {
-                b = entity.at(1);
-            }
-        }
-        if (c.type() == Type.RADIUS || c.type() == Type.DIAMETER) {
-            a = entity.point(Part.CENTER);
-            b = a.plus(new Vec(entity.value(2), 0));
-            if (c.type() == Type.DIAMETER) a = a.minus(new Vec(entity.value(2), 0));
-        }
-        if (c.type() == Type.DISTANCE && c.refs().stream().allMatch(r -> r.part() == Part.OBJECT)) {
-            var other = g.entity(c.refs().getLast().entityId());
-            var line = entity.kind() == Kind.LINE ? entity : other;
-            var target = line == entity ? other : entity;
-            var direction = line.at(1).minus(line.at(0)).unit();
-            if (target.kind() == Kind.CIRCLE) b = target.point(Part.CENTER);
-            a = line.at(0).plus(direction.times(b.minus(line.at(0)).dot(direction)));
-            if (target.kind() == Kind.CIRCLE) b = b.plus(a.minus(b).unit().times(target.value(2)));
-        }
-        return new DimensionEndpoints(a, b);
     }
 
     private void prepareGeometryDrag(MouseEvent e) {

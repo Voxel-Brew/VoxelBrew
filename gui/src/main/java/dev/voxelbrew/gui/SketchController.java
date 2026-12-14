@@ -237,6 +237,17 @@ final class SketchController implements AutoCloseable {
                     solved = Sketches.dragCurve(
                             geometry, request.reference().entityId(), request.start(), request.target());
                 }
+                if (request.reference() != null && solved.solved()) {
+                    var positioned = SketchDimensions.moveLabels(geometry, solved.geometry());
+                    if (positioned != solved.geometry()) {
+                        solved = new SketchSolver.Result(
+                                positioned,
+                                solved.degreesOfFreedom(),
+                                solved.redundantEquations(),
+                                solved.problems(),
+                                solved.fullyConstrainedReferences());
+                    }
+                }
             } catch (CancellationException cancelled) {
                 if (closed) return;
                 continue;

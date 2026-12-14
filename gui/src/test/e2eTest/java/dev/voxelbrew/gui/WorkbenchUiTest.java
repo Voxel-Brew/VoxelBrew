@@ -5746,10 +5746,11 @@ class WorkbenchUiTest {
         click("constrained-sketch");
         click("choose-plane-xy");
         sketchReady();
+        assertThat(fx(() -> ((Button) node("#sketch-project")).getText())).endsWith("(P)");
         key(KeyCode.P);
         key(KeyCode.ESCAPE);
         assertThat(sketchGeometry().entities()).isEmpty();
-        key(KeyCode.P);
+        click("sketch-project");
         fx(() -> {
             var editor = (SketchEditor) node("#sketch-editor");
             robot.mouseMove(editor.modelToScreen(new SketchGeometry.Vec(100, 25)));

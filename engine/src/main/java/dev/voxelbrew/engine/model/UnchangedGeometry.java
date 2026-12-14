@@ -30,10 +30,11 @@ public final class UnchangedGeometry implements Predicate<Feature.BodyRef> {
                     .<Feature>map(target -> new Feature.ThroughCut(feature.id(), profile, target))
                     .toList();
         }
-        if (BodyExtrusion.modifiesBody(feature)) {
+        if (BodyExtrusion.matches(feature)) {
             var e = BodyExtrusion.from(feature);
             return e.targets().stream()
-                    .map(target -> new BodyExtrusion(e.extrusion(), e.operation(), target).feature())
+                    .map(target ->
+                            new BodyExtrusion(e.extrusion(), e.operation(), target, List.of(), e.start()).feature())
                     .toList();
         }
         return List.of();
@@ -44,7 +45,7 @@ public final class UnchangedGeometry implements Predicate<Feature.BodyRef> {
     private void compare(Feature old, Feature current) {
         // An external provider may read state outside the document.
         if (current instanceof Feature.Custom
-                && !BodyExtrusion.modifiesBody(current)
+                && !BodyExtrusion.matches(current)
                 && !BodyPattern.matches(current)
                 && !CutTargets.through(current)) return;
         if (current.equals(old) && GeometryInputs.of(current).stream().allMatch(this)) {

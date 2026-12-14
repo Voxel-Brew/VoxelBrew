@@ -105,10 +105,12 @@ public final class FeatureDimensions {
                         new ParameterSet.Target(feature.id(), "rows"), ParameterUnit.NUMBER, p.secondCount()));
                 length.accept("spacing", p.secondStep());
             }
-        } else if (BodyExtrusion.modifiesBody(feature)) {
-            length.accept("distance", BodyExtrusion.from(feature).extrusion().distance());
-        } else if (feature instanceof Feature.Extrude e) {
-            length.accept("distance", e.distance());
+        } else if (BodyExtrusion.matches(feature)) {
+            var extrusion = BodyExtrusion.from(feature);
+            length.accept("distance", extrusion.extrusion().distance());
+            if (extrusion.start() instanceof dev.voxelbrew.engine.model.ExtrusionStart.Offset offset) {
+                length.accept("startOffset", offset.millimeters());
+            }
         } else if (feature instanceof Feature.EdgeFinish f) {
             length.accept("size", f.size());
         } else if (feature instanceof Feature.Shell s) {
@@ -145,11 +147,19 @@ public final class FeatureDimensions {
             return new ConstructionFeature(
                     c.id(), c.tool(), c.inputs(), changes.getOrDefault("value", c.value()), c.alternate());
         }
-        if (feature instanceof Feature.Extrude e) {
-            return new Feature.Extrude(e.id(), e.profile(), changes.getOrDefault("distance", e.distance()));
-        }
-        if (BodyExtrusion.modifiesBody(feature)) {
-            return BodyExtrusion.from(feature).withDistance(changes.get("distance"));
+        if (BodyExtrusion.matches(feature)) {
+            var extrusion = BodyExtrusion.from(feature);
+            var start = changes.containsKey("startOffset")
+                    ? new dev.voxelbrew.engine.model.ExtrusionStart.Offset(changes.get("startOffset"))
+                    : extrusion.start();
+            var e = extrusion.extrusion();
+            return new BodyExtrusion(
+                            new Feature.Extrude(e.id(), e.profile(), changes.getOrDefault("distance", e.distance())),
+                            extrusion.operation(),
+                            extrusion.target(),
+                            extrusion.additionalTargets(),
+                            start)
+                    .feature();
         }
         if (feature instanceof Feature.EdgeFinish f) {
             return new Feature.EdgeFinish(

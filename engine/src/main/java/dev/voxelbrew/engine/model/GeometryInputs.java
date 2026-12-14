@@ -29,9 +29,14 @@ class GeometryInputs {
             }
             case Feature.Extrude e -> List.of(definition(e.profile().sketchId()));
             case Feature.Custom custom
-            when BodyExtrusion.modifiesBody(custom) -> {
+            when BodyExtrusion.matches(custom) -> {
                 var extrusion = BodyExtrusion.from(custom);
-                yield targets(extrusion.extrusion().profile(), extrusion.targets());
+                var inputs = new ArrayList<>(targets(extrusion.extrusion().profile(), extrusion.targets()));
+                if (extrusion.start() instanceof ExtrusionStart.Plane plane
+                        && plane.source() != ExtrusionStart.Plane.Source.ORIGIN) {
+                    inputs.add(definition(plane.id()));
+                }
+                yield inputs;
             }
             case Feature.Custom custom
             when CutTargets.through(custom) ->

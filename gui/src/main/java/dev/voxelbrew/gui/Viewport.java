@@ -126,7 +126,7 @@ public final class Viewport extends StackPane {
 
     private double handleDistance;
 
-    private Point3D handleAnchor, handleNormal;
+    private Point3D handleAnchor, handleSketchAnchor, handleNormal;
 
     private BiConsumer<String, Integer> planeHover;
 
@@ -719,7 +719,7 @@ public final class Viewport extends StackPane {
         pressedSketch = null;
         String sourceSketch = features.stream()
                 .filter(f -> f.id().equals(selectedSketch))
-                .filter(f -> f instanceof Feature.Extrude || BodyExtrusion.modifiesBody(f))
+                .filter(BodyExtrusion::matches)
                 .map(f -> BodyExtrusion.from(f).extrusion().profile().sketchId())
                 .findFirst()
                 .orElse(null);
@@ -750,7 +750,7 @@ public final class Viewport extends StackPane {
         if (rendering != Rendering.Style.TECHNICAL) return java.util.Set.of();
         var consumed = new java.util.HashSet<String>();
         for (var feature : features) {
-            if (feature instanceof Feature.Extrude || BodyExtrusion.modifiesBody(feature)) {
+            if (BodyExtrusion.matches(feature)) {
                 consumed.add(BodyExtrusion.from(feature).extrusion().profile().sketchId());
             } else if (dev.voxelbrew.engine.model.CutTargets.through(feature)) {
                 var cut = dev.voxelbrew.engine.model.CutTargets.firstThroughCut(feature);
@@ -927,6 +927,12 @@ public final class Viewport extends StackPane {
         handle.getChildren().set(0, shaft);
     }
 
+    void updateExtrusionHandle(double displacement, double distance) {
+        if (handle.getChildren().isEmpty()) return;
+        handleAnchor = handleSketchAnchor.add(handleNormal.multiply(displacement));
+        updateExtrusionDistance(distance);
+    }
+
     public void extrusionHandle(Feature.Sketch sketch, double value, DoubleConsumer preview, Runnable accept) {
         if (!handle.getChildren().isEmpty()) return;
         double x, y;
@@ -954,6 +960,7 @@ public final class Viewport extends StackPane {
         var point = sketch.plane().placement().apply(x, y, 0);
         var matrix = sketch.plane().frame().matrix();
         var anchor = toView(point[0], point[1], point[2]);
+        handleSketchAnchor = anchor;
         handleAnchor = anchor;
         handleNormal = toView(matrix[2], matrix[6], matrix[10]);
         var tip = new Sphere(1.5, 12);

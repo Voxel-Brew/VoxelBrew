@@ -7,8 +7,10 @@ import dev.voxelbrew.api.model.ConstructionFeature;
 import dev.voxelbrew.api.model.Feature;
 import dev.voxelbrew.api.model.ModelException;
 import dev.voxelbrew.api.model.Transform;
+import dev.voxelbrew.api.model.construction.ConstructionGeometry;
 import dev.voxelbrew.api.model.sketch.SketchGeometry.Entity;
 import dev.voxelbrew.engine.feature.FeatureRegistry;
+import dev.voxelbrew.engine.geometry.GeometryException;
 import dev.voxelbrew.engine.geometry.Solid;
 import dev.voxelbrew.engine.sketch.FaceProjection;
 import dev.voxelbrew.engine.sketch.SketchSolver;
@@ -41,9 +43,11 @@ public final class Evaluator {
                 case ConstructionFeature definition -> rebuildConstructionFeature(definition);
                 case Feature.Sketch s -> rebuildSketch(s, index, resolved);
                 case Feature.Custom custom
-                when BodyExtrusion.modifiesBody(custom) -> rebuildExtrude(BodyExtrusion.from(custom));
+                when BodyExtrusion.matches(custom) -> rebuildExtrude(BodyExtrusion.from(custom));
                 case Feature.Custom custom
                 when BodyPattern.matches(custom) -> rebuildPattern(custom.id(), BodyPattern.from(custom));
+                case Feature.Custom custom
+                when BodyJoin.matches(custom) -> rebuildJoin(custom.id(), BodyJoin.from(custom));
                 case Feature.Custom custom when CutTargets.through(custom) -> rebuildThroughCut(custom);
                 case Feature.Custom custom -> rebuildCustom(custom, customEvaluator);
                 case Feature.Extrude e -> rebuildExtrude(BodyExtrusion.from(e));
@@ -145,30 +149,44 @@ public final class Evaluator {
         private void rebuildExtrude(BodyExtrusion definition) {
             var e = definition.extrusion();
             Feature.Sketch sketch = profile(e.id(), e.profile(), sketches);
+            double start = switch (definition.start()) {
+                case ExtrusionStart.Sketch ignored -> sketch.plane().offsetZ();
+                case ExtrusionStart.Offset offset -> sketch.plane().offsetZ() + offset.millimeters();
+                case ExtrusionStart.Plane reference ->
+                    ExtrusionStart.planeOffset(sketch.plane(), extrusionPlane(e.id(), reference));
+                case ExtrusionStart.BodyFace reference -> {
+                    var source = outputs.get(reference.body());
+                    if (source == null) {
+                        throw new ModelException(e.id(), "Missing body output for extrusion start face");
+                    }
+                    yield ExtrusionStart.planeOffset(
+                            sketch.plane(), reference.resolve(source.solid().planarFaces()));
+                }
+            };
+            if (!Double.isFinite(start) || !Double.isFinite(start + e.distance())) {
+                throw new ModelException(e.id(), "Extrusion start and end must be finite");
+            }
             Solid solid;
             var additionalBodies = new ArrayList<Evaluation.Body>();
             if (sketch.profile() instanceof Feature.Rectangle r) {
                 solid = place(
-                        Solid.rectanglePrism(
-                                r.x(), r.y(), sketch.plane().offsetZ(), r.width(), r.height(), e.distance()),
+                        Solid.rectanglePrism(r.x(), r.y(), start, r.width(), r.height(), e.distance()),
                         sketch.plane().frame());
             } else if (sketch.profile() instanceof Feature.Circle c) {
                 solid = place(
-                        Solid.circlePrism(
-                                c.centerX(), c.centerY(), sketch.plane().offsetZ(), c.diameter(), e.distance()),
+                        Solid.circlePrism(c.centerX(), c.centerY(), start, c.diameter(), e.distance()),
                         sketch.plane().frame());
             } else if (sketch.profile() instanceof Feature.Constrained) {
                 var regions = dev.voxelbrew.engine.sketch.SketchProfiles.referencedRegions(
                         sketch, e.profile().profileId());
                 solid = place(
-                        Solid.profilePrism(
-                                regions.getFirst().profile(), sketch.plane().offsetZ(), e.distance()),
+                        Solid.profilePrism(regions.getFirst().profile(), start, e.distance()),
                         sketch.plane().frame());
                 owned.add(solid);
                 for (int region = 1; region < regions.size(); region++) {
                     var r = regions.get(region);
                     var extra = place(
-                            Solid.profilePrism(r.profile(), sketch.plane().offsetZ(), e.distance()),
+                            Solid.profilePrism(r.profile(), start, e.distance()),
                             sketch.plane().frame());
                     owned.add(extra);
                     String name = "body-" + r.id();
@@ -196,6 +214,43 @@ public final class Evaluator {
                 outputs.put(additional.output(), additional);
                 active.put(additional.id(), additional);
             }
+        }
+
+        private Feature.Plane extrusionPlane(String id, ExtrusionStart.Plane reference) {
+            switch (reference.source()) {
+                case ORIGIN -> {
+                    return Feature.Plane.origin(reference.id());
+                }
+                case CONSTRUCTION -> {
+                    if (construction.get(reference.id()) instanceof ConstructionGeometry.Plane plane) {
+                        return new Feature.Plane(reference.id(), 0, plane.frame(), null);
+                    }
+                }
+                case SKETCH -> {
+                    var sketch = sketches.get(reference.id());
+                    if (sketch != null) return sketch.plane();
+                }
+            }
+            throw new ModelException(id, "Missing extrusion start plane " + reference.id());
+        }
+
+        private void rebuildJoin(String id, BodyJoin join) {
+            var inputs = new ArrayList<Evaluation.Body>();
+            for (var ref : join.bodies()) {
+                var input = outputs.get(ref);
+                if (input == null || active.get(input.id()) != input) {
+                    throw new ModelException(id, "Join body is missing or superseded: " + ref);
+                }
+                inputs.add(input);
+            }
+            var solid = inputs.getFirst()
+                    .solid()
+                    .join(inputs.stream().skip(1).map(Evaluation.Body::solid).toList());
+            owned.add(solid);
+            var body = new Evaluation.Body(id + ".body", new Feature.BodyRef(id, "body"), solid);
+            if (!join.keepOriginals()) inputs.forEach(input -> active.remove(input.id()));
+            outputs.put(body.output(), body);
+            active.put(body.id(), body);
         }
 
         private void rebuildPattern(String id, BodyPattern pattern) {
@@ -340,6 +395,26 @@ public final class Evaluator {
         }
     }
 
+    /** Checks each earlier body with the native boolean operation used to commit the extrusion. */
+    public static List<Feature.BodyRef> extrusionTargets(Evaluation evaluation, String extrusionId, boolean subtract) {
+        var bodies = evaluation.requireCompleteDocument();
+        var tools = bodies.stream()
+                .filter(body -> body.output().featureId().equals(extrusionId))
+                .map(Evaluation.Body::solid)
+                .toList();
+        if (tools.isEmpty()) return List.of();
+        var eligible = new ArrayList<Feature.BodyRef>();
+        for (var body : bodies) {
+            if (body.output().featureId().equals(extrusionId)) continue;
+            try (var result = body.solid().combine(tools, subtract)) {
+                if (result.volume() > 0) eligible.add(body.output());
+            } catch (GeometryException incompatible) {
+                log.debug("Extrusion cannot modify {}", body.output(), incompatible);
+            }
+        }
+        return List.copyOf(eligible);
+    }
+
     public static Evaluation evaluate(CadDocument document) {
         return evaluate(document, FeatureRegistry.defaultDirectory());
     }
@@ -348,8 +423,9 @@ public final class Evaluator {
     public static Evaluation evaluate(CadDocument document, Path pluginDirectory) {
         if (document.features().stream()
                 .noneMatch(f -> f instanceof Feature.Custom
-                        && !BodyExtrusion.modifiesBody(f)
+                        && !BodyExtrusion.matches(f)
                         && !BodyPattern.matches(f)
+                        && !BodyJoin.matches(f)
                         && !CutTargets.through(f))) {
             return replay(document, custom -> {
                 throw new AssertionError("No custom features");

@@ -25,7 +25,7 @@ public final class SketchSolver {
         }
 
         boolean independent(Entity entity) {
-            return !FaceProjection.reference(entity.id()) && !targets.contains(entity.id());
+            return !Sketches.projected(entity.id()) && !targets.contains(entity.id());
         }
     }
 
@@ -170,7 +170,7 @@ public final class SketchSolver {
         int offset = 0;
         for (var entity : geometry.entities()) {
             if (instances.targets().contains(entity.id())) continue;
-            if (FaceProjection.reference(entity.id())) {
+            if (Sketches.projected(entity.id())) {
                 fixed.add(entity.ref());
                 fixed.addAll(entity.pointRefs());
                 continue;

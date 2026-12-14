@@ -7,12 +7,17 @@ import dev.voxelbrew.api.model.geometry.Bounds;
 import dev.voxelbrew.api.model.mesh.MeshData;
 import dev.voxelbrew.engine.model.BodyExtrusion;
 import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.DoubleConsumer;
+import javafx.beans.property.ReadOnlyLongProperty;
+import javafx.beans.property.ReadOnlyLongWrapper;
 import javafx.beans.property.ReadOnlyObjectProperty;
 import javafx.beans.property.ReadOnlyObjectWrapper;
 import javafx.geometry.Insets;
@@ -52,6 +57,11 @@ public final class Viewport extends StackPane {
 
     private final Map<String, MeshView> bodyViews = new LinkedHashMap<>();
     private final Map<String, DocumentController.Body> shownBodies = new LinkedHashMap<>();
+    private final Set<String> hiddenBodies = new HashSet<>();
+    private final Map<String, Boolean> sketchVisibilityOverrides = new HashMap<>();
+    private final Set<String> availableSketches = new HashSet<>();
+    private final Set<String> visibleSketches = new HashSet<>();
+    private final ReadOnlyLongWrapper visibilityRevision = new ReadOnlyLongWrapper();
     private final java.util.Set<String> dirtyEdges = new java.util.HashSet<>();
 
     private final Map<String, MeshView> edgeViews = new LinkedHashMap<>();
@@ -92,6 +102,7 @@ public final class Viewport extends StackPane {
     private boolean dark, edgesPending;
     private boolean showDrawingDimensions;
     private Bounds modelBounds;
+    private String selectedEdgeBody;
 
     private Map<String, MeshData> currentMeshes = Map.of();
 
@@ -110,7 +121,7 @@ public final class Viewport extends StackPane {
     private boolean edgePickEnabled;
 
     private String selected;
-    private java.util.Set<String> extrusionBodies = java.util.Set.of();
+    private java.util.Set<String> highlightedBodies = java.util.Set.of();
 
     private List<Feature> shownSketches = List.of();
 
@@ -123,10 +134,13 @@ public final class Viewport extends StackPane {
     private double planeZ;
 
     private Consumer<MouseEvent> extrusionPick;
+    private java.util.function.BiPredicate<DocumentController.Body, Integer> extrusionStartFacePick;
+    private java.util.function.Predicate<String> extrusionStartDatumPick;
+    private java.util.Set<String> extrusionStartSourceBodies = java.util.Set.of();
 
     private double handleDistance;
 
-    private Point3D handleAnchor, handleNormal;
+    private Point3D handleAnchor, handleSketchAnchor, handleNormal;
 
     private BiConsumer<String, Integer> planeHover;
 
@@ -351,6 +365,7 @@ public final class Viewport extends StackPane {
 
     private void pickSketchOnClick(MouseEvent e) {
         if (e.getButton() != MouseButton.PRIMARY || !e.isStillSincePress()) return;
+        if (extrusionStartFacePick != null && pickExtrusionReference(e)) return;
         if (extrusionPick != null) {
             extrusionPick.accept(e);
             e.consume();
@@ -365,6 +380,28 @@ public final class Viewport extends StackPane {
             selection.accept(featureId, -1);
             e.consume();
         }
+    }
+
+    private boolean pickExtrusionReference(MouseEvent event) {
+        var pick = event.getPickResult();
+        var node = pick.getIntersectedNode();
+        if (node instanceof MeshView view && view.getParent() == bodies && pick.getIntersectedFace() >= 0) {
+            var body = shownBodies.get(view.getId().substring("body-".length()));
+            if (body != null && extrusionStartFacePick.test(body, body.mesh().faceIndex(pick.getIntersectedFace()))) {
+                event.consume();
+                return true;
+            }
+        }
+        for (var hit = node; hit != null; hit = hit.getParent()) {
+            if (hit == planeTargets || hit == handle) return true;
+            if (hit.getParent() == construction
+                    && hit.getId() != null
+                    && extrusionStartDatumPick.test(hit.getId().substring("construction-".length()))) {
+                event.consume();
+                return true;
+            }
+        }
+        return false;
     }
 
     QuickMenu quickMenu(
@@ -436,6 +473,8 @@ public final class Viewport extends StackPane {
     }
 
     public void highlightSelectedEdges(String body, java.util.Set<Integer> indices) {
+        selectedEdgeBody = body;
+        selectedEdges.setVisible(!hiddenBodies.contains(body));
         selectedEdges.getChildren().clear();
         var samples = edgeSamples.get(body);
         if (samples == null) return;
@@ -492,9 +531,32 @@ public final class Viewport extends StackPane {
         planeHover = hover;
         sketches.setMouseTransparent(true);
         home();
+        showOriginPlaneTargets(name -> true, choose);
+    }
+
+    void pickExtrusionStartPlane(
+            java.util.function.Predicate<String> originAvailable,
+            Consumer<Feature.Plane> origin,
+            java.util.function.Predicate<String> datum,
+            java.util.function.BiPredicate<DocumentController.Body, Integer> face,
+            BiConsumer<String, Integer> hover,
+            java.util.Set<String> sourceBodies) {
+        stopPlaneSelection();
+        extrusionStartFacePick = face;
+        extrusionStartDatumPick = datum;
+        extrusionStartSourceBodies = java.util.Set.copyOf(sourceBodies);
+        planeHover = hover;
+        pressedSketch = null;
+        bodyViews.forEach((id, view) -> view.setMouseTransparent(!sourceBodies.contains(id)));
+        showOriginPlaneTargets(originAvailable, origin);
+    }
+
+    private void showOriginPlaneTargets(
+            java.util.function.Predicate<String> originAvailable, Consumer<Feature.Plane> choose) {
         String[] names = {"XY", "XZ", "YZ"};
         String[] colors = {"#df9e35", "#5297d8", "#42a783"};
         for (int i = 0; i < names.length; i++) {
+            if (!originAvailable.test(names[i])) continue;
             var plane = Feature.Plane.origin(names[i]);
             var color = Color.web(colors[i]);
             var mesh = new TriangleMesh();
@@ -557,7 +619,7 @@ public final class Viewport extends StackPane {
         boolean visible = showDrawingDimensions && rendering == Rendering.Style.TECHNICAL && beforeProfileEdit == null;
         drawingDimensions.setVisible(visible);
         if (!visible) return;
-        var body = selected == null ? null : shownBodies.get(selected);
+        var body = selected == null || hiddenBodies.contains(selected) ? null : shownBodies.get(selected);
         var bounds = body == null || body.mesh().vertexCount() == 0 ? modelBounds : body.bounds();
         var cube = viewCube.getBoundsInParent();
         drawingDimensions.resize(scene.getWidth(), scene.getHeight());
@@ -649,6 +711,10 @@ public final class Viewport extends StackPane {
         planeLabels.getChildren().clear();
         highlightFace(null, -1);
         planeHover = null;
+        extrusionStartFacePick = null;
+        extrusionStartDatumPick = null;
+        extrusionStartSourceBodies = java.util.Set.of();
+        bodyViews.values().forEach(view -> view.setMouseTransparent(false));
         sketches.setMouseTransparent(false);
     }
 
@@ -656,6 +722,7 @@ public final class Viewport extends StackPane {
         if (java.util.Objects.equals(body, highlightedBody) && face == highlightedFace) return;
         highlightedBody = body;
         highlightedFace = face;
+        faceHighlight.setVisible(!hiddenBodies.contains(body));
         faceHighlight.getChildren().clear();
         if (body == null) return;
         var data = currentMeshes.get(body);
@@ -714,24 +781,39 @@ public final class Viewport extends StackPane {
         }
         shownSketches = List.copyOf(features);
         shownSketchSelection = selectedSketch;
+        renderSketches();
+    }
+
+    private void renderSketches() {
+        var features = shownSketches;
+        var selectedSketch = shownSketchSelection;
         sketches.getChildren().clear();
+        availableSketches.clear();
+        visibleSketches.clear();
         sketchPicks.clear();
         pressedSketch = null;
         String sourceSketch = features.stream()
                 .filter(f -> f.id().equals(selectedSketch))
-                .filter(f -> f instanceof Feature.Extrude || BodyExtrusion.modifiesBody(f))
+                .filter(BodyExtrusion::matches)
                 .map(f -> BodyExtrusion.from(f).extrusion().profile().sketchId())
                 .findFirst()
                 .orElse(null);
         var consumed = consumedSketches(features);
         for (var feature : features) {
             if (feature instanceof Feature.Sketch sketch) {
+                availableSketches.add(sketch.id());
                 boolean outline = beforeProfileEdit != null || sketch.id().equals(sourceSketch);
-                if (consumed.contains(sketch.id()) && !sketch.id().equals(selectedSketch) && !outline) continue;
+                boolean autoVisible =
+                        !consumed.contains(sketch.id()) || sketch.id().equals(selectedSketch) || outline;
+                if (beforeProfileEdit == null && !sketchVisibilityOverrides.getOrDefault(sketch.id(), autoVisible)) {
+                    continue;
+                }
+                visibleSketches.add(sketch.id());
                 if (sketch.profile() instanceof Feature.Constrained constrained) {
                     var display = new SketchDisplay(sketch.id(), sketch.id().equals(selectedSketch), outline);
                     var overlay = constrainedOverlays.computeIfAbsent(
                             display, key -> constrainedOverlay(sketch, constrained.geometry(), key));
+                    overlay.group().setId("sketch-overlay-" + sketch.id());
                     sketches.getChildren().add(overlay.group());
                     sketchPicks.addAll(overlay.picks());
                     continue;
@@ -743,14 +825,59 @@ public final class Viewport extends StackPane {
                 .filter(Path.class::isInstance)
                 .map(Path.class::cast)
                 .toList();
+        visibilityChanged();
         requestLayout();
+    }
+
+    ReadOnlyLongProperty visibilityRevisionProperty() {
+        return visibilityRevision.getReadOnlyProperty();
+    }
+
+    private void visibilityChanged() {
+        visibilityRevision.set(visibilityRevision.get() + 1);
+    }
+
+    boolean canToggleVisibility(boolean body, String id) {
+        var ids = body ? shownBodies.keySet() : availableSketches;
+        return (body || beforeProfileEdit == null) && (id == null ? !ids.isEmpty() : ids.contains(id));
+    }
+
+    boolean modelItemVisible(boolean body, String id) {
+        if (body) {
+            return id == null
+                    ? shownBodies.keySet().stream().anyMatch(key -> !hiddenBodies.contains(key))
+                    : shownBodies.containsKey(id) && !hiddenBodies.contains(id);
+        }
+        return id == null ? !visibleSketches.isEmpty() : visibleSketches.contains(id);
+    }
+
+    void toggleVisibility(boolean body, String id) {
+        if (!canToggleVisibility(body, id)) return;
+        boolean show = !modelItemVisible(body, id);
+        if (body) {
+            var ids = id == null ? shownBodies.keySet() : Set.of(id);
+            if (show) hiddenBodies.removeAll(ids);
+            else hiddenBodies.addAll(ids);
+            applyBodyVisibility();
+        } else {
+            var ids = id == null ? availableSketches : Set.of(id);
+            ids.forEach(key -> sketchVisibilityOverrides.put(key, show));
+            renderSketches();
+        }
+    }
+
+    void resetVisibility() {
+        hiddenBodies.clear();
+        sketchVisibilityOverrides.clear();
+        applyBodyVisibility();
+        renderSketches();
     }
 
     private java.util.Set<String> consumedSketches(List<Feature> features) {
         if (rendering != Rendering.Style.TECHNICAL) return java.util.Set.of();
         var consumed = new java.util.HashSet<String>();
         for (var feature : features) {
-            if (feature instanceof Feature.Extrude || BodyExtrusion.modifiesBody(feature)) {
+            if (BodyExtrusion.matches(feature)) {
                 consumed.add(BodyExtrusion.from(feature).extrusion().profile().sketchId());
             } else if (dev.voxelbrew.engine.model.CutTargets.through(feature)) {
                 var cut = dev.voxelbrew.engine.model.CutTargets.firstThroughCut(feature);
@@ -845,6 +972,8 @@ public final class Viewport extends StackPane {
             positionCamera(saved.center(), saved.pan(), saved.distance());
         }
         shownSketches = List.of();
+        availableSketches.clear();
+        visibleSketches.clear();
         constrainedOverlays.clear();
         sketches.getChildren().clear();
         sketchPicks.clear();
@@ -853,6 +982,7 @@ public final class Viewport extends StackPane {
         viewCube.setVisible(!isolate);
         bodies.setMouseTransparent(isolate);
         construction.setVisible(!isolate);
+        visibilityChanged();
         requestLayout();
     }
 
@@ -927,6 +1057,12 @@ public final class Viewport extends StackPane {
         handle.getChildren().set(0, shaft);
     }
 
+    void updateExtrusionHandle(double displacement, double distance) {
+        if (handle.getChildren().isEmpty()) return;
+        handleAnchor = handleSketchAnchor.add(handleNormal.multiply(displacement));
+        updateExtrusionDistance(distance);
+    }
+
     public void extrusionHandle(Feature.Sketch sketch, double value, DoubleConsumer preview, Runnable accept) {
         if (!handle.getChildren().isEmpty()) return;
         double x, y;
@@ -954,6 +1090,7 @@ public final class Viewport extends StackPane {
         var point = sketch.plane().placement().apply(x, y, 0);
         var matrix = sketch.plane().frame().matrix();
         var anchor = toView(point[0], point[1], point[2]);
+        handleSketchAnchor = anchor;
         handleAnchor = anchor;
         handleNormal = toView(matrix[2], matrix[6], matrix[10]);
         var tip = new Sphere(1.5, 12);
@@ -1031,11 +1168,6 @@ public final class Viewport extends StackPane {
         var meshes = new LinkedHashMap<String, MeshData>();
         evaluated.forEach(body -> meshes.put(body.id(), body.mesh()));
         currentMeshes = Map.copyOf(meshes);
-        modelBounds = evaluated.stream()
-                .filter(body -> body.mesh().vertexCount() > 0)
-                .map(DocumentController.Body::bounds)
-                .reduce(DrawingDimensions::union)
-                .orElse(null);
         shownBodies.keySet().retainAll(meshes.keySet());
         bodyViews.keySet().retainAll(meshes.keySet());
         edgeViews.keySet().retainAll(meshes.keySet());
@@ -1058,8 +1190,23 @@ public final class Viewport extends StackPane {
         bodies.getChildren().setAll(meshes.keySet().stream().map(bodyViews::get).toList());
         outlines.getChildren()
                 .setAll(meshes.keySet().stream().map(edgeViews::get).toList());
+        applyBodyVisibility();
         select(selected);
         queueEdges();
+    }
+
+    private void applyBodyVisibility() {
+        bodyViews.forEach((id, view) -> view.setVisible(!hiddenBodies.contains(id)));
+        edgeViews.forEach((id, view) -> view.setVisible(!hiddenBodies.contains(id)));
+        faceHighlight.setVisible(!hiddenBodies.contains(highlightedBody));
+        selectedEdges.setVisible(!hiddenBodies.contains(selectedEdgeBody));
+        modelBounds = shownBodies.values().stream()
+                .filter(body -> !hiddenBodies.contains(body.id()) && body.mesh().vertexCount() > 0)
+                .map(DocumentController.Body::bounds)
+                .reduce(DrawingDimensions::union)
+                .orElse(null);
+        visibilityChanged();
+        requestLayout();
     }
 
     private MeshView bodyView(DocumentController.Body body) {
@@ -1067,6 +1214,7 @@ public final class Viewport extends StackPane {
         var data = body.mesh();
         MeshView view = meshView(data);
         view.setId("body-" + id);
+        view.setMouseTransparent(extrusionStartFacePick != null && !extrusionStartSourceBodies.contains(id));
         view.setOnMouseMoved(e -> {
             if (planeHover != null) {
                 int triangle = e.getPickResult().getIntersectedFace();
@@ -1177,16 +1325,16 @@ public final class Viewport extends StackPane {
                 material = new PhongMaterial(key.equals(id) ? Color.web("#fff7e6") : Color.WHITE);
                 material.setSpecularColor(Color.BLACK);
             }
-            if (extrusionBodies.contains(key)) material.setDiffuseColor(Color.web("#efb865"));
+            if (highlightedBodies.contains(key)) material.setDiffuseColor(Color.web("#efb865"));
             view.setMaterial(material);
         });
-        edgeViews.forEach((key, view) ->
-                view.setMaterial(new PhongMaterial(key.equals(id) ? Color.web("#a86600") : Color.web("#202124"))));
+        edgeViews.forEach((key, view) -> view.setMaterial(new PhongMaterial(
+                key.equals(id) || highlightedBodies.contains(key) ? Color.web("#a86600") : Color.web("#202124"))));
     }
 
-    void highlightExtrusionBodies(java.util.Set<String> ids) {
-        if (extrusionBodies.equals(ids)) return;
-        extrusionBodies = java.util.Set.copyOf(ids);
+    void highlightBodies(java.util.Set<String> ids) {
+        if (highlightedBodies.equals(ids)) return;
+        highlightedBodies = java.util.Set.copyOf(ids);
         select(selected);
     }
 
@@ -1417,6 +1565,7 @@ public final class Viewport extends StackPane {
             }
         });
         var group = new Group(profile);
+        group.setId("sketch-overlay-" + sketch.id());
         group.getTransforms().add(viewTransform(sketch.plane().frame()));
         sketches.getChildren().add(group);
         if (showOutline) {

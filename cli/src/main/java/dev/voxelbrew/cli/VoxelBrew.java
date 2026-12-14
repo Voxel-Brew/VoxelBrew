@@ -492,12 +492,15 @@ public final class VoxelBrew implements Runnable {
                         .filter(f -> f.id().equals(id))
                         .findFirst()
                         .orElseThrow(() -> new ModelException(id, "Specify an existing feature with --id"));
-                if (CutTargets.through(feature)
-                        ? !CutTargets.through(original)
-                        : !(original instanceof Feature.Extrude || BodyExtrusion.modifiesBody(original))) {
+                if (CutTargets.through(feature) ? !CutTargets.through(original) : !BodyExtrusion.matches(original)) {
                     throw new ModelException(id, "Existing feature has a different operation type");
                 }
-                session.replace(feature);
+                var parameters = session.document().parameters();
+                if (BodyExtrusion.matches(feature)) {
+                    parameters = parameters.bind(
+                            new dev.voxelbrew.api.model.parameters.ParameterSet.Target(id, "startOffset"), "");
+                }
+                session.replace(feature, parameters);
             } else {
                 session.add(feature);
             }
@@ -511,6 +514,12 @@ public final class VoxelBrew implements Runnable {
     static final class Extrude extends ProfileOperation {
         @Option(names = "--distance", required = true)
         String distance;
+
+        @Option(names = "--start-offset", description = "Signed offset along the sketch normal (e.g. -2 cm)")
+        String startOffset;
+
+        @Option(names = "--start-plane", description = "Origin plane (XY, XZ, YZ), construction plane ID, or sketch ID")
+        String startPlane;
 
         @Option(names = "--operation", defaultValue = "NEW_BODY", description = "new_body, join, or cut (blind cut)")
         BodyExtrusion.Operation operation;
@@ -529,6 +538,7 @@ public final class VoxelBrew implements Runnable {
         public Integer call() throws Exception {
             var session = session();
             var refs = targets();
+            var start = start(session);
             if (operation == BodyExtrusion.Operation.NEW_BODY && !refs.isEmpty()) {
                 throw new IllegalArgumentException("New body extrusions cannot have targets");
             }
@@ -541,7 +551,8 @@ public final class VoxelBrew implements Runnable {
             var selectedOperation = operation;
             if (cutInward) {
                 var plane = sourceSketch(session, sketch).plane();
-                if (plane.support() == null
+                if (start != ExtrusionStart.Sketch.PLANE
+                        || plane.support() == null
                         || plane.offsetZ() != 0
                         || !refs.isEmpty()
                         || spec.commandLine().getParseResult().hasMatchedOption("--operation")) {
@@ -574,10 +585,39 @@ public final class VoxelBrew implements Runnable {
                                     extrusion,
                                     selectedOperation,
                                     refs.isEmpty() ? null : refs.getFirst(),
-                                    refs.stream().skip(1).toList())
+                                    refs.stream().skip(1).toList(),
+                                    start)
                             .feature());
             session.bindExpression(id, "distance", distance);
+            if (startOffset != null) session.bindExpression(id, "startOffset", startOffset);
             return save(session);
+        }
+
+        private ExtrusionStart start(ModelSession session) {
+            if (startOffset != null && startPlane != null) {
+                throw new IllegalArgumentException("Choose either --start-offset or --start-plane");
+            }
+            if (startOffset != null) {
+                return new ExtrusionStart.Offset(session.document()
+                        .parameters()
+                        .value(startOffset, dev.voxelbrew.api.model.parameters.ParameterUnit.MM));
+            }
+            if (startPlane == null) return ExtrusionStart.Sketch.PLANE;
+            if (java.util.List.of("XY", "XZ", "YZ").contains(startPlane.toUpperCase(Locale.ROOT))) {
+                return new ExtrusionStart.Plane(
+                        ExtrusionStart.Plane.Source.ORIGIN, startPlane.toUpperCase(Locale.ROOT));
+            }
+            var source = session.document().features().stream()
+                    .filter(feature -> feature.id().equals(startPlane))
+                    .findFirst()
+                    .orElseThrow(() -> new IllegalArgumentException("Unknown start plane: " + startPlane));
+            return switch (source) {
+                case Feature.Sketch selected ->
+                    new ExtrusionStart.Plane(ExtrusionStart.Plane.Source.SKETCH, selected.id());
+                case ConstructionFeature selected ->
+                    new ExtrusionStart.Plane(ExtrusionStart.Plane.Source.CONSTRUCTION, selected.id());
+                default -> throw new IllegalArgumentException("Unknown start plane: " + startPlane);
+            };
         }
     }
 
@@ -696,8 +736,18 @@ public final class VoxelBrew implements Runnable {
                     .filter(f -> f.id().equals(feature))
                     .findFirst()
                     .orElseThrow(() -> new ModelException(feature, "feature does not exist"));
-            if (original instanceof Feature.Extrude e && sketch != null && body == null) {
-                session.replace(new Feature.Extrude(e.id(), profileRef(session, sketch), e.distance()));
+            if (BodyExtrusion.matches(original) && sketch != null && body == null && bodyOutput == null) {
+                var e = BodyExtrusion.from(original);
+                session.replace(new BodyExtrusion(
+                                new Feature.Extrude(
+                                        original.id(),
+                                        profileRef(session, sketch),
+                                        e.extrusion().distance()),
+                                e.operation(),
+                                e.target(),
+                                e.additionalTargets(),
+                                e.start())
+                        .feature());
             } else if (CutTargets.through(original) && (sketch != null || body != null || bodyOutput != null)) {
                 var c = CutTargets.firstThroughCut(original);
                 var inputs = new java.util.ArrayList<>(
@@ -742,7 +792,7 @@ public final class VoxelBrew implements Runnable {
                     if (diagnostic.state() == Evaluation.State.OK) {
                         if (BodyPattern.matches(feature)) {
                             definition = BodyPattern.from(feature);
-                        } else if (BodyExtrusion.modifiesBody(feature)) {
+                        } else if (feature instanceof Feature.Custom && BodyExtrusion.matches(feature)) {
                             definition = BodyExtrusion.from(feature);
                         } else if (feature instanceof Feature.Custom && CutTargets.through(feature)) {
                             definition = CutTargets.firstThroughCut(feature) + " targets="

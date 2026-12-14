@@ -254,7 +254,20 @@ message BodyExtrusion {
   BodyRef target = 2;
   bool subtract = 3;
   repeated BodyRef additional_targets = 4;
+  oneof start {
+    double start_offset = 5;
+    string origin_plane = 6;
+    string construction_plane = 7;
+    string sketch_plane = 8;
+    FaceSupport body_face = 9;
+  }
 }
+
+message BodyJoin {
+  repeated BodyRef bodies = 1;
+  bool keep_originals = 2;
+}
+
 message BodyPattern {
   BodyRef source = 1;
   string kind = 2;

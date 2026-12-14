@@ -2,6 +2,7 @@ package dev.voxelbrew.gui;
 
 import dev.voxelbrew.api.i18n.TranslationService;
 import dev.voxelbrew.api.model.parameters.BuiltinParameters;
+import dev.voxelbrew.api.model.parameters.Expressions;
 import dev.voxelbrew.api.model.parameters.ParameterSet;
 import java.io.IOException;
 import java.util.Comparator;
@@ -41,12 +42,25 @@ final class ParameterSuggestions {
 
     static List<String> matches(ParameterSet parameters, String prefix, FormulaField.ExpressionType type) {
         return availableParameters(parameters).stream()
+                .filter(parameter -> parameter.name().startsWith(prefix))
+                .filter(parameter -> type == FormulaField.ExpressionType.STRING || isNumeric(parameters, parameter))
                 .map(ParameterSet.Parameter::name)
-                .filter(name -> type == FormulaField.ExpressionType.STRING || !BuiltinParameters.isString(name))
-                .filter(name -> name.startsWith(prefix))
                 .sorted(Comparator.comparing((String name) -> name.startsWith("vb."))
                         .thenComparing(name -> name))
                 .toList();
+    }
+
+    private static boolean isNumeric(ParameterSet parameters, ParameterSet.Parameter parameter) {
+        if (parameter.name().startsWith("vb.")) return !BuiltinParameters.isString(parameter.name());
+        try {
+            Expressions.evaluate(
+                    parameters.expression(parameter, parameters.active()),
+                    parameter.unit(),
+                    name -> parameters.values().get(name));
+            return true;
+        } catch (IllegalArgumentException invalidNumericExpression) {
+            return false;
+        }
     }
 
     static List<ParameterSet.Parameter> availableParameters(ParameterSet parameters) {

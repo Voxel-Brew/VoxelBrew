@@ -333,7 +333,55 @@ val checkJavaMemberOrder by
         args(sourceProjects.map { "$it/src" } + listOf("fixtures/updater", "scripts", "gradle"))
     }
 
-tasks.named("check") { dependsOn(checkJavaMemberOrder) }
+val translationCatalogs =
+    fileTree(layout.projectDirectory) {
+        include(sourceProjects.map { "$it/src/main/resources/**/i18n/messages_*.properties" })
+    }
+val translationRoot = layout.projectDirectory.asFile
+
+val checkTranslationKeys by
+    tasks.registering {
+        group = "verification"
+        description = "Check that every bundled language contains all translation keys."
+        inputs.files(translationCatalogs).withPathSensitivity(PathSensitivity.RELATIVE)
+
+        doLast {
+            val files = translationCatalogs.files
+            val catalogsByDirectory = files.groupBy { it.parentFile }
+            val languageFiles = files.map { it.name }.toSortedSet()
+            val missingByFile = sortedMapOf<String, Set<String>>()
+
+            for ((directory, catalogs) in catalogsByDirectory) {
+                val keysByFile =
+                    catalogs.associate { catalog ->
+                        val properties = Properties()
+                        catalog.reader(Charsets.UTF_8).use { properties.load(it) }
+                        catalog.name to properties.stringPropertyNames()
+                    }
+                val requiredKeys = keysByFile.values.flatten().toSortedSet()
+                for (languageFile in languageFiles) {
+                    val missingKeys = requiredKeys - keysByFile[languageFile].orEmpty()
+                    if (missingKeys.isNotEmpty()) {
+                        val path = directory.resolve(languageFile).relativeTo(translationRoot)
+                        missingByFile[path.invariantSeparatorsPath] = missingKeys
+                    }
+                }
+            }
+
+            if (missingByFile.isNotEmpty()) {
+                throw GradleException(
+                    buildString {
+                            appendLine("Missing translation keys:")
+                            for ((path, keys) in missingByFile) {
+                                appendLine("  $path")
+                                keys.forEach { appendLine("    - $it") }
+                            }
+                        }
+                        .trimEnd()
+                )
+            }
+        }
+    }
 
 tasks.register("checkstyleAll") {
     group = "verification"
@@ -382,7 +430,7 @@ val testCleanupTest by
 tasks.named("test") { dependsOn(workflowTest, testCleanupTest) }
 
 tasks.named("check") {
-    dependsOn(workflowTest, testCleanupTest)
+    dependsOn(checkJavaMemberOrder, checkTranslationKeys, workflowTest, testCleanupTest)
     dependsOn(libraryProjects.map { "${it.path}:check" })
 }
 

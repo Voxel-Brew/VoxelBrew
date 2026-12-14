@@ -2216,12 +2216,11 @@ public final class Workbench extends BorderPane implements AutoCloseable {
 
     private List<SketchEditor.ProjectionSource> projectionSources(
             Feature.Sketch current, Feature.Plane plane, CadDocument document, List<Feature> features) {
-        var ids = document.uuidGenerator();
         var sources = new ArrayList<SketchEditor.ProjectionSource>();
         for (var body : controller.build().bodies()) {
             sources.add(new SketchEditor.ProjectionSource(
                     bodyLabel(body.id()),
-                    existing -> BodyProjection.edges(plane.frame(), body.edgeSamples(), existing, ids)));
+                    (existing, ids) -> BodyProjection.edges(plane.frame(), body.edgeSamples(), existing, ids)));
         }
         var rebuilt = new HashSet<String>();
         for (var diagnostic : controller.build().diagnostics()) {
@@ -2233,7 +2232,7 @@ public final class Workbench extends BorderPane implements AutoCloseable {
                     && rebuilt.contains(source.id())) {
                 sources.add(new SketchEditor.ProjectionSource(
                         (i + 1) + ". " + shortName(source),
-                        existing -> SketchProjection.entities(source, plane, existing, ids)));
+                        (existing, ids) -> SketchProjection.entities(source, plane, existing, ids)));
             }
         }
         return sources;

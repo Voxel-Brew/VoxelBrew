@@ -886,16 +886,16 @@ class WorkbenchUiTest {
         assertThat(fx(() -> ((TabPane) node("#workspaces"))
                         .getTabs().stream().map(Tab::getText).toList()))
                 .satisfiesExactly(
-                        text -> assertThat(text).endsWith(" (F2)"),
-                        text -> assertThat(text).endsWith(" (F3)"),
-                        text -> assertThat(text).endsWith(" (F4)"),
-                        text -> assertThat(text).endsWith(" (F5)"));
-        key(KeyCode.F4);
+                        text -> assertThat(text).endsWith(" (F5)"),
+                        text -> assertThat(text).endsWith(" (F6)"),
+                        text -> assertThat(text).endsWith(" (F7)"),
+                        text -> assertThat(text).endsWith(" (F8)"));
+        key(KeyCode.F7);
         assertThat(selectedWorkspace()).isEqualTo("workspace-design");
-        key(KeyCode.F3);
+        key(KeyCode.F6);
         assertThat(selectedWorkspace()).isEqualTo("workspace-print");
         assertThat(fx(slicerTab::getContent)).isInstanceOf(PrintingPane.class);
-        key(KeyCode.F2);
+        key(KeyCode.F5);
         assertThat(selectedWorkspace()).isEqualTo("workspace-design");
         shortcut(KeyCode.DIGIT3, false);
         assertThat(selectedWorkspace()).isEqualTo("workspace-design");
@@ -905,9 +905,9 @@ class WorkbenchUiTest {
         assertThat(selectedWorkspace()).isEqualTo("workspace-device");
         shortcut(KeyCode.LEFT, false);
         assertThat(selectedWorkspace()).isEqualTo("workspace-print");
-        key(KeyCode.F5);
+        key(KeyCode.F8);
         assertThat(selectedWorkspace()).isEqualTo("workspace-device");
-        key(KeyCode.F2);
+        key(KeyCode.F5);
         assertThat(selectedWorkspace()).isEqualTo("workspace-design");
         shortcut(KeyCode.DIGIT4, false);
         assertThat(selectedWorkspace()).isEqualTo("workspace-device");
@@ -918,9 +918,9 @@ class WorkbenchUiTest {
             ((TabPane) node("#workspaces")).requestFocus();
             return null;
         });
-        key(KeyCode.F4);
+        key(KeyCode.F7);
         assertThat(selectedWorkspace()).isEqualTo("workspace-printer");
-        key(KeyCode.F2);
+        key(KeyCode.F5);
         assertThat(selectedWorkspace()).isEqualTo("workspace-design");
         shortcut(KeyCode.DIGIT3, false);
         assertThat(selectedWorkspace()).isEqualTo("workspace-printer");
@@ -1050,7 +1050,7 @@ class WorkbenchUiTest {
                 store.save(new Printer("device-camera-fixture", "Workshop Klipper", "moonraker", settings, profile));
                 store.save(
                         new Printer("second-device-camera-fixture", "Workshop spare", "moonraker", settings, profile));
-                key(KeyCode.F5);
+                key(KeyCode.F8);
                 assertThat(selectedWorkspace()).isEqualTo("workspace-device");
                 long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
                 while (fx(() -> ((ListView<?>) node("#device-list")).getItems().size()) != 2
@@ -1123,7 +1123,7 @@ class WorkbenchUiTest {
                 });
                 assertThat(streamEnded.await(10, TimeUnit.SECONDS)).isTrue();
                 assertThat(motion.get()).contains("G28");
-                key(KeyCode.F2);
+                key(KeyCode.F5);
                 assertThat(selectedWorkspace()).isEqualTo("workspace-design");
             } finally {
                 server.stop(0);

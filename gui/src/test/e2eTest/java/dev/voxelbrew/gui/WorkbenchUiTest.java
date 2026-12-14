@@ -14,6 +14,7 @@ import dev.voxelbrew.engine.model.*;
 import dev.voxelbrew.engine.parameters.*;
 import dev.voxelbrew.engine.persistence.proto.DocumentProto;
 import dev.voxelbrew.engine.printing.*;
+import dev.voxelbrew.engine.sketch.SketchConstraints;
 import dev.voxelbrew.engine.sketch.SketchTools;
 import dev.voxelbrew.engine.sketch.Sketches;
 import dev.voxelbrew.exporter.DocumentWriter;
@@ -10061,8 +10062,17 @@ class WorkbenchUiTest {
         var geometry = Sketches.rectangle("box", 5, 28, 20, 16, false)
                 .add(Sketches.entity("edge", SketchGeometry.Kind.LINE, false, 5, 10, 25, 10))
                 .add(Sketches.entity("circle", SketchGeometry.Kind.CIRCLE, false, 45, 28, 8));
+        var width = SketchConstraints.positionLabel(
+                SketchConstraints.create(
+                        geometry,
+                        "edge-length",
+                        SketchGeometry.Type.LENGTH,
+                        List.of(geometry.entity("edge").ref()),
+                        20),
+                new SketchGeometry.Vec(15, 3));
+        var dimensioned = geometry.add(width);
         fx(() -> {
-            ((SketchEditor) node("#sketch-editor")).controller().edit(geometry);
+            ((SketchEditor) node("#sketch-editor")).controller().edit(dimensioned);
             return null;
         });
         sketchReady();
@@ -10071,6 +10081,12 @@ class WorkbenchUiTest {
         assertThat(sketchGeometry().entity("edge").at(0).distance(new SketchGeometry.Vec(11, 15)))
                 .isLessThan(0.6);
         assertThat(sketchGeometry().entity("edge").at(1).distance(new SketchGeometry.Vec(31, 15)))
+                .isLessThan(0.6);
+        var movedWidth = sketchGeometry().constraints().stream()
+                .filter(c -> c.id().equals(width.id()))
+                .findFirst()
+                .orElseThrow();
+        assertThat(SketchConstraints.labelPosition(movedWidth).orElseThrow().distance(new SketchGeometry.Vec(21, 8)))
                 .isLessThan(0.6);
         dispatchSketchDrag(15, 44, 21, 49, false);
         assertThat(sketchGeometry().entity("box-bottom").at(0).distance(new SketchGeometry.Vec(11, 33)))

@@ -21,6 +21,8 @@ import java.util.concurrent.ExecutorService;
 import javafx.animation.FadeTransition;
 import javafx.animation.PauseTransition;
 import javafx.application.Platform;
+import javafx.beans.InvalidationListener;
+import javafx.beans.WeakInvalidationListener;
 import javafx.beans.value.ChangeListener;
 import javafx.geometry.Pos;
 import javafx.scene.control.*;
@@ -282,8 +284,16 @@ public final class Workbench extends BorderPane implements AutoCloseable {
     }
 
     private final class BodyTreeCell extends TreeCell<Entry> {
+        private static final String EYE_PATH = "M1 8Q8 -1 15 8Q8 17 1 8Z M10 8a2 2 0 1 1 -4 0a2 2 0 1 1 4 0";
+        private static final String HIDDEN_EYE_PATH = EYE_PATH + " M1 1L15 15";
+
         private final ContextMenu menu = new ContextMenu();
         private final ContextMenu featureMenu = new ContextMenu();
+        private final SVGPath eye = new SVGPath();
+        private final Button visibility = new Button();
+        private final Tooltip visibilityHint = new Tooltip();
+        private final HBox rowGraphic = new HBox(4);
+        private final InvalidationListener visibilityListener = observable -> updateVisibility();
         private TextField editor;
         private Label validation;
         private ModelSession.Snapshot editingSnapshot;
@@ -291,6 +301,19 @@ public final class Workbench extends BorderPane implements AutoCloseable {
         private boolean renameRequested;
 
         BodyTreeCell() {
+            rowGraphic.setAlignment(Pos.CENTER_LEFT);
+            eye.getStyleClass().add("visibility-eye");
+            eye.setMouseTransparent(true);
+            visibility.getStyleClass().add("model-visibility");
+            visibility.setGraphic(eye);
+            visibility.setTooltip(visibilityHint);
+            visibility.setOnAction(event -> {
+                var entry = getItem();
+                if (entry != null) viewport.toggleVisibility(entry.body(), entry.id());
+            });
+            visibility.setOnMouseClicked(MouseEvent::consume);
+            viewport.visibilityRevisionProperty().addListener(new WeakInvalidationListener(visibilityListener));
+
             var rename = new MenuItem(translations.translate("body.rename"));
             rename.setId("body-rename");
             UiHelp.menuItem(rename, translations.translate("help.body-rename"));
@@ -385,19 +408,46 @@ public final class Workbench extends BorderPane implements AutoCloseable {
         @Override
         protected void updateItem(Entry entry, boolean empty) {
             super.updateItem(entry, empty);
-            if (!isEditing()) {
-                setText(empty || entry == null ? null : entry.label());
-                setGraphic(
-                        empty || entry == null || getTreeItem() == null
-                                ? null
-                                : getTreeItem().getGraphic());
-            }
+            if (!isEditing()) updateRow();
             if (empty || entry == null || entry.id() == null) setContextMenu(null);
             else setContextMenu(entry.body() ? menu : featureMenu);
             if (empty) {
                 menu.hide();
                 featureMenu.hide();
             }
+        }
+
+        private void updateRow() {
+            var entry = getItem();
+            var row = getTreeItem();
+            rowGraphic.getChildren().clear();
+            setText(isEmpty() || entry == null ? null : entry.label());
+            if (isEmpty() || entry == null || row == null) {
+                setGraphic(null);
+                return;
+            }
+            if (row == bodyRows || row == sketchRows || row.getParent() == bodyRows || row.getParent() == sketchRows) {
+                visibility.setId((entry.body() ? "body" : "sketch")
+                        + "-visibility"
+                        + (entry.id() == null ? "" : "-" + entry.id()));
+                updateVisibility();
+                rowGraphic.getChildren().addAll(visibility, row.getGraphic());
+                setGraphic(rowGraphic);
+            } else {
+                setGraphic(row.getGraphic());
+            }
+        }
+
+        private void updateVisibility() {
+            var entry = getItem();
+            if (entry == null || isEmpty()) return;
+            visibility.setDisable(!viewport.canToggleVisibility(entry.body(), entry.id()));
+            boolean visible = viewport.modelItemVisible(entry.body(), entry.id());
+            eye.setContent(visible ? EYE_PATH : HIDDEN_EYE_PATH);
+            String label =
+                    translations.translate(visible ? "gui.visibility.hide" : "gui.visibility.show", entry.label());
+            visibilityHint.setText(label);
+            visibility.setAccessibleText(label);
         }
 
         @Override
@@ -504,8 +554,7 @@ public final class Workbench extends BorderPane implements AutoCloseable {
             super.cancelEdit();
             editingEntry = null;
             editingSnapshot = null;
-            setText(getItem() == null ? null : getItem().label());
-            setGraphic(getTreeItem() == null ? null : getTreeItem().getGraphic());
+            updateRow();
         }
     }
 
@@ -3818,6 +3867,7 @@ public final class Workbench extends BorderPane implements AutoCloseable {
             selectedFeature = null;
             selectedBody = null;
             viewport.select(null);
+            viewport.resetVisibility();
             fitNext = true;
         }
         if (changed || lastBuild != controller.build()) rebuildTree(document);

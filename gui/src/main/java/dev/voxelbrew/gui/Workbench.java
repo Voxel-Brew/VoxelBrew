@@ -1490,8 +1490,8 @@ public final class Workbench extends BorderPane implements AutoCloseable {
         } else if (BodyExtrusion.matches(feature)) {
             var definition = BodyExtrusion.from(feature);
             dimension(feature, "distance", definition.extrusion().distance());
-            inspectExtrusionStart(definition);
             referenceEditor(feature, definition.extrusion().profile(), definition.target());
+            inspectExtrusionStart(definition);
         } else if (feature instanceof Feature.EdgeFinish f) {
             dimension(feature, "size", f.size());
             referenceEditor(feature, null, f.body());

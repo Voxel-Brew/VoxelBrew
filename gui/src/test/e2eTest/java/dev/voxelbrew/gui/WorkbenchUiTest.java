@@ -6004,6 +6004,74 @@ class WorkbenchUiTest {
     }
 
     @Test
+    void modelTreeEyesToggleSketchesAndBodiesIndependently() throws Exception {
+        createRenameBodies();
+        fx(() -> {
+            var tree = (TreeView<?>) node("#model-tree");
+            var bodies = tree.getRoot().getChildren().get(1);
+            var selected = bodies.getChildren().getLast();
+            int row = java.util.stream.IntStream.range(0, tree.getExpandedItemCount())
+                    .filter(index -> tree.getTreeItem(index) == selected)
+                    .findFirst()
+                    .orElseThrow();
+            tree.getSelectionModel().select(row);
+            tree.scrollTo(row - 2);
+            tree.layout();
+            var revision = workbench.controller().snapshot().revision();
+            var ids = workbench.controller().build().bodies().stream()
+                    .map(DocumentController.Body::id)
+                    .toList();
+            var viewportRoot = ((SubScene) node("#viewport-scene")).getRoot();
+            var sketchEye = (Button) node("#sketch-visibility-named-sketch0");
+            var sketchesEye = (Button) node("#sketch-visibility");
+            var bodiesEye = (Button) node("#body-visibility");
+            var firstBodyEye = tree.lookupAll(".model-visibility").stream()
+                    .filter(eye -> ("body-visibility-" + ids.getFirst()).equals(eye.getId()))
+                    .map(Button.class::cast)
+                    .findFirst()
+                    .orElseThrow();
+
+            sketchEye.fire();
+            assertThat(viewportRoot.lookup("#sketch-overlay-named-sketch0")).isNull();
+            assertThat(viewportRoot.lookup("#sketch-overlay-named-sketch1")).isNotNull();
+            assertThat(findBodyView(viewportRoot, "body-" + ids.getFirst()).isVisible())
+                    .isTrue();
+            assertThat(tree.getSelectionModel().getSelectedItem()).isSameAs(selected);
+            assertThat(sketchEye.getAccessibleText()).isEqualTo("Show named-sketch0");
+
+            firstBodyEye.fire();
+            assertThat(findBodyView(viewportRoot, "body-" + ids.getFirst()).isVisible())
+                    .isFalse();
+            assertThat(findBodyView(viewportRoot, "outline-" + ids.getFirst()).isVisible())
+                    .isFalse();
+            assertThat(findBodyView(viewportRoot, "body-" + ids.getLast()).isVisible())
+                    .isTrue();
+            Screenshot.save(
+                    tree.getScene(),
+                    Path.of(System.getProperty("voxelbrew.ui.artifacts"), "model-tree-visibility.png"));
+
+            sketchesEye.fire();
+            bodiesEye.fire();
+            assertThat(viewportRoot.lookup("#sketch-overlay-named-sketch1")).isNull();
+            for (var id : ids) {
+                assertThat(findBodyView(viewportRoot, "body-" + id).isVisible()).isFalse();
+                assertThat(findBodyView(viewportRoot, "outline-" + id).isVisible())
+                        .isFalse();
+            }
+            assertThat(tree.getSelectionModel().getSelectedItem()).isSameAs(selected);
+
+            bodiesEye.fire();
+            sketchesEye.fire();
+            assertThat(viewportRoot.lookup("#sketch-overlay-named-sketch0")).isNotNull();
+            assertThat(viewportRoot.lookup("#sketch-overlay-named-sketch1")).isNotNull();
+            for (var id : ids)
+                assertThat(findBodyView(viewportRoot, "body-" + id).isVisible()).isTrue();
+            assertThat(workbench.controller().snapshot().revision()).isEqualTo(revision);
+            return null;
+        });
+    }
+
+    @Test
     void designerGridShowsSolidPositiveAndDashedNegativeAxes() throws Exception {
         ready();
         fx(() -> {

@@ -5058,6 +5058,135 @@ class WorkbenchUiTest {
     }
 
     @Test
+    void extrusionOffersPlanarBodyFacesAndPicksTheClickedFace() throws Exception {
+        var plane = Feature.Plane.origin("XY");
+        var base = new Feature.Sketch("base", "base-profile", plane, new Feature.Rectangle(0, 0, 25, 20));
+        var solid = new Feature.Extrude("solid", new Feature.ProfileRef("base", "base-profile"), 12);
+        var profile = new Feature.Sketch("profile", "circle", plane, new Feature.Circle(10, 10, 4));
+        var input = directory.resolve("body plane.vxb");
+        DocumentWriter.save(new CadDocument("extrusion-face", List.of(base, solid, profile), 3), input, false);
+        fx(() -> workbench.controller().openOriginal(input)).get(20, TimeUnit.SECONDS);
+        ready();
+        fx(() -> {
+            ((Button) node("#history-2")).fire();
+            ((MenuButton) node("#operations-menu"))
+                    .getItems().stream()
+                            .filter(item -> "extrude".equals(item.getId()))
+                            .findFirst()
+                            .orElseThrow()
+                            .fire();
+            workbench.viewport().standardView("Top");
+            return null;
+        });
+        ready();
+        fx(() -> {
+            robot.mouseMove(workbench.viewport().modelToScreen(new Point3D(12, 12, 12)));
+            robot.mouseClick(MouseButton.PRIMARY);
+            return null;
+        });
+        ready();
+        fx(() -> {
+            assertThat(((ComboBox<?>) node("#extrude-start"))
+                            .getSelectionModel()
+                            .getSelectedIndex())
+                    .isEqualTo(2);
+            assertThat(((ComboBox<?>) node("#extrude-start-plane")).getItems())
+                    .hasSize(2)
+                    .allMatch(ExtrusionStart.BodyFace.class::isInstance);
+            var selected = (ExtrusionStart.BodyFace) ((ComboBox<?>) node("#extrude-start-plane")).getValue();
+            assertThat(selected.nz()).isCloseTo(1, within(1e-8));
+            ((Button) node("#commit-extrusion")).fire();
+            return null;
+        });
+        ready();
+        assertThat(BodyExtrusion.from(document().features().getLast()).start())
+                .isInstanceOf(ExtrusionStart.BodyFace.class);
+        assertThat(fx(() -> ((TreeView<?>) node("#model-tree"))
+                        .getRoot()
+                        .getChildren()
+                        .getFirst()
+                        .getChildren()
+                        .getLast()
+                        .getValue()
+                        .toString()))
+                .isEqualTo("4  Extrude");
+        assertThat(fx(() -> workbench
+                        .controller()
+                        .build()
+                        .bodies()
+                        .getLast()
+                        .bounds()
+                        .minZ()))
+                .isCloseTo(12, within(1e-6));
+    }
+
+    @Test
+    void extrusionJoinListsOnlyBodiesThatCanUnionWithItsCurrentOffset() throws Exception {
+        var plane = Feature.Plane.origin("XY");
+        var lower = new Feature.Sketch("lower-profile", "lower", plane, new Feature.Rectangle(0, 0, 10, 10));
+        var lowerBody = new Feature.Extrude("lower", new Feature.ProfileRef(lower.id(), lower.profileId()), 4);
+        var upper = new Feature.Sketch(
+                "upper-profile", "upper", new Feature.Plane("elevated", 12), new Feature.Rectangle(0, 0, 10, 10));
+        var upperBody = new Feature.Extrude("upper", new Feature.ProfileRef(upper.id(), upper.profileId()), 4);
+        var sketch = new Feature.Sketch("tool", "profile", plane, new Feature.Circle(5, 5, 4));
+        var input = directory.resolve("join targets.vxb");
+        DocumentWriter.save(
+                new CadDocument("join-targets", List.of(lower, lowerBody, upper, upperBody, sketch), 5), input, false);
+        fx(() -> workbench.controller().openOriginal(input)).get(20, TimeUnit.SECONDS);
+        ready();
+        fx(() -> {
+            ((Button) node("#history-4")).fire();
+            ((MenuButton) node("#operations-menu"))
+                    .getItems().stream()
+                            .filter(item -> "extrude".equals(item.getId()))
+                            .findFirst()
+                            .orElseThrow()
+                            .fire();
+            ((ComboBox<?>) node("#extrude-operation"))
+                    .getSelectionModel()
+                    .select(BodyExtrusion.Operation.JOIN.ordinal());
+            return null;
+        });
+        awaitExtrusionTargets("lower");
+        fx(() -> {
+            ((ComboBox<?>) node("#extrude-start")).getSelectionModel().select(1);
+            ((TextField) node("#extrude-start-offset")).setText("12");
+            return null;
+        });
+        awaitExtrusionTargets("upper");
+        fx(() -> {
+            ((Button) node("#commit-extrusion")).fire();
+            return null;
+        });
+        ready();
+        assertThat(BodyExtrusion.from(document().features().getLast()).target())
+                .isEqualTo(new Feature.BodyRef("upper", "body"));
+    }
+
+    @Test
+    void extrusionExplainsWhenThereIsNoOtherParallelPlane() throws Exception {
+        var profile = new Feature.Sketch("profile", "circle", Feature.Plane.origin("XY"), new Feature.Circle(0, 0, 4));
+        var input = directory.resolve("sketch only.vxb");
+        DocumentWriter.save(new CadDocument("extrusion-without-plane", List.of(profile), 1), input, false);
+        fx(() -> workbench.controller().openOriginal(input)).get(20, TimeUnit.SECONDS);
+        ready();
+        fx(() -> {
+            ((Button) node("#history-0")).fire();
+            ((MenuButton) node("#operations-menu"))
+                    .getItems().stream()
+                            .filter(item -> "extrude".equals(item.getId()))
+                            .findFirst()
+                            .orElseThrow()
+                            .fire();
+            var start = (ComboBox<?>) node("#extrude-start");
+            assertThat(start.getTooltip().getText()).contains("parallel");
+            start.getSelectionModel().select(2);
+            assertThat(start.getSelectionModel().getSelectedIndex()).isZero();
+            return null;
+        });
+    }
+
+    @Test
     void extrusionStartsFromOffsetAndCanBeEditedToUseAReferencePlane() throws Exception {
         var plane = new ConstructionFeature(
                 "datum",
@@ -5554,8 +5683,14 @@ class WorkbenchUiTest {
             if (!through) {
                 choice("extrude-operation", BodyExtrusion.Operation.CUT.ordinal());
                 text("extrude-distance", "2");
+                awaitExtrusionTargets("solid0", "solid1");
             }
             click("add-cut-target");
+            if (!through) {
+                var options = fx(() -> ((ComboBox<?>) node("#cut-target-2"))
+                        .getItems().stream().map(Feature.BodyRef.class::cast).toList());
+                assertThat(options).containsExactly(new Feature.BodyRef("solid1", "body"));
+            }
             if (through) {
                 fx(() -> {
                     Screenshot.save(
@@ -8210,6 +8345,24 @@ class WorkbenchUiTest {
         assertThat(fx(() -> ((ComboBox<?>) node("#" + id)).getSelectionModel().getSelectedIndex()))
                 .as("Combo selection: " + id)
                 .isEqualTo(index);
+    }
+
+    private void awaitExtrusionTargets(String... expectedFeatures) throws Exception {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+        while (System.nanoTime() < deadline) {
+            if (fx(() -> !node("#commit-extrusion").isDisabled())) {
+                var ids = fx(() -> ((ComboBox<?>) node("#extrude-target"))
+                        .getItems().stream()
+                                .map(item -> ((DocumentController.Body) item)
+                                        .output()
+                                        .featureId())
+                                .toList());
+                assertThat(ids).containsExactly(expectedFeatures);
+                return;
+            }
+            Thread.sleep(25);
+        }
+        fail("The extrusion preview did not offer " + Arrays.toString(expectedFeatures));
     }
 
     private void ready() throws Exception {

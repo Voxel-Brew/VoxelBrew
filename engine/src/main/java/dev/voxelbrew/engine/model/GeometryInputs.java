@@ -35,6 +35,8 @@ class GeometryInputs {
                 if (extrusion.start() instanceof ExtrusionStart.Plane plane
                         && plane.source() != ExtrusionStart.Plane.Source.ORIGIN) {
                     inputs.add(definition(plane.id()));
+                } else if (extrusion.start() instanceof ExtrusionStart.BodyFace face) {
+                    inputs.add(face.body());
                 }
                 yield inputs;
             }

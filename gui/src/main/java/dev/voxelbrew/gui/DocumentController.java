@@ -713,6 +713,28 @@ public final class DocumentController implements AutoCloseable {
         schedule(session.document(), false);
     }
 
+    CompletableFuture<List<Feature.BodyRef>> extrusionTargets(
+            Feature.ProfileRef profile, double distance, ExtrusionStart start, BodyExtrusion.Operation operation) {
+        var document = session.document();
+        String id = "extrusion-probe-" + java.util.UUID.randomUUID();
+        var temporary = new ModelSession(document);
+        temporary.add(new BodyExtrusion(
+                        new Feature.Extrude(id, profile, distance),
+                        BodyExtrusion.Operation.NEW_BODY,
+                        null,
+                        List.of(),
+                        start)
+                .feature());
+        var candidate = temporary.document();
+        return CompletableFuture.supplyAsync(
+                () -> {
+                    try (var evaluation = Evaluator.evaluate(candidate, pluginDirectory)) {
+                        return Evaluator.extrusionTargets(evaluation, id, operation == BodyExtrusion.Operation.CUT);
+                    }
+                },
+                worker);
+    }
+
     public void previewExtrusion(Feature.Sketch sketch, double distance) {
         previewExtrusion(sketch, sketch.profileId(), distance);
     }

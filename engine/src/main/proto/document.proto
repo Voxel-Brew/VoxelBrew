@@ -259,6 +259,7 @@ message BodyExtrusion {
     string origin_plane = 6;
     string construction_plane = 7;
     string sketch_plane = 8;
+    FaceSupport body_face = 9;
   }
 }
 message BodyPattern {

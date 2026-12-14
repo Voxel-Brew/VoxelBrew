@@ -34,7 +34,7 @@ public record BodyExtrusion(
         if (feature instanceof Feature.Extrude e) return new BodyExtrusion(e, Operation.NEW_BODY, null);
         if (!encoded(feature)) throw new IllegalArgumentException("Expected an extrusion");
         var custom = (Feature.Custom) feature;
-        if (custom.payloadVersion() < 1 || custom.payloadVersion() > 3) {
+        if (custom.payloadVersion() < 1 || custom.payloadVersion() > 4) {
             throw new IllegalArgumentException("Unsupported body extrusion version");
         }
         try {
@@ -48,9 +48,10 @@ public record BodyExtrusion(
                     new ExtrusionStart.Plane(ExtrusionStart.Plane.Source.CONSTRUCTION, data.getConstructionPlane());
                 case SKETCH_PLANE ->
                     new ExtrusionStart.Plane(ExtrusionStart.Plane.Source.SKETCH, data.getSketchPlane());
+                case BODY_FACE -> decodeFace(data.getBodyFace());
                 case START_NOT_SET -> ExtrusionStart.Sketch.PLANE;
             };
-            boolean newBody = custom.payloadVersion() == 3 && !data.hasTarget();
+            boolean newBody = custom.payloadVersion() >= 3 && !data.hasTarget();
             Operation operation = data.getSubtract() ? Operation.CUT : Operation.JOIN;
             return new BodyExtrusion(
                     new Feature.Extrude(
@@ -70,6 +71,28 @@ public record BodyExtrusion(
         } catch (com.google.protobuf.InvalidProtocolBufferException failure) {
             throw new IllegalArgumentException("Invalid body extrusion", failure);
         }
+    }
+
+    private static ExtrusionStart.BodyFace decodeFace(DocumentProto.FaceSupport face) {
+        return new ExtrusionStart.BodyFace(
+                new Feature.BodyRef(
+                        face.getBody().getFeatureId(), face.getBody().getOutputName()),
+                face.getNormalX(),
+                face.getNormalY(),
+                face.getNormalZ(),
+                face.getRank(),
+                face.getCount());
+    }
+
+    private static DocumentProto.FaceSupport encodeFace(ExtrusionStart.BodyFace face) {
+        return DocumentProto.FaceSupport.newBuilder()
+                .setBody(CutTargets.encode(face.body()))
+                .setNormalX(face.nx())
+                .setNormalY(face.ny())
+                .setNormalZ(face.nz())
+                .setRank(face.rank())
+                .setCount(face.count())
+                .build();
     }
 
     public BodyExtrusion(Feature.Extrude extrusion, Operation operation, Feature.BodyRef target) {
@@ -117,6 +140,7 @@ public record BodyExtrusion(
         switch (start) {
             case ExtrusionStart.Sketch ignored -> {}
             case ExtrusionStart.Offset offset -> data.setStartOffset(offset.millimeters());
+            case ExtrusionStart.BodyFace face -> data.setBodyFace(encodeFace(face));
             case ExtrusionStart.Plane plane -> {
                 switch (plane.source()) {
                     case ORIGIN -> data.setOriginPlane(plane.id());
@@ -125,10 +149,12 @@ public record BodyExtrusion(
                 }
             }
         }
-        int version = 3;
-        if (start == ExtrusionStart.Sketch.PLANE) {
-            version = additionalTargets.isEmpty() ? 1 : 2;
-        }
+        int version = switch (start) {
+            case ExtrusionStart.Sketch ignored -> additionalTargets.isEmpty() ? 1 : 2;
+            case ExtrusionStart.BodyFace ignored -> 4;
+            case ExtrusionStart.Offset ignored -> 3;
+            case ExtrusionStart.Plane ignored -> 3;
+        };
         return new Feature.Custom(
                 extrusion.id(),
                 "dev.voxelbrew",

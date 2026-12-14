@@ -5,12 +5,27 @@ import static org.assertj.core.api.Assertions.*;
 
 import dev.voxelbrew.api.model.sketch.*;
 import dev.voxelbrew.engine.sketch.*;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 
 class SketchSnappingTest {
     private static SketchGeometry geometry(Entity... entities) {
         return new SketchGeometry(List.of(entities), List.of(), List.of());
+    }
+
+    private static void assertOriginSnap(SketchTools.Tool tool, int index, Vec... points) {
+        var input = SketchTools.add(
+                geometry(), tool, "shape", List.of(points), List.of(), SketchTools.Options.defaults(tool));
+        var snaps = new ArrayList<SketchSnapping.Snap>(Collections.nCopies(points.length, null));
+        snaps.set(index, new SketchSnapping.Snap(ORIGIN, points[index]));
+        var snapped = SketchSnapping.constrain(input, input.entities(), "shape", tool, snaps);
+        assertThat(snapped.constraints())
+                .as(tool.name())
+                .anySatisfy(c -> assertThat(c.refs()).contains(ORIGIN));
+        assertThat(snapped.boundary()).isEqualTo(input.boundary());
+        assertThat(SketchSolver.solve(snapped).solved()).as(tool.name()).isTrue();
     }
 
     @Test
@@ -46,6 +61,56 @@ class SketchSnappingTest {
         assertThat(SketchSnapping.findWithCircleRim(g.entities(), center, 4))
                 .isEqualTo(new SketchSnapping.Snap(circle.ref(Part.CENTER), center));
         assertThat(SketchSnapping.find(g, rim, 4).ref()).isEqualTo(circle.ref(Part.CENTER));
+    }
+
+    @Test
+    void rectangleAnchorsEitherClickedCornerInEveryQuadrant() {
+        var origin = new Vec(0, 0);
+        for (double x : new double[] {-30, 30}) {
+            for (double y : new double[] {-20, 20}) {
+                var other = new Vec(x, y);
+                assertOriginSnap(SketchTools.Tool.RECTANGLE_TWO_POINT, 0, origin, other);
+                assertOriginSnap(SketchTools.Tool.RECTANGLE_TWO_POINT, 1, other, origin);
+            }
+        }
+    }
+
+    @Test
+    void originSnapsBindShapePointsAndCircumferences() {
+        var origin = new Vec(0, 0);
+        var a = new Vec(10, 0);
+        var b = new Vec(10, 10);
+        var c = new Vec(0, 10);
+        assertOriginSnap(SketchTools.Tool.RECTANGLE_THREE_POINT, 0, origin, a, b);
+        assertOriginSnap(SketchTools.Tool.RECTANGLE_CENTER, 1, b, origin);
+        assertOriginSnap(SketchTools.Tool.CIRCLE_CENTER, 0, origin, a);
+        assertOriginSnap(SketchTools.Tool.CIRCLE_CENTER, 1, a, origin);
+        assertOriginSnap(SketchTools.Tool.CIRCLE_TWO_POINT, 0, origin, a);
+        assertOriginSnap(SketchTools.Tool.CIRCLE_THREE_POINT, 2, a, b, origin);
+        assertOriginSnap(SketchTools.Tool.ARC_CENTER, 1, a, origin, b);
+        assertOriginSnap(SketchTools.Tool.ARC_THREE_POINT, 2, a, c, origin);
+        assertOriginSnap(SketchTools.Tool.POLYGON_INSCRIBED, 1, a, origin);
+        assertOriginSnap(SketchTools.Tool.POLYGON_EDGE, 0, origin, a, b);
+        assertOriginSnap(SketchTools.Tool.ELLIPSE, 1, a, origin, b);
+        assertOriginSnap(SketchTools.Tool.CONIC, 2, a, b, origin);
+        assertOriginSnap(SketchTools.Tool.FIT_SPLINE, 1, a, origin, b, c);
+        assertOriginSnap(SketchTools.Tool.CONTROL_SPLINE, 1, a, origin, b, c);
+        assertOriginSnap(SketchTools.Tool.TEXT, 0, origin);
+        assertOriginSnap(SketchTools.Tool.SLOT_CENTER_TO_CENTER, 0, origin, a, new Vec(5, 2));
+        assertOriginSnap(SketchTools.Tool.SLOT_OVERALL, 0, origin, a, new Vec(5, 2));
+        assertOriginSnap(SketchTools.Tool.SLOT_ARC_CENTER, 1, a, origin, b, new Vec(10, 8));
+        assertOriginSnap(SketchTools.Tool.SLOT_ARC_THREE_POINT, 2, a, c, origin, new Vec(10, 8));
+    }
+
+    @Test
+    void originSnapsBindCentersOfShapesMadeFromMultipleEntities() {
+        var origin = new Vec(0, 0);
+        var a = new Vec(10, 0);
+        var b = new Vec(15, 10);
+        assertOriginSnap(SketchTools.Tool.RECTANGLE_CENTER, 0, origin, b);
+        assertOriginSnap(SketchTools.Tool.POLYGON_INSCRIBED, 0, origin, a);
+        assertOriginSnap(SketchTools.Tool.POLYGON_CIRCUMSCRIBED, 0, origin, a);
+        assertOriginSnap(SketchTools.Tool.SLOT_CENTER_POINT, 0, origin, a, new Vec(5, 2));
     }
 
     @Test

@@ -52,7 +52,7 @@ final class SketchEditor extends BorderPane implements AutoCloseable {
 
     private final List<Vec> drawing = new ArrayList<>();
 
-    private final List<Ref> snaps = new ArrayList<>();
+    private final List<SketchSnapping.Snap> snaps = new ArrayList<>();
 
     private final List<Badge> badges = new ArrayList<>();
 
@@ -982,7 +982,7 @@ final class SketchEditor extends BorderPane implements AutoCloseable {
                 .getChildren()
                 .add(button(translations.translate("gui.add_numeric_point"), "sketch-add-point", () -> {
                     try {
-                        advancedPoint(new Vec(value(pointX, "X"), value(pointY, "Y")));
+                        advancedPoint(new Vec(value(pointX, "X"), value(pointY, "Y")), null);
                     } catch (RuntimeException failure) {
                         error.setText(failure.getMessage());
                     }
@@ -1021,7 +1021,7 @@ final class SketchEditor extends BorderPane implements AutoCloseable {
                 textVertical.getValue());
     }
 
-    private void advancedPoint(Vec point) {
+    private void advancedPoint(Vec point, SketchSnapping.Snap snap) {
         error.setText("");
         if (advanced == SketchTools.Tool.TEXT_ON_PATH) {
             var path = hitCurve(px(point), py(point), true);
@@ -1034,13 +1034,17 @@ final class SketchEditor extends BorderPane implements AutoCloseable {
                 return;
             }
         }
-        if (advanced.clicks() > 0 && drawing.size() >= advanced.clicks()) drawing.removeLast();
+        if (advanced.clicks() > 0 && drawing.size() >= advanced.clicks()) {
+            drawing.removeLast();
+            snaps.removeLast();
+        }
         if (advanced.clicks() == 0 && drawing.size() >= 3 && drawing.getFirst().distance(point) * scale < 7) {
             closedCurve.setSelected(true);
             finishAdvanced();
             return;
         }
         drawing.add(point);
+        snaps.add(snap);
         if (advanced.clicks() > 0 && drawing.size() == advanced.clicks()) finishAdvanced();
         else {
             draw();
@@ -1055,14 +1059,16 @@ final class SketchEditor extends BorderPane implements AutoCloseable {
         if (tool != Draw.ADVANCED) return;
         try {
             String entityId = id(advanced.name().toLowerCase(Locale.ROOT));
+            var source = withReferences(controller.definition(), selection);
+            source = withReferences(source, snapReferences());
             var next = SketchTools.add(
-                    withReferences(controller.definition(), selection),
-                    advanced,
-                    entityId,
-                    List.copyOf(drawing),
-                    List.copyOf(selection),
-                    options());
+                    source, advanced, entityId, List.copyOf(drawing), List.copyOf(selection), options());
             if (sizes != null) next = sizes.apply(next, entityId);
+            if (auto.isSelected()) {
+                var added = next.entities()
+                        .subList(source.entities().size(), next.entities().size());
+                next = SketchSnapping.constrain(next, added, entityId, advanced, snaps);
+            }
             boolean placingText = advanced == SketchTools.Tool.TEXT || advanced == SketchTools.Tool.TEXT_ON_PATH;
             if (placingText) {
                 next = next.replace(new TextMirror(mirrorHorizontal.isSelected(), mirrorVertical.isSelected())
@@ -1303,7 +1309,7 @@ final class SketchEditor extends BorderPane implements AutoCloseable {
     private Vec drawingPosition(MouseEvent event) {
         var pointer = model(event.getX(), event.getY());
         hoverSnap = null;
-        if (dimensionTool || auto.isSelected() && tool != Draw.SELECT) {
+        if (dimensionTool || auto.isSelected() && tool != Draw.SELECT && snapsForPlacement()) {
             var entities = visibleEntities(controller.displayed());
             hoverSnap = dimensionTool || tool == Draw.LINE
                     ? SketchSnapping.findWithCircleRim(entities, pointer, scale)
@@ -1318,6 +1324,14 @@ final class SketchEditor extends BorderPane implements AutoCloseable {
         return pointer;
     }
 
+    private boolean snapsForPlacement() {
+        return tool != Draw.ADVANCED
+                || switch (advanced) {
+                    case CIRCLE_TWO_TANGENT, CIRCLE_THREE_TANGENT, TEXT_ON_PATH -> false;
+                    default -> true;
+                };
+    }
+
     private void drawingClick(MouseEvent event) {
         if (sizeEntry != null && sides.getParent() == sizeEntry && !acceptPolygonSides()) return;
         closeSizeEntry();
@@ -1329,6 +1343,7 @@ final class SketchEditor extends BorderPane implements AutoCloseable {
         try {
             if (tool == Draw.ADVANCED && sizes != null) {
                 drawing.add(p);
+                snaps.add(null);
                 finishAdvanced(sizes);
                 return;
             }
@@ -1338,11 +1353,11 @@ final class SketchEditor extends BorderPane implements AutoCloseable {
                     var layout = SketchTools.PolygonLayout.fromVertex(drawing.getFirst(), p);
                     p = p.mix(layout.vertex(1, sides.integer()), .5);
                 }
-                advancedPoint(p);
+                advancedPoint(p, hit);
                 return;
             }
             drawing.add(p);
-            snaps.add(hit == null ? null : hit.ref());
+            snaps.add(hit);
             int count = switch (tool) {
                 case POINT -> 1;
                 case ARC -> 3;
@@ -1364,7 +1379,7 @@ final class SketchEditor extends BorderPane implements AutoCloseable {
                                 .toList())
                         .withBoundary(List.of());
             }
-            var g = withReferences(controller.definition(), snaps);
+            var g = withReferences(controller.definition(), snapReferences());
             var entities = new ArrayList<>(g.entities());
             entities.addAll(addition.entities());
             var constraints = new ArrayList<>(g.constraints());
@@ -1372,14 +1387,21 @@ final class SketchEditor extends BorderPane implements AutoCloseable {
             var boundary = new ArrayList<>(g.boundary());
             boundary.addAll(addition.boundary());
             var next = new SketchGeometry(entities, constraints, boundary);
-            next = addSnapConstraints(next, addition, id);
+            if (auto.isSelected()) {
+                var shape = switch (tool) {
+                    case POLYGON -> SketchTools.Tool.POLYGON_INSCRIBED;
+                    case ARC -> SketchTools.Tool.ARC_CENTER;
+                    default -> null;
+                };
+                next = SketchSnapping.constrain(next, addition.entities(), id, shape, snaps);
+            }
             SketchConstraints.validateGeometry(next);
             editDrawnGeometry(next, id, sizes);
             drawing.clear();
             snaps.clear();
             if (tool == Draw.LINE && (hit == null || hit.ref().part() == Part.OBJECT)) {
                 drawing.add(b);
-                snaps.add(new Ref(id, Part.END));
+                snaps.add(new SketchSnapping.Snap(new Ref(id, Part.END), b));
                 hoverSnap = null;
                 draw();
             } else {
@@ -3347,31 +3369,12 @@ final class SketchEditor extends BorderPane implements AutoCloseable {
         return SketchConstraints.referenceDimension(c) ? "(" + text + ")" : text;
     }
 
-    private SketchGeometry addSnapConstraints(SketchGeometry next, SketchGeometry addition, String id) {
-        if (auto.isSelected() && addition.entities().size() == 1) {
-            var entity = addition.entities().getFirst();
-            for (int i = 0; i < snaps.size(); i++) {
-                if (snaps.get(i) == null) continue;
-                Part part = switch (tool) {
-                    case POINT -> Part.POINT;
-                    case LINE -> i == 0 ? Part.START : Part.END;
-                    case CIRCLE -> i == 0 ? Part.CENTER : null;
-                    case ARC ->
-                        switch (i) {
-                            case 0 -> Part.CENTER;
-                            case 1 -> Part.START;
-                            default -> Part.END;
-                        };
-                    case SPLINE -> new Part[] {Part.START, Part.CONTROL1, Part.CONTROL2, Part.END}[i];
-                    default -> null;
-                };
-                if (part != null) {
-                    next = next.add(SketchConstraints.create(
-                            next, id + "-snap-" + i, Type.COINCIDENT, List.of(entity.ref(part), snaps.get(i)), 0));
-                }
-            }
-        }
-        return next;
+    private List<Ref> snapReferences() {
+        if (!auto.isSelected()) return List.of();
+        return snaps.stream()
+                .filter(Objects::nonNull)
+                .map(SketchSnapping.Snap::ref)
+                .toList();
     }
 
     private DimensionEndpoints dimensionEndpoints(Constraint c, SketchGeometry g) {

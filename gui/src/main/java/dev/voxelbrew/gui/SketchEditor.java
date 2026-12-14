@@ -50,6 +50,8 @@ final class SketchEditor extends BorderPane implements AutoCloseable {
     private final LinkedHashSet<Ref> selection = new LinkedHashSet<>();
     private final List<Entity> projection;
     private final List<ProjectionSource> projectionSources;
+    private final MenuButton projectionMenu = new MenuButton();
+    private final Label projectionName = new Label();
 
     private final List<Vec> drawing = new ArrayList<>();
 
@@ -134,6 +136,8 @@ final class SketchEditor extends BorderPane implements AutoCloseable {
     private Type activeConstraint;
 
     private boolean dimensionTool;
+    private ProjectionPreview projectionPreview;
+    private int hoveredProjection = -1;
 
     private HBox dimensionEntry;
     private HBox sizeEntry;
@@ -172,7 +176,9 @@ final class SketchEditor extends BorderPane implements AutoCloseable {
         ADVANCED
     }
 
-    record ProjectionSource(String label, java.util.function.Function<List<Entity>, List<Entity>> project) {}
+    record ProjectionSource(
+            String label,
+            java.util.function.BiFunction<List<Entity>, dev.voxelbrew.api.model.UuidGenerator, List<Entity>> project) {}
 
     private record Hit(Ref ref, Vec position) {}
 
@@ -530,7 +536,24 @@ final class SketchEditor extends BorderPane implements AutoCloseable {
         }
         hint.setWrapText(true);
         hint.getStyleClass().add("muted");
-        setTop(new VBox(9, header, tools, constraintBar, operationsBar(), hint));
+        projectionMenu.setId("sketch-projection-source");
+        projectionMenu.setText(translations.translate("sketch.projection.source"));
+        projectionMenu.setMinWidth(Region.USE_PREF_SIZE);
+        projectionMenu.managedProperty().bind(projectionMenu.visibleProperty());
+        projectionMenu.setVisible(false);
+        for (var source : projectionSources) {
+            var item = new MenuItem(source.label());
+            item.setOnAction(event -> applyProjection(source));
+            projectionMenu.getItems().add(item);
+        }
+        projectionName.setId("sketch-projection-hover");
+        projectionName.getStyleClass().add("selection-title");
+        projectionName.setMouseTransparent(true);
+        projectionName.setVisible(false);
+        var guidance = new HBox(10, hint, projectionMenu);
+        guidance.setAlignment(Pos.CENTER_LEFT);
+        HBox.setHgrow(hint, Priority.ALWAYS);
+        setTop(new VBox(9, header, tools, constraintBar, operationsBar(), guidance));
         BorderPane.setMargin(getTop(), new Insets(0, 0, 8, 0));
         canvas.setId("sketch-canvas");
         canvas.setFocusTraversable(true);
@@ -551,7 +574,9 @@ final class SketchEditor extends BorderPane implements AutoCloseable {
         rotationEntry.setManaged(false);
         rotationEntry.setVisible(false);
         var gizmo = viewGizmo();
-        var canvasHost = new StackPane(canvas, gizmo, pointerHint, rotationEntry);
+        var canvasHost = new StackPane(canvas, gizmo, pointerHint, rotationEntry, projectionName);
+        StackPane.setAlignment(projectionName, Pos.TOP_LEFT);
+        StackPane.setMargin(projectionName, new Insets(10));
         StackPane.setAlignment(gizmo, Pos.TOP_RIGHT);
         StackPane.setMargin(gizmo, new Insets(6));
         canvasHost.setMinSize(250, 200);
@@ -609,42 +634,62 @@ final class SketchEditor extends BorderPane implements AutoCloseable {
     }
 
     private void projectGeometry() {
-        var sources = new ComboBox<ProjectionSource>();
-        sources.setId("sketch-projection-source");
-        UiText.choices(sources, ProjectionSource::label);
-        sources.getItems().setAll(projectionSources);
-        sources.getSelectionModel().selectFirst();
-        var dialog = new Dialog<ProjectionSource>();
-        dialog.setTitle(translations.translate("sketch.projection.title"));
-        dialog.getDialogPane()
-                .setContent(
-                        InspectorDetails.field(new Label(translations.translate("sketch.projection.source")), sources));
-        dialog.getDialogPane().getButtonTypes().setAll(ButtonType.OK, ButtonType.CANCEL);
-        dialog.getDialogPane().lookupButton(ButtonType.OK).setId("sketch-projection-apply");
-        dialog.setResultConverter(type -> type == ButtonType.OK ? sources.getValue() : null);
-        Dialogs.show(dialog, getScene().getWindow(), translations).ifPresent(source -> {
-            var geometry = controller.definition();
-            var existing = visibleEntities(geometry).stream()
-                    .filter(entity -> Sketches.projected(entity.id()))
-                    .toList();
-            try {
-                var projected = source.project().apply(existing);
-                if (projected.isEmpty()) {
-                    error.setText(translations.translate("sketch.projection.noNewGeometry"));
-                    return;
-                }
-                var entities = new ArrayList<>(geometry.entities());
-                entities.addAll(projected);
-                var next = geometry.withEntities(entities);
-                tool(Draw.SELECT);
-                edit(next);
-            } catch (IllegalArgumentException invalid) {
-                error.setText(translations.tryTranslate(invalid.getMessage()).orElse(invalid.getMessage()));
+        boolean starting = projectionPreview == null;
+        tool(Draw.SELECT);
+        if (!starting) return;
+        projectionPreview = new ProjectionPreview(projectionSources);
+        projectionMenu.setVisible(true);
+        hint.setText(translations.translate("sketch.projection.pickPreview"));
+        canvas.setCursor(javafx.scene.Cursor.CROSSHAIR);
+        fit(false);
+    }
+
+    private void clearProjectionPicker() {
+        if (projectionPreview == null) return;
+        projectionPreview = null;
+        hoveredProjection = -1;
+        projectionMenu.setVisible(false);
+        projectionName.setVisible(false);
+        canvas.setCursor(javafx.scene.Cursor.DEFAULT);
+    }
+
+    private int pickProjection(MouseEvent event) {
+        return projectionPreview.pick(new Vec(event.getX(), event.getY()), this::projectionScreen);
+    }
+
+    private Vec projectionScreen(Vec point) {
+        return new Vec(px(point), py(point));
+    }
+
+    private void hoverProjection(int index) {
+        if (hoveredProjection == index) return;
+        hoveredProjection = index;
+        projectionName.setVisible(index >= 0);
+        if (index >= 0) projectionName.setText(projectionSources.get(index).label());
+        canvas.setCursor(index >= 0 ? javafx.scene.Cursor.HAND : javafx.scene.Cursor.CROSSHAIR);
+        draw();
+    }
+
+    private void applyProjection(ProjectionSource source) {
+        var geometry = controller.definition();
+        var existing = visibleEntities(geometry).stream()
+                .filter(entity -> Sketches.projected(entity.id()))
+                .toList();
+        try {
+            var projected = source.project().apply(existing, uuidGenerator);
+            if (projected.isEmpty()) {
+                error.setText(translations.translate("sketch.projection.noNewGeometry"));
                 return;
             }
+            var entities = new ArrayList<>(geometry.entities());
+            entities.addAll(projected);
+            var next = geometry.withEntities(entities);
+            tool(Draw.SELECT);
+            edit(next);
             hint.setText(translations.translate("sketch.projection.readOnly"));
-            fit(false);
-        });
+        } catch (IllegalArgumentException invalid) {
+            error.setText(translations.tryTranslate(invalid.getMessage()).orElse(invalid.getMessage()));
+        }
     }
 
     private void chooseSketchType() {
@@ -922,12 +967,17 @@ final class SketchEditor extends BorderPane implements AutoCloseable {
         canvas.setOnMouseReleased(this::releaseCanvas);
         canvas.setOnMouseClicked(this::clickCanvas);
         canvas.setOnMouseMoved(e -> {
+            if (projectionPreview != null) {
+                hoverProjection(pickProjection(e));
+                return;
+            }
             pointer = new javafx.geometry.Point2D(e.getX(), e.getY());
             if (sizeEntry != null) return;
             cursor = drawingPosition(e);
             if (tool != Draw.SELECT || dimensionTool) draw();
         });
         canvas.setOnMouseExited(e -> {
+            if (projectionPreview != null) hoverProjection(-1);
             pointer = null;
             hoverSnap = null;
             draw();
@@ -952,6 +1002,7 @@ final class SketchEditor extends BorderPane implements AutoCloseable {
     }
 
     private void tool(Draw next) {
+        clearProjectionPicker();
         rotatingText = null;
         closeSizeEntry();
         closeDimensionEntry();
@@ -2133,9 +2184,12 @@ final class SketchEditor extends BorderPane implements AutoCloseable {
     }
 
     private void fit(boolean centerOnOrigin) {
-        var points = visibleEntities(controller.displayed()).stream()
+        var geometry = visibleEntities(controller.displayed()).stream()
                 .flatMap(e -> displayCurves(controller.displayed(), e).stream())
-                .flatMap(e -> e.sample().stream())
+                .flatMap(e -> e.sample().stream());
+        var points = (projectionPreview == null
+                        ? geometry
+                        : java.util.stream.Stream.concat(geometry, projectionPreview.points()))
                 .map(viewBasis::project)
                 .toList();
         if (points.isEmpty()) {
@@ -2333,6 +2387,14 @@ final class SketchEditor extends BorderPane implements AutoCloseable {
         var g = controller.displayed();
         if (rotatingText != null) g = g.replace(rotatedText(rotatingText, rotationAngle));
         dimensionHits.clear();
+        if (projectionPreview != null) {
+            graphics.save();
+            graphics.setGlobalAlpha(.32);
+            drawEntities(graphics, g);
+            graphics.restore();
+            projectionPreview.draw(graphics, this::projectionScreen, hoveredProjection, dark);
+            return;
+        }
         drawEntities(graphics, g);
         drawDimensionPreview(g);
         drawAnnotations(graphics, g);
@@ -2728,6 +2790,11 @@ final class SketchEditor extends BorderPane implements AutoCloseable {
     }
 
     private void pressCanvas(MouseEvent e) {
+        if (projectionPreview != null && e.getButton() == MouseButton.PRIMARY) {
+            canvas.requestFocus();
+            moving = false;
+            return;
+        }
         if (dimensionEntry != null && e.getButton() == MouseButton.PRIMARY) return;
         canvas.requestFocus();
         lastX = pressX = e.getX();
@@ -2765,6 +2832,7 @@ final class SketchEditor extends BorderPane implements AutoCloseable {
     }
 
     private void dragCanvas(MouseEvent e) {
+        if (projectionPreview != null && !panning) return;
         if (panning) {
             centerX -= (e.getX() - lastX) / scale;
             centerY += (e.getY() - lastY) / scale;
@@ -2854,6 +2922,7 @@ final class SketchEditor extends BorderPane implements AutoCloseable {
     }
 
     private void releaseCanvas(MouseEvent e) {
+        if (projectionPreview != null && e.getButton() == MouseButton.PRIMARY) return;
         if (rotatingText != null) {
             updateRotation(e);
             var text = rotatingText;
@@ -2898,6 +2967,11 @@ final class SketchEditor extends BorderPane implements AutoCloseable {
 
     private void clickCanvas(MouseEvent e) {
         if (e.getButton() != MouseButton.PRIMARY || !e.isStillSincePress() || moving) return;
+        if (projectionPreview != null) {
+            int hit = pickProjection(e);
+            if (hit >= 0) applyProjection(projectionSources.get(hit));
+            return;
+        }
         if (dimensionEntry != null) {
             dimensionEntry.getChildren().getFirst().requestFocus();
             return;
@@ -3040,9 +3114,11 @@ final class SketchEditor extends BorderPane implements AutoCloseable {
                     : shortcutActions.get("sketch-tool-" + candidate.name().toLowerCase(Locale.ROOT));
             if (control != null) {
                 control.pseudoClassStateChanged(
-                        ACTIVE_TOOL, tool == candidate && activeConstraint == null && !dimensionTool);
+                        ACTIVE_TOOL,
+                        tool == candidate && activeConstraint == null && !dimensionTool && projectionPreview == null);
             }
         }
+        shortcutActions.get("sketch-project").pseudoClassStateChanged(ACTIVE_TOOL, projectionPreview != null);
         shortcutActions.get("sketch-dimension").pseudoClassStateChanged(ACTIVE_TOOL, dimensionTool);
         shortcutActions.get("sketch-apply-constraint").setVisible(activeConstraint != null);
     }

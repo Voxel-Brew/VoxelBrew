@@ -5672,7 +5672,7 @@ class WorkbenchUiTest {
         sketchReady();
 
         key(KeyCode.P);
-        click("sketch-projection-apply");
+        sketchClick(30, 0, false);
         sketchReady();
         var projected = sketchGeometry();
         assertThat(projected.entities()).hasSize(4).allMatch(SketchGeometry.Entity::construction);
@@ -5733,18 +5733,43 @@ class WorkbenchUiTest {
         sketchNumericPoint(50, 40);
         click("constraint-finish");
         ready();
+        click("constrained-sketch");
+        click("choose-plane-xy");
+        sketchReady();
+        sketchType(SketchTools.Tool.RECTANGLE_TWO_POINT);
+        sketchNumericPoint(60, 10);
+        sketchNumericPoint(100, 40);
+        click("constraint-finish");
+        ready();
         assertThat(fx(() -> workbench.controller().build().bodies())).isEmpty();
 
         click("constrained-sketch");
         click("choose-plane-xy");
         sketchReady();
         key(KeyCode.P);
-        click("sketch-projection-apply");
+        key(KeyCode.ESCAPE);
+        assertThat(sketchGeometry().entities()).isEmpty();
+        key(KeyCode.P);
+        fx(() -> {
+            var editor = (SketchEditor) node("#sketch-editor");
+            robot.mouseMove(editor.modelToScreen(new SketchGeometry.Vec(100, 25)));
+            return null;
+        });
+        Thread.sleep(150);
+        assertThat(fx(() -> ((Label) node("#sketch-projection-hover")).getText()))
+                .startsWith("2.");
+        fx(() -> {
+            Screenshot.save(
+                    stage.getScene(), Path.of(System.getProperty("voxelbrew.ui.artifacts"), "projection-picker.png"));
+            return null;
+        });
+        sketchClick(100, 25, false);
         sketchReady();
         var projected = sketchGeometry();
         assertThat(projected.entities()).hasSize(4).allMatch(SketchGeometry.Entity::construction);
         assertThat(projected.boundary()).isEmpty();
-        sketchDrag(30, 10, 30, 17, false);
+        assertThat(projected.entities()).allMatch(entity -> entity.at(0).x() >= 60 - 1e-6);
+        sketchDrag(80, 10, 80, 17, false);
         sketchReady();
         assertThat(sketchGeometry()).isEqualTo(projected);
         fx(() -> {
@@ -5754,7 +5779,7 @@ class WorkbenchUiTest {
         });
         click("constraint-finish");
         ready();
-        assertThat(document().features()).hasSize(2);
+        assertThat(document().features()).hasSize(3);
     }
 
     @Test

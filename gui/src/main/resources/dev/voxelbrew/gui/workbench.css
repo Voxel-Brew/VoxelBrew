@@ -581,14 +581,16 @@
   -fx-border-radius: 5;
   -fx-background-radius: 5;
 }
-#sketch-pointer-hint {
+#sketch-pointer-hint,
+#sketch-projection-hover {
   -fx-background-color: #263746;
   -fx-background-radius: 5;
   -fx-padding: 4 8;
   -fx-font-size: 12px;
   -fx-text-fill: white;
 }
-.dark #sketch-pointer-hint {
+.dark #sketch-pointer-hint,
+.dark #sketch-projection-hover {
   -fx-background-color: #e0e9f2;
   -fx-text-fill: #18232d;
 }

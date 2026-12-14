@@ -5,30 +5,147 @@ import dev.voxelbrew.api.model.mesh.MeshData;
 import dev.voxelbrew.api.model.mesh.MeshValidation;
 import dev.voxelbrew.api.model.printing.MeshGeometry;
 import java.awt.geom.Rectangle2D;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.List;
 
 /** Shared automatic bed orientation for desktop and headless preparation. */
 public final class PrintOrientation {
-    /** Reduce the XY footprint while preserving the horizontal center and each vertex's height. */
+    private static final int MAX_TILT_CANDIDATES = 32;
+    private static final int NORMAL_BUCKET_SCALE = 100;
+    private static final double CONTACT_TOLERANCE_MM = 1e-4;
+    private static final double OVERHANG_LIMIT = Math.sqrt(0.5);
+
+    private record Direction(double x, double y, double z) {
+        double dot(Direction other) {
+            return x * other.x + y * other.y + z * other.z;
+        }
+
+        Direction bucket() {
+            return new Direction(
+                    Math.round(x * NORMAL_BUCKET_SCALE),
+                    Math.round(y * NORMAL_BUCKET_SCALE),
+                    Math.round(z * NORMAL_BUCKET_SCALE));
+        }
+    }
+
+    private record Facet(int triangle, Direction normal, double area) {}
+
+    private record Candidate(Direction normal, double area) {}
+
+    private record Score(double overhang, double contact, double height) {
+        boolean betterThan(Score other, double areaTolerance) {
+            if (contact == 0) return false;
+            if (other.contact == 0) return true;
+            if (Math.abs(overhang - other.overhang) > areaTolerance) return overhang < other.overhang;
+            if (Math.abs(contact - other.contact) > areaTolerance) return contact > other.contact;
+            return height < other.height - CONTACT_TOLERANCE_MM;
+        }
+    }
+
+    /** Favor feasible bed contact, fewer steep overhangs, and a compact placement. */
     public static Transform autoOrient(MeshData mesh, Transform current) {
+        var tilt = bestTilt(mesh, current);
         var world = MeshGeometry.transform(mesh, current);
-        requireSurface(world);
         var original = footprint(world, 0);
-        var best = original;
+        var tilted = tilt == Transform.IDENTITY ? world : MeshGeometry.transform(world, tilt);
+        var best = footprint(tilted, 0);
         int bestAngle = 0;
         // Bounding rectangle area repeats every quarter turn. Keep the current pose on a tie.
         for (int degrees = -44; degrees <= 45; degrees++) {
             if (degrees == 0) continue;
-            var candidate = footprint(world, degrees);
+            var candidate = footprint(tilted, degrees);
             if (candidate.width * candidate.height < best.width * best.height * (1 - 1e-12)) {
                 best = candidate;
                 bestAngle = degrees;
             }
         }
-        if (bestAngle == 0) return current;
+        if (tilt == Transform.IDENTITY && bestAngle == 0) return current;
+        double dz = tilt == Transform.IDENTITY
+                ? 0
+                : MeshGeometry.bounds(world).minZ()
+                        - MeshGeometry.bounds(tilted).minZ();
         return Transform.translation(
-                        original.getCenterX() - best.getCenterX(), original.getCenterY() - best.getCenterY(), 0)
+                        original.getCenterX() - best.getCenterX(), original.getCenterY() - best.getCenterY(), dz)
                 .compose(Transform.rotation(0, 0, bestAngle))
+                .compose(tilt)
                 .compose(current);
+    }
+
+    private static Transform bestTilt(MeshData mesh, Transform current) {
+        var facets = new ArrayList<Facet>();
+        var directions = new LinkedHashMap<Direction, Candidate>();
+        double totalArea = 0;
+        for (int triangle = 0; triangle < mesh.triangleCount(); triangle++) {
+            var cross = MeshValidation.normal(mesh, triangle);
+            double length = Math.hypot(Math.hypot(cross[0], cross[1]), cross[2]);
+            if (length < 1e-12) continue;
+            var normal = new Direction(cross[0] / length, cross[1] / length, cross[2] / length);
+            double area = length / 2;
+            facets.add(new Facet(triangle, normal, area));
+            directions.merge(
+                    normal.bucket(),
+                    new Candidate(normal, area),
+                    (first, next) -> new Candidate(first.normal(), first.area() + next.area()));
+            totalArea += area;
+        }
+        if (facets.isEmpty()) {
+            throw new IllegalArgumentException("Cannot orient a mesh with no nondegenerate triangles");
+        }
+
+        var matrix = current.matrix();
+        var down = new Direction(-matrix[8], -matrix[9], -matrix[10]);
+        var best = down;
+        var bestScore = score(mesh, facets, down);
+        // Group near-parallel facets and bound the number of whole-mesh scoring passes.
+        var candidates = directions.values().stream()
+                .sorted(Comparator.comparingDouble(Candidate::area).reversed())
+                .limit(MAX_TILT_CANDIDATES)
+                .toList();
+        for (var candidate : candidates) {
+            var score = score(mesh, facets, candidate.normal());
+            if (score.betterThan(bestScore, totalArea * 1e-9)) {
+                best = candidate.normal();
+                bestScore = score;
+            }
+        }
+        if (best == down) return Transform.IDENTITY;
+        double x = best.x() * matrix[0] + best.y() * matrix[1] + best.z() * matrix[2];
+        double y = best.x() * matrix[4] + best.y() * matrix[5] + best.z() * matrix[6];
+        double z = -best.dot(down);
+        double azimuth = Math.toDegrees(Math.atan2(y, x));
+        double angle = Math.toDegrees(Math.atan2(Math.hypot(x, y), -z));
+        return Transform.rotation(0, angle, azimuth).compose(Transform.rotation(0, 0, -azimuth));
+    }
+
+    private static Score score(MeshData mesh, List<Facet> facets, Direction down) {
+        var projections = new double[mesh.vertexCount()];
+        double bed = Double.NEGATIVE_INFINITY;
+        double top = Double.POSITIVE_INFINITY;
+        for (int vertex = 0; vertex < projections.length; vertex++) {
+            double projection = mesh.coordinate(vertex, 0) * down.x()
+                    + mesh.coordinate(vertex, 1) * down.y()
+                    + mesh.coordinate(vertex, 2) * down.z();
+            projections[vertex] = projection;
+            bed = Math.max(bed, projection);
+            top = Math.min(top, projection);
+        }
+        double contact = 0;
+        double overhang = 0;
+        for (var facet : facets) {
+            double facingDown = facet.normal().dot(down);
+            if (facingDown <= OVERHANG_LIMIT) continue;
+            int triangle = facet.triangle();
+            if (bed - projections[mesh.vertexIndex(triangle, 0)] <= CONTACT_TOLERANCE_MM
+                    && bed - projections[mesh.vertexIndex(triangle, 1)] <= CONTACT_TOLERANCE_MM
+                    && bed - projections[mesh.vertexIndex(triangle, 2)] <= CONTACT_TOLERANCE_MM) {
+                contact += facet.area();
+            } else {
+                overhang += facet.area() * (facingDown - OVERHANG_LIMIT);
+            }
+        }
+        return new Score(overhang, contact, bed - top);
     }
 
     private static Rectangle2D.Double footprint(MeshData world, int degrees) {
@@ -42,14 +159,6 @@ public final class PrintOrientation {
             else bounds.add(rotatedX, rotatedY);
         }
         return bounds;
-    }
-
-    private static void requireSurface(MeshData mesh) {
-        for (int triangle = 0; triangle < mesh.triangleCount(); triangle++) {
-            var normal = MeshValidation.normal(mesh, triangle);
-            if (Math.hypot(Math.hypot(normal[0], normal[1]), normal[2]) >= 1e-12) return;
-        }
-        throw new IllegalArgumentException("Cannot orient a mesh with no nondegenerate triangles");
     }
 
     /** Rotate about the placed center in world/local axes, preserving bed clearance. */

@@ -26,6 +26,8 @@ jobs:
           distribution: temurin
           java-version: "21"
       - uses: gradle/actions/setup-gradle@v4
+      - name: Check translation keys
+        run: ./gradlew --build-cache checkTranslationKeys -PbundleSlicers=false
       - uses: ./.github/actions/cache-protoc
       - name: Check Java member order
         run: ./gradlew --build-cache checkJavaMemberOrder -PbundleSlicers=false

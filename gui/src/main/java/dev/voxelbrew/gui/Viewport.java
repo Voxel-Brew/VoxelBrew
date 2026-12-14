@@ -121,7 +121,7 @@ public final class Viewport extends StackPane {
     private boolean edgePickEnabled;
 
     private String selected;
-    private java.util.Set<String> extrusionBodies = java.util.Set.of();
+    private java.util.Set<String> highlightedBodies = java.util.Set.of();
 
     private List<Feature> shownSketches = List.of();
 
@@ -1325,16 +1325,16 @@ public final class Viewport extends StackPane {
                 material = new PhongMaterial(key.equals(id) ? Color.web("#fff7e6") : Color.WHITE);
                 material.setSpecularColor(Color.BLACK);
             }
-            if (extrusionBodies.contains(key)) material.setDiffuseColor(Color.web("#efb865"));
+            if (highlightedBodies.contains(key)) material.setDiffuseColor(Color.web("#efb865"));
             view.setMaterial(material);
         });
-        edgeViews.forEach((key, view) ->
-                view.setMaterial(new PhongMaterial(key.equals(id) ? Color.web("#a86600") : Color.web("#202124"))));
+        edgeViews.forEach((key, view) -> view.setMaterial(new PhongMaterial(
+                key.equals(id) || highlightedBodies.contains(key) ? Color.web("#a86600") : Color.web("#202124"))));
     }
 
-    void highlightExtrusionBodies(java.util.Set<String> ids) {
-        if (extrusionBodies.equals(ids)) return;
-        extrusionBodies = java.util.Set.copyOf(ids);
+    void highlightBodies(java.util.Set<String> ids) {
+        if (highlightedBodies.equals(ids)) return;
+        highlightedBodies = java.util.Set.copyOf(ids);
         select(selected);
     }
 

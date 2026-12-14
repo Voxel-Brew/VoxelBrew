@@ -146,6 +146,23 @@ std::shared_ptr<const TopoDS_Shape> lookup(jlong id) {
     return entry->second;
 }
 
+TopoDS_Shape booleanShape(JNIEnv* env, const TopoDS_Shape& source, jlongArray ids,
+                          BRepAlgoAPI_BooleanOperation& operation, const char* failure) {
+    auto count = env->GetArrayLength(ids);
+    std::vector<jlong> handles(count);
+    env->GetLongArrayRegion(ids, 0, count, handles.data());
+    TopTools_ListOfShape arguments, tools;
+    arguments.Append(source);
+    for (auto handle : handles) tools.Append(*lookup(handle));
+    operation.SetArguments(arguments);
+    operation.SetTools(tools);
+    operation.SetNonDestructive(true);
+    operation.Build();
+    if (!operation.IsDone() || operation.HasErrors()) throw std::runtime_error(failure);
+    operation.SimplifyResult();
+    return operation.Shape();
+}
+
 jlong ownValidBRep(const TopoDS_Shape& shape) {
     int solids = 0;
     for (TopExp_Explorer it(shape, TopAbs_SOLID); it.More(); it.Next()) ++solids;
@@ -431,31 +448,31 @@ JNIEXPORT jlong JNICALL Java_dev_voxelbrew_engine_geometry_NativeKernel_combine(
                                                                                 jboolean subtract) {
     return guarded<jlong>(env, "body extrusion", 0, [&] {
         const auto source = lookup(id);
-        auto count = env->GetArrayLength(ids);
-        if (count == 0) throw std::invalid_argument("Select at least one profile");
-        std::vector<jlong> handles(count);
-        env->GetLongArrayRegion(ids, 0, count, handles.data());
-        TopTools_ListOfShape arguments, tools;
-        arguments.Append(*source);
-        for (auto handle : handles) tools.Append(*lookup(handle));
+        if (env->GetArrayLength(ids) == 0)
+            throw std::invalid_argument("Select at least one profile");
         BRepAlgoAPI_Fuse fuse;
         BRepAlgoAPI_Cut cut;
         BRepAlgoAPI_BooleanOperation& op = subtract
                                                ? static_cast<BRepAlgoAPI_BooleanOperation&>(cut)
                                                : static_cast<BRepAlgoAPI_BooleanOperation&>(fuse);
-        op.SetArguments(arguments);
-        op.SetTools(tools);
-        op.SetNonDestructive(true);
-        op.Build();
-        if (!op.IsDone() || op.HasErrors()) throw std::runtime_error("boolean extrusion failed");
-        op.SimplifyResult();
+        auto result = booleanShape(env, *source, ids, op, "boolean extrusion failed");
         GProp_GProps before, after;
         BRepGProp::VolumeProperties(*source, before);
-        BRepGProp::VolumeProperties(op.Shape(), after);
+        BRepGProp::VolumeProperties(result, after);
         if (std::abs(after.Mass() - before.Mass()) <=
             Precision::Confusion() * Precision::Confusion() * Precision::Confusion())
             throw std::runtime_error("extrusion does not change the target body");
-        return own(op.Shape());
+        return own(result);
+    });
+}
+
+JNIEXPORT jlong JNICALL Java_dev_voxelbrew_engine_geometry_NativeKernel_join(JNIEnv* env, jclass,
+                                                                             jlong id,
+                                                                             jlongArray ids) {
+    return guarded<jlong>(env, "join bodies", 0, [&] {
+        const auto source = lookup(id);
+        BRepAlgoAPI_Fuse fuse;
+        return own(booleanShape(env, *source, ids, fuse, "boolean join failed"));
     });
 }
 

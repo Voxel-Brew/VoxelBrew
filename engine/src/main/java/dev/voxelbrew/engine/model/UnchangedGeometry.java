@@ -47,6 +47,7 @@ public final class UnchangedGeometry implements Predicate<Feature.BodyRef> {
         if (current instanceof Feature.Custom
                 && !BodyExtrusion.matches(current)
                 && !BodyPattern.matches(current)
+                && !BodyJoin.matches(current)
                 && !CutTargets.through(current)) return;
         if (current.equals(old) && GeometryInputs.of(current).stream().allMatch(this)) {
             features.add(current.id());

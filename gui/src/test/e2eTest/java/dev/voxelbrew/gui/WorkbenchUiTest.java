@@ -7842,6 +7842,7 @@ class WorkbenchUiTest {
                     "chamfer",
                     "shell",
                     "split-body",
+                    "join-bodies-command",
                     "body-rectangular",
                     "body-circular",
                     "body-mirror" -> "operations-menu";
@@ -10198,6 +10199,61 @@ class WorkbenchUiTest {
         assertThat(cut.operation()).isEqualTo(BodyExtrusion.Operation.CUT);
         assertThat(cut.target()).isEqualTo(body.output());
         assertThat(volume()).isCloseTo(original - 8 * Math.PI, within(.001));
+    }
+
+    @Test
+    void joinBodiesCombinesViewportAndListSelection() throws Exception {
+        var features = new java.util.ArrayList<Feature>();
+        for (int i = 0; i < 3; i++) {
+            String sketch = "join-sketch-" + i;
+            features.add(new Feature.Sketch(
+                    sketch, "rectangle", Feature.Plane.origin("XY"), new Feature.Rectangle(i * 8, 0, 10, 10)));
+            features.add(new Feature.Extrude("join-source-" + i, new Feature.ProfileRef(sketch, "rectangle"), 10));
+        }
+        Path input = directory.resolve("join bodies.vxb");
+        DocumentWriter.save(new CadDocument("join-test", features, features.size()), input, false);
+        fx(() -> workbench.controller().openOriginal(input)).get(20, TimeUnit.SECONDS);
+        ready();
+        fx(() -> {
+            workbench.viewport().standardView("Top");
+            return null;
+        });
+        click("join-bodies-command");
+        assertThat(fx(() -> node("#join-apply").isDisabled())).isTrue();
+        var viewportSelected = new CountDownLatch(1);
+        fx(() -> {
+            var list = (javafx.scene.layout.VBox) node("#join-bodies");
+            var first = (CheckBox) list.getChildren().getFirst();
+            first.selectedProperty().addListener((observable, previous, selected) -> {
+                if (selected) viewportSelected.countDown();
+            });
+            var point = workbench.viewport().modelToScreen(new Point3D(4, 5, 10));
+            assertThat(point).isNotNull();
+            robot.mouseMove(point);
+            robot.mouseClick(MouseButton.PRIMARY);
+            return null;
+        });
+        assertThat(viewportSelected.await(5, TimeUnit.SECONDS)).isTrue();
+        fx(() -> {
+            var list = (javafx.scene.layout.VBox) node("#join-bodies");
+            assertThat(node("#join-apply").isDisabled()).isTrue();
+            ((CheckBox) list.getChildren().get(1)).fire();
+            ((CheckBox) list.getChildren().get(2)).fire();
+            assertThat(node("#join-apply").isDisabled()).isFalse();
+            return null;
+        });
+        click("join-keep-originals");
+        fx(() -> {
+            Screenshot.save(stage.getScene(), Path.of(System.getProperty("voxelbrew.ui.artifacts"), "join-bodies.png"));
+            return null;
+        });
+        click("join-apply");
+        ready();
+        assertThat(fx(() -> workbench.controller().build().bodies())).hasSize(4);
+        var join =
+                dev.voxelbrew.engine.model.BodyJoin.from(document().features().getLast());
+        assertThat(join.bodies()).hasSize(3);
+        assertThat(join.keepOriginals()).isTrue();
     }
 
     @Test

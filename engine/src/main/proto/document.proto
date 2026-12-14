@@ -262,6 +262,12 @@ message BodyExtrusion {
     FaceSupport body_face = 9;
   }
 }
+
+message BodyJoin {
+  repeated BodyRef bodies = 1;
+  bool keep_originals = 2;
+}
+
 message BodyPattern {
   BodyRef source = 1;
   string kind = 2;

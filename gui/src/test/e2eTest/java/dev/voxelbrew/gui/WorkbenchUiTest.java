@@ -10022,7 +10022,10 @@ class WorkbenchUiTest {
         choice("extrude-operation", 2);
         assertThat(fx(() -> ((FormulaField) workbench.lookup("#repair-output")).expressionType()))
                 .isEqualTo(FormulaField.ExpressionType.STRING);
-        text("repair-output", "=\"bo\"+\"dy\"");
+        fx(() -> {
+            ((FormulaField) node("#repair-output")).setText("=\"bo\"+\"dy\"");
+            return null;
+        });
         click("repair");
         ready();
         text("dimension-distance", "-2");

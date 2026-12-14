@@ -5058,6 +5058,69 @@ class WorkbenchUiTest {
     }
 
     @Test
+    void extrusionStartsFromOffsetAndCanBeEditedToUseAReferencePlane() throws Exception {
+        var plane = new ConstructionFeature(
+                "datum",
+                dev.voxelbrew.api.model.construction.ConstructionTools.Tool.OFFSET_PLANE,
+                List.of(ConstructionFeature.Input.originPlane(2)),
+                24,
+                false);
+        var sketch = new Feature.Sketch(
+                "profile", "rectangle", Feature.Plane.origin("XY"), new Feature.Rectangle(0, 0, 10, 8));
+        Path input = directory.resolve("extrusion start.vxb");
+        DocumentWriter.save(new CadDocument("extrusion-start", List.of(plane, sketch), 2), input, false);
+        fx(() -> workbench.controller().openOriginal(input)).get(20, TimeUnit.SECONDS);
+        ready();
+        fx(() -> {
+            ((Button) node("#history-1")).fire();
+            ((MenuButton) node("#operations-menu"))
+                    .getItems().stream()
+                            .filter(item -> "extrude".equals(item.getId()))
+                            .findFirst()
+                            .orElseThrow()
+                            .fire();
+            ((ComboBox<?>) node("#extrude-start")).getSelectionModel().select(1);
+            ((TextField) node("#extrude-start-offset")).setText("1 cm");
+            return null;
+        });
+        ready();
+        fx(() -> {
+            Screenshot.save(
+                    stage.getScene(),
+                    Path.of(System.getProperty("voxelbrew.ui.artifacts"), "extrude-start-offset.png"));
+            return null;
+        });
+        fx(() -> {
+            var commit = (Button) node("#commit-extrusion");
+            assertThat(commit.isDisabled()).isFalse();
+            commit.fire();
+            return null;
+        });
+        ready();
+        assertThat(BodyExtrusion.from(document().features().getLast()).start())
+                .isEqualTo(new ExtrusionStart.Offset(10));
+
+        fx(() -> {
+            ((ComboBox<?>) node("#extrude-start")).getSelectionModel().select(2);
+            ((Button) node("#apply-extrude-start")).fire();
+            return null;
+        });
+        ready();
+        var saved = document();
+        assertThat(BodyExtrusion.from(saved.features().getLast()).start())
+                .isEqualTo(new ExtrusionStart.Plane(ExtrusionStart.Plane.Source.CONSTRUCTION, "datum"));
+        assertThat(saved.parameters().bindings()).isEmpty();
+        assertThat(fx(() -> workbench
+                        .controller()
+                        .build()
+                        .bodies()
+                        .getFirst()
+                        .bounds()
+                        .minZ()))
+                .isCloseTo(24, within(1e-6));
+    }
+
+    @Test
     void twoParallelLinesDimensionUsesInlineFormulaParametersAndPersists() throws Exception {
         ready();
         click("parameters");

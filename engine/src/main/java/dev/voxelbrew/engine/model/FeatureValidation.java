@@ -9,7 +9,7 @@ final class FeatureValidation {
     static void validate(Feature feature) {
         if (feature instanceof Feature.Sketch sketch) {
             validateSketch(sketch);
-        } else if (BodyExtrusion.modifiesBody(feature)) {
+        } else if (feature instanceof Feature.Custom && BodyExtrusion.matches(feature)) {
             validate(BodyExtrusion.from(feature).extrusion());
         } else if (BodyPattern.matches(feature)) {
             BodyPattern.from(feature);

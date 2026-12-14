@@ -71,10 +71,8 @@ public final class ModelSession {
     private static Feature withDimension(Feature feature, String field, double value) {
         if (feature instanceof ConstructionFeature c && field.equals("value")) {
             return new ConstructionFeature(c.id(), c.tool(), c.inputs(), value, c.alternate());
-        } else if (BodyExtrusion.modifiesBody(feature) && field.equals("distance")) {
-            return BodyExtrusion.from(feature).withDistance(value);
-        } else if (feature instanceof Feature.Extrude e && field.equals("distance")) {
-            return new Feature.Extrude(e.id(), e.profile(), value);
+        } else if (BodyExtrusion.matches(feature)) {
+            return dev.voxelbrew.engine.parameters.FeatureDimensions.apply(feature, java.util.Map.of(field, value));
         } else if (feature instanceof Feature.EdgeFinish f && field.equals("size")) {
             return new Feature.EdgeFinish(f.id(), f.body(), f.kind(), value, f.edges());
         } else if (feature instanceof Feature.Shell s && field.equals("thickness")) {
@@ -123,7 +121,8 @@ public final class ModelSession {
                                 extrusion.extrusion(),
                                 extrusion.operation(),
                                 inputs.getFirst(),
-                                inputs.subList(1, inputs.size()))
+                                inputs.subList(1, inputs.size()),
+                                extrusion.start())
                         .feature();
             }
         }
@@ -294,7 +293,7 @@ public final class ModelSession {
             String featureId, String field, double value, java.nio.file.Path pluginDirectory) {
         Feature feature = features.get(index(featureId));
         if (feature instanceof Feature.Custom custom
-                && !BodyExtrusion.modifiesBody(feature)
+                && !BodyExtrusion.matches(feature)
                 && !BodyPattern.matches(feature)) {
             try (var registry = new dev.voxelbrew.engine.feature.FeatureRegistry(pluginDirectory)) {
                 replace(registry.edit(custom, java.util.Map.of(field, value)));

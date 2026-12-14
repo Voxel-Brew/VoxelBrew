@@ -2,6 +2,7 @@ package dev.voxelbrew.gui;
 
 import dev.voxelbrew.api.i18n.TranslationService;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import javafx.animation.PauseTransition;
 import javafx.application.Platform;
@@ -12,14 +13,15 @@ import javafx.util.Duration;
 
 /** Descriptions are keyed by stable control identities, independently of their display captions. */
 final class UiHelp {
+    private static final Map<String, String> HELP_ALIASES =
+            Map.of("edit-cut-profile", "cut", "join-apply", "join-bodies-command");
+
     static String description(TranslationService translations, String id) {
         return KeyboardShortcuts.describe(translations, id, baseDescription(translations, id));
     }
 
     static String baseDescription(TranslationService translations, String id) {
-        String key = id;
-        if (id.equals("edit-cut-profile")) return translations.translate("help.cut");
-        if (id.equals("join-apply")) return translations.translate("help.join-bodies-command");
+        String key = HELP_ALIASES.getOrDefault(id, id);
         if (id.startsWith("print-remove-plate-")) {
             return translations.translate("help.print-remove-plate");
         }

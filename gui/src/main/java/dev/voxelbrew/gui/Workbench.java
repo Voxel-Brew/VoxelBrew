@@ -1565,37 +1565,44 @@ public final class Workbench extends BorderPane implements AutoCloseable {
             dimension(feature, "offset", s.plane().offset());
             referenceEditor(feature, null, s.body());
         } else if (BodyJoin.matches(feature)) {
-            var join = BodyJoin.from(feature);
-            var details = new InspectorDetails();
-            for (var ref : join.bodies()) {
-                details.row(translations.translate("gui.input_body"), targetLabel(ref));
-            }
-            if (join.keepOriginals()) form.getChildren().add(new Label(translations.translate("join.keep_originals")));
-            form.getChildren().add(details);
+            inspectBodyJoin(feature);
         } else if (BodyPattern.matches(feature)) {
-            var pattern = BodyPattern.from(feature);
-            var details = new InspectorDetails();
-            details.row(translations.translate("gui.input_body"), targetLabel(pattern.source()));
-            boolean circular = pattern.kind() == BodyPattern.Kind.CIRCULAR;
-            details.row(
-                    translations.translate(circular ? "pattern.axis" : "pattern.plane"),
-                    BodyPatternEditor.axisName(pattern.axis(), circular));
-            for (var dim : FeatureDimensions.list(feature)) {
-                var caption =
-                        BodyPatternEditor.caption(dim.target().field(), pattern.kind(), pattern.axis(), translations);
-                details.row(caption, numericText(dim.value()));
-            }
-            form.getChildren().add(details);
-            form.getChildren()
-                    .add(button(
-                            translations.translate("parameter.edit"),
-                            "edit-body-pattern",
-                            () -> editBodyPattern(pattern.kind(), feature)));
+            inspectBodyPattern(feature);
         } else if (feature instanceof Feature.Custom custom) {
             inspectPlugin(custom);
         }
         form.getChildren().add(featureDiagnostics);
         updateFeatureDiagnostics();
+    }
+
+    private void inspectBodyJoin(Feature feature) {
+        var join = BodyJoin.from(feature);
+        var details = new InspectorDetails();
+        for (var ref : join.bodies()) {
+            details.row(translations.translate("gui.input_body"), targetLabel(ref));
+        }
+        if (join.keepOriginals()) form.getChildren().add(new Label(translations.translate("join.keep_originals")));
+        form.getChildren().add(details);
+    }
+
+    private void inspectBodyPattern(Feature feature) {
+        var pattern = BodyPattern.from(feature);
+        var details = new InspectorDetails();
+        details.row(translations.translate("gui.input_body"), targetLabel(pattern.source()));
+        boolean circular = pattern.kind() == BodyPattern.Kind.CIRCULAR;
+        details.row(
+                translations.translate(circular ? "pattern.axis" : "pattern.plane"),
+                BodyPatternEditor.axisName(pattern.axis(), circular));
+        for (var dim : FeatureDimensions.list(feature)) {
+            var caption = BodyPatternEditor.caption(dim.target().field(), pattern.kind(), pattern.axis(), translations);
+            details.row(caption, numericText(dim.value()));
+        }
+        form.getChildren().add(details);
+        form.getChildren()
+                .add(button(
+                        translations.translate("parameter.edit"),
+                        "edit-body-pattern",
+                        () -> editBodyPattern(pattern.kind(), feature)));
     }
 
     private void inspectPlugin(Feature.Custom custom) {

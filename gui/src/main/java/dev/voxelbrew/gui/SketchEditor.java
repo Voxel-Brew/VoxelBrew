@@ -49,6 +49,7 @@ final class SketchEditor extends BorderPane implements AutoCloseable {
 
     private final LinkedHashSet<Ref> selection = new LinkedHashSet<>();
     private final List<Entity> projection;
+    private final List<ProjectionSource> projectionSources;
 
     private final List<Vec> drawing = new ArrayList<>();
 
@@ -171,6 +172,8 @@ final class SketchEditor extends BorderPane implements AutoCloseable {
         ADVANCED
     }
 
+    record ProjectionSource(String label, java.util.function.Function<List<Entity>, List<Entity>> project) {}
+
     private record Hit(Ref ref, Vec position) {}
 
     private record TextEdit(SketchGeometry geometry, ParameterSet parameters) {}
@@ -203,6 +206,7 @@ final class SketchEditor extends BorderPane implements AutoCloseable {
             Feature.Sketch sketch,
             Feature.Plane selectedPlane,
             List<Entity> projection,
+            List<ProjectionSource> projectionSources,
             List<Feature> features,
             ParameterSet parameters,
             TranslationService translations,
@@ -216,6 +220,7 @@ final class SketchEditor extends BorderPane implements AutoCloseable {
                 sketch,
                 selectedPlane,
                 projection,
+                projectionSources,
                 features,
                 parameters,
                 previous.getStyleClass().contains("dark"),
@@ -356,6 +361,7 @@ final class SketchEditor extends BorderPane implements AutoCloseable {
             Feature.Sketch sketch,
             Feature.Plane selectedPlane,
             List<Entity> projection,
+            List<ProjectionSource> projectionSources,
             List<Feature> features,
             ParameterSet parameters,
             boolean dark,
@@ -377,6 +383,7 @@ final class SketchEditor extends BorderPane implements AutoCloseable {
         redo.setText(translations.translate("action.redo"));
         this.original = sketch;
         this.projection = List.copyOf(projection);
+        this.projectionSources = List.copyOf(projectionSources);
         uuidGenerator = parameters.uuidGenerator();
         this.selectedPlane = sketch == null ? selectedPlane : sketch.plane();
 
@@ -437,6 +444,10 @@ final class SketchEditor extends BorderPane implements AutoCloseable {
         tools.getChildren().add(createType);
         tools.getChildren()
                 .add(button(translations.translate("gui.sketch_dimension"), "sketch-dimension", this::startDimension));
+        var project =
+                button(translations.translate("sketch.projection.title"), "sketch-project", this::projectGeometry);
+        project.setDisable(projectionSources.isEmpty());
+        tools.getChildren().add(project);
         splineDegree.getItems().setAll(3, 5);
         splineDegree.setValue(3);
         splineDegree.setId("sketch-spline-degree");
@@ -595,6 +606,45 @@ final class SketchEditor extends BorderPane implements AutoCloseable {
                     draw();
                 },
                 target -> true);
+    }
+
+    private void projectGeometry() {
+        var sources = new ComboBox<ProjectionSource>();
+        sources.setId("sketch-projection-source");
+        UiText.choices(sources, ProjectionSource::label);
+        sources.getItems().setAll(projectionSources);
+        sources.getSelectionModel().selectFirst();
+        var dialog = new Dialog<ProjectionSource>();
+        dialog.setTitle(translations.translate("sketch.projection.title"));
+        dialog.getDialogPane()
+                .setContent(
+                        InspectorDetails.field(new Label(translations.translate("sketch.projection.source")), sources));
+        dialog.getDialogPane().getButtonTypes().setAll(ButtonType.OK, ButtonType.CANCEL);
+        dialog.getDialogPane().lookupButton(ButtonType.OK).setId("sketch-projection-apply");
+        dialog.setResultConverter(type -> type == ButtonType.OK ? sources.getValue() : null);
+        Dialogs.show(dialog, getScene().getWindow(), translations).ifPresent(source -> {
+            var geometry = controller.definition();
+            var existing = visibleEntities(geometry).stream()
+                    .filter(entity -> Sketches.projected(entity.id()))
+                    .toList();
+            try {
+                var projected = source.project().apply(existing);
+                if (projected.isEmpty()) {
+                    error.setText(translations.translate("sketch.projection.noNewGeometry"));
+                    return;
+                }
+                var entities = new ArrayList<>(geometry.entities());
+                entities.addAll(projected);
+                var next = geometry.withEntities(entities);
+                tool(Draw.SELECT);
+                edit(next);
+            } catch (IllegalArgumentException invalid) {
+                error.setText(translations.tryTranslate(invalid.getMessage()).orElse(invalid.getMessage()));
+                return;
+            }
+            hint.setText(translations.translate("sketch.projection.readOnly"));
+            fit(false);
+        });
     }
 
     private void chooseSketchType() {
@@ -1490,7 +1540,7 @@ final class SketchEditor extends BorderPane implements AutoCloseable {
         try {
             var g = withReferences(controller.definition(), selection);
             var refs = List.copyOf(selection);
-            if (refs.stream().allMatch(r -> FaceProjection.reference(r.entityId()))) return;
+            if (refs.stream().allMatch(r -> Sketches.projected(r.entityId()))) return;
             if (type == Type.FIX) {
                 var existing = g.constraints().stream()
                         .filter(c -> c.type() == Type.FIX && c.refs().equals(refs))
@@ -1521,10 +1571,9 @@ final class SketchEditor extends BorderPane implements AutoCloseable {
         constraints.getSelectionModel().clearSelection();
         dimensionTool = true;
         String guidance = translations.translate("gui.dimension_hint");
-        hint.setText(
-                projection.isEmpty()
-                        ? guidance
-                        : guidance + "\n" + translations.translate("sketch.projection.readOnly"));
+        boolean hasProjection =
+                visibleEntities(controller.definition()).stream().anyMatch(entity -> Sketches.projected(entity.id()));
+        hint.setText(hasProjection ? guidance + "\n" + translations.translate("sketch.projection.readOnly") : guidance);
         canvas.requestFocus();
         selectionChanged();
     }
@@ -1688,7 +1737,7 @@ final class SketchEditor extends BorderPane implements AutoCloseable {
                 || controller.result() == null
                 || !controller.result().solved()) return false;
         var fixed = controller.result().fullyConstrainedReferences();
-        return selection.stream().allMatch(ref -> fixed.contains(ref) || FaceProjection.reference(ref.entityId()));
+        return selection.stream().allMatch(ref -> fixed.contains(ref) || Sketches.projected(ref.entityId()));
     }
 
     private boolean addReferenceDimension(Type type, Vec position) {
@@ -1728,7 +1777,7 @@ final class SketchEditor extends BorderPane implements AutoCloseable {
         }
         var ids = selection.stream()
                 .map(Ref::entityId)
-                .filter(id -> !FaceProjection.reference(id))
+                .filter(id -> !Sketches.projected(id))
                 .map(id -> SketchCopies.originalId(controller.definition(), id))
                 .collect(java.util.stream.Collectors.toSet());
         var g = controller.definition();
@@ -1836,7 +1885,7 @@ final class SketchEditor extends BorderPane implements AutoCloseable {
             try {
                 var ids = new LinkedHashSet<String>();
                 for (var ref : selection) {
-                    if (!ref.equals(ORIGIN) && !FaceProjection.reference(ref.entityId())) ids.add(ref.entityId());
+                    if (!ref.equals(ORIGIN) && !Sketches.projected(ref.entityId())) ids.add(ref.entityId());
                 }
                 var next = operation.apply(new SketchCopies(controller.displayed(), ids, () -> id("copy")));
                 tool(Draw.SELECT);
@@ -1849,8 +1898,7 @@ final class SketchEditor extends BorderPane implements AutoCloseable {
 
     private void fillet(FormulaField radius) {
         if (selection.size() != 2
-                || selection.stream()
-                        .anyMatch(r -> r.part() != Part.OBJECT || FaceProjection.reference(r.entityId()))) {
+                || selection.stream().anyMatch(r -> r.part() != Part.OBJECT || Sketches.projected(r.entityId()))) {
             error.setText(translations.translate("help.sketch-fillet"));
             return;
         }
@@ -1882,6 +1930,7 @@ final class SketchEditor extends BorderPane implements AutoCloseable {
             var ids = selection.stream()
                     .filter(r -> r.part() == Part.OBJECT)
                     .map(Ref::entityId)
+                    .filter(id -> !Sketches.projected(id))
                     .distinct()
                     .toList();
             if (ids.isEmpty()) {
@@ -3053,7 +3102,7 @@ final class SketchEditor extends BorderPane implements AutoCloseable {
         boolean chosen = selection.stream().anyMatch(r -> r.entityId().equals(entity.id()));
         boolean hovered = dimensionTool && hoverSnap != null && hoverSnap.ref().equals(entity.ref());
         Color color = entityColor(hovered, chosen, invalid, fixed.contains(entity.ref()), constrainedColor);
-        boolean projected = FaceProjection.reference(entity.id());
+        boolean projected = Sketches.projected(entity.id());
         if (projected && !chosen && !hovered) color = Color.web(dark ? "#cba5ee" : "#8355a8");
         graphics.setStroke(color);
         graphics.setLineWidth(chosen || hovered ? 2.5 : 1.5);
@@ -3386,7 +3435,7 @@ final class SketchEditor extends BorderPane implements AutoCloseable {
         boxCandidate = hit == null || boxAdditive || tool != Draw.SELECT;
         if (boxCandidate
                 || hit.ref().equals(ORIGIN)
-                || FaceProjection.reference(hit.ref().entityId())) return;
+                || Sketches.projected(hit.ref().entityId())) return;
         if (hit.ref().part() == Part.OBJECT) {
             var kind = controller.displayed().entity(hit.ref().entityId()).kind();
             if (kind != Kind.LINE && kind != Kind.CIRCLE) return;

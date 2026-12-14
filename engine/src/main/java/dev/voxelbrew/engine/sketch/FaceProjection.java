@@ -86,17 +86,21 @@ public class FaceProjection {
         return e.value(0);
     }
 
-    private static Entity curve(List<Vec> points) {
+    static Entity curve(List<Vec> points) {
         if (points.size() < 3) return null;
         var a = points.getFirst();
-        if (points.stream().allMatch(p -> a.distance(p) < TOLERANCE)) return null;
         var b = points.getLast();
-        var d = b.minus(a);
-        if (d.length() > TOLERANCE
-                && points.stream().allMatch(p -> Math.abs(d.unit().cross(p.minus(a))) < TOLERANCE)) {
-            boolean reverse = Math.abs(d.x()) < TOLERANCE ? d.y() < 0 : d.x() < 0;
-            var start = reverse ? b : a;
-            var end = reverse ? a : b;
+        var farthest =
+                points.stream().max(Comparator.comparingDouble(a::distance)).orElseThrow();
+        var direction = farthest.minus(a);
+        if (direction.length() < TOLERANCE) return null;
+        var unit = direction.unit();
+        if (points.stream().allMatch(p -> Math.abs(unit.cross(p.minus(a))) < TOLERANCE)) {
+            boolean reverse = Math.abs(unit.x()) < TOLERANCE ? unit.y() < 0 : unit.x() < 0;
+            var axis = reverse ? unit.times(-1) : unit;
+            var order = Comparator.comparingDouble(axis::dot);
+            var start = points.stream().min(order).orElseThrow();
+            var end = points.stream().max(order).orElseThrow();
             return Sketches.entity("edge", Kind.LINE, true, start.x(), start.y(), end.x(), end.y());
         }
         var u = points.get(points.size() / 4).minus(a);
@@ -171,7 +175,7 @@ public class FaceProjection {
                         .toList();
     }
 
-    private static boolean sameCurve(Entity first, Entity second) {
+    static boolean sameCurve(Entity first, Entity second) {
         if (first.kind() != second.kind()
                 || first.degree() != second.degree()
                 || first.closed() != second.closed()

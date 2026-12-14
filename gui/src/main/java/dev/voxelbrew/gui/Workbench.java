@@ -10,8 +10,10 @@ import dev.voxelbrew.api.userconfig.UserConfigException;
 import dev.voxelbrew.engine.feature.FeatureRegistry;
 import dev.voxelbrew.engine.model.*;
 import dev.voxelbrew.engine.parameters.*;
+import dev.voxelbrew.engine.sketch.BodyProjection;
 import dev.voxelbrew.engine.sketch.FaceProjection;
 import dev.voxelbrew.engine.sketch.SketchProfiles;
+import dev.voxelbrew.engine.sketch.SketchProjection;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -2186,13 +2188,15 @@ public final class Workbench extends BorderPane implements AutoCloseable {
             throw new IllegalArgumentException(
                     translations.translate("gui.wait_for_the_current_rebuild_or_file_operation"));
         }
+        var features = controller.effectiveFeatures();
         SketchEditor.show(
                 stage,
                 sketches,
                 sketch,
                 plane,
                 projectedEdges(sketch, plane),
-                controller.effectiveFeatures(),
+                projectionSources(sketch, plane, before.document(), features),
+                features,
                 before.document().parameters(),
                 translations,
                 (result, parameters) -> {
@@ -2208,6 +2212,31 @@ public final class Workbench extends BorderPane implements AutoCloseable {
                     inspect();
                     refresh();
                 });
+    }
+
+    private List<SketchEditor.ProjectionSource> projectionSources(
+            Feature.Sketch current, Feature.Plane plane, CadDocument document, List<Feature> features) {
+        var ids = document.uuidGenerator();
+        var sources = new ArrayList<SketchEditor.ProjectionSource>();
+        for (var body : controller.build().bodies()) {
+            sources.add(new SketchEditor.ProjectionSource(
+                    bodyLabel(body.id()),
+                    existing -> BodyProjection.edges(plane.frame(), body.edgeSamples(), existing, ids)));
+        }
+        var rebuilt = new HashSet<String>();
+        for (var diagnostic : controller.build().diagnostics()) {
+            if (diagnostic.state() == Evaluation.State.OK) rebuilt.add(diagnostic.featureId());
+        }
+        for (int i = 0; i < document.cursor(); i++) {
+            if (features.get(i) instanceof Feature.Sketch source
+                    && (current == null || !source.id().equals(current.id()))
+                    && rebuilt.contains(source.id())) {
+                sources.add(new SketchEditor.ProjectionSource(
+                        (i + 1) + ". " + shortName(source),
+                        existing -> SketchProjection.entities(source, plane, existing, ids)));
+            }
+        }
+        return sources;
     }
 
     private List<Entity> projectedEdges(Feature.Sketch sketch, Feature.Plane plane) {

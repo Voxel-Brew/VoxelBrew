@@ -33,8 +33,8 @@ public final class SketchFillet {
                 && a.kind() == Kind.LINE
                 && b.kind() == Kind.LINE
                 && a.construction() == b.construction()
-                && !FaceProjection.reference(a.id())
-                && !FaceProjection.reference(b.id())) {
+                && !Sketches.projected(a.id())
+                && !Sketches.projected(b.id())) {
             for (Part p : a.points()) {
                 for (Part q : b.points()) {
                     if (a.point(p).distance(b.point(q)) <= TOLERANCE) {

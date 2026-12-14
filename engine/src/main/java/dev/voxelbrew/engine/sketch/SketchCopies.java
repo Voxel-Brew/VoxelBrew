@@ -11,7 +11,7 @@ import java.util.function.Supplier;
 public record SketchCopies(SketchGeometry source, Set<String> selected, Supplier<String> nextId) {
     private static final String LINK_PREFIX = "pattern-link-";
 
-    private record Placement(Vec origin, Vec x, Vec y) {
+    record Placement(Vec origin, Vec x, Vec y) {
         Vec vector(double a, double b) {
             return x.times(a).plus(y.times(b));
         }

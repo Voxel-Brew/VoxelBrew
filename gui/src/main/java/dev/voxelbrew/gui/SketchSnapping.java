@@ -39,18 +39,21 @@ final class SketchSnapping {
             } else if (i == 2 && tool == Tool.SLOT_ARC_THREE_POINT) {
                 geometry = constrainArcSlotCenterline(geometry, added, constraintId, snap);
             } else {
-                var ref = placedPoint(added, tool, i, snap.position());
-                if (ref != null) {
-                    geometry = constrain(geometry, constraintId, Type.COINCIDENT, ref, snap.ref());
-                } else if (snap.ref().part() != Part.OBJECT) {
-                    for (var entity : added) {
-                        if (entity.kind() == Kind.POINT || entity.kind() == Kind.TEXT) continue;
-                        if (nearest(entity, snap.position()).distance(snap.position()) < POINT_TOLERANCE) {
-                            geometry = constrain(geometry, constraintId, Type.COINCIDENT, snap.ref(), entity.ref());
-                            break;
-                        }
-                    }
-                }
+                geometry = constrainPlacement(geometry, added, constraintId, tool, i, snap);
+            }
+        }
+        return geometry;
+    }
+
+    private static SketchGeometry constrainPlacement(
+            SketchGeometry geometry, List<Entity> added, String id, Tool tool, int index, Snap snap) {
+        var ref = placedPoint(added, tool, index, snap.position());
+        if (ref != null) return constrain(geometry, id, Type.COINCIDENT, ref, snap.ref());
+        if (snap.ref().part() == Part.OBJECT) return geometry;
+        for (var entity : added) {
+            if (entity.kind() == Kind.POINT || entity.kind() == Kind.TEXT) continue;
+            if (nearest(entity, snap.position()).distance(snap.position()) < POINT_TOLERANCE) {
+                return constrain(geometry, id, Type.COINCIDENT, snap.ref(), entity.ref());
             }
         }
         return geometry;

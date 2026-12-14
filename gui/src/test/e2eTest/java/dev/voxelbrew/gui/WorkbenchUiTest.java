@@ -4289,10 +4289,10 @@ class WorkbenchUiTest {
     @Test
     void rectangleOriginSnapCreatesACornerConstraint() throws Exception {
         ready();
-        fireSketchButton("constrained-sketch");
-        fireSketchButton("choose-plane-xy");
+        fireOriginSnapControl("constrained-sketch");
+        fireOriginSnapControl("choose-plane-xy");
         sketchReady();
-        fireSketchButton("sketch-tool-rectangle");
+        fireOriginSnapControl("sketch-tool-rectangle");
         dispatchSketchClick(0, 0);
         dispatchSketchClick(24, 16);
         sketchReady();
@@ -4307,7 +4307,7 @@ class WorkbenchUiTest {
                     .select(SketchTools.Tool.RECTANGLE_TWO_POINT.ordinal());
             return null;
         });
-        fireSketchButton("sketch-type-confirm");
+        fireOriginSnapControl("sketch-type-confirm");
         dispatchSketchClick(-24, -16);
         dispatchSketchClick(0, 0);
         sketchReady();
@@ -4322,7 +4322,7 @@ class WorkbenchUiTest {
             var corner = c.refs().getFirst();
             assertThat(geometry.point(corner).length()).isLessThan(.001);
         });
-        fireSketchButton("constraint-cancel");
+        fireOriginSnapControl("constraint-cancel");
     }
 
     @Test
@@ -8489,7 +8489,7 @@ class WorkbenchUiTest {
         Thread.sleep(100);
     }
 
-    private void fireSketchButton(String id) throws Exception {
+    private void fireOriginSnapControl(String id) throws Exception {
         fx(() -> {
             ((ButtonBase) node("#" + id)).fire();
             return null;
@@ -8500,35 +8500,31 @@ class WorkbenchUiTest {
         fx(() -> {
             var editor = (SketchEditor) node("#sketch-editor");
             var canvas = (javafx.scene.canvas.Canvas) node("#sketch-canvas");
-            dispatchSketchMouse(canvas, editor.modelToScreen(new SketchGeometry.Vec(x, y)), MouseEvent.MOUSE_CLICKED);
+            var screen = editor.modelToScreen(new SketchGeometry.Vec(x, y));
+            var local = canvas.screenToLocal(screen);
+            canvas.fireEvent(new MouseEvent(
+                    canvas,
+                    canvas,
+                    MouseEvent.MOUSE_CLICKED,
+                    local.getX(),
+                    local.getY(),
+                    screen.getX(),
+                    screen.getY(),
+                    MouseButton.PRIMARY,
+                    1,
+                    false,
+                    false,
+                    false,
+                    false,
+                    false,
+                    false,
+                    false,
+                    false,
+                    false,
+                    true,
+                    new PickResult(canvas, new Point3D(local.getX(), local.getY(), 0), 0)));
             return null;
         });
-    }
-
-    private void dispatchSketchMouse(
-            javafx.scene.canvas.Canvas canvas, Point2D screen, javafx.event.EventType<MouseEvent> type) {
-        var local = canvas.screenToLocal(screen);
-        canvas.fireEvent(new MouseEvent(
-                canvas,
-                canvas,
-                type,
-                local.getX(),
-                local.getY(),
-                screen.getX(),
-                screen.getY(),
-                MouseButton.PRIMARY,
-                1,
-                false,
-                false,
-                false,
-                false,
-                type == MouseEvent.MOUSE_PRESSED || type == MouseEvent.MOUSE_DRAGGED,
-                false,
-                false,
-                false,
-                false,
-                type == MouseEvent.MOUSE_CLICKED,
-                new PickResult(canvas, new Point3D(local.getX(), local.getY(), 0), 0)));
     }
 
     private void sketchClick(double x, double y, boolean shift) throws Exception {

@@ -1756,6 +1756,34 @@ class WorkbenchUiTest {
     }
 
     @Test
+    void slicerProcessSavesPatternAndIndependentSolidLayers() throws Exception {
+        ready();
+        openPrepared("plate-5mm.vxb");
+        click("workspace-print");
+        ready();
+        click("print-tab-process");
+        fx(() -> {
+            var pattern = (ComboBox<?>) node("#print-infill-pattern");
+            assertThat(pattern.getValue()).isEqualTo(SliceProcessOptions.InfillPattern.DEFAULT);
+            pattern.getSelectionModel().select(SliceProcessOptions.InfillPattern.GYROID.ordinal());
+            return null;
+        });
+        text("print-top-layers", "6");
+        key(KeyCode.TAB);
+        text("print-bottom-layers", "0");
+        key(KeyCode.TAB);
+        fx(() -> {
+            workbench.controller().captureSlicerWorkspace();
+            Screenshot.save(
+                    node("#print-process-options"),
+                    Path.of(System.getProperty("voxelbrew.ui.artifacts"), "slicer-process-options.png"));
+            return null;
+        });
+        assertThat(SliceProcessOptions.read(document().printSetup()))
+                .isEqualTo(new SliceProcessOptions(SliceProcessOptions.InfillPattern.GYROID, 6, 0));
+    }
+
+    @Test
     void polishSlicingFailureLinksToJobDiagnostics() throws Exception {
         Path input = PreparedDocuments.copy("plate-5mm.vxb", directory);
         fx(() -> workbench.controller().open(input)).get(20, TimeUnit.SECONDS);

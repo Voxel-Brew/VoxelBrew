@@ -281,6 +281,28 @@ class SlicerAcceptanceTest {
     }
 
     @Test
+    void gyroidAndSolidLayerOverridesReachPrusaSlicer() throws Exception {
+        var cube = cube();
+        process(cube, 2, 20, false, false, .2, 3, 0, 0, "PLA");
+        var baseline = slice(cube, "cube-default-infill");
+        var setup = cube.document().printSetup();
+        var options = new SliceProcessOptions(SliceProcessOptions.InfillPattern.GYROID, 6, 0);
+        cube.setPrintSetup(setup.withWorkspaceSettings(options.applyTo(setup.workspaceSettings())));
+        var gyroid = slice(cube, "cube-gyroid-infill");
+        assertThat(gyroid.report())
+                .containsEntry("process.fill_pattern", "gyroid")
+                .containsEntry("process.top_solid_layers", "6")
+                .containsEntry("process.bottom_solid_layers", "0");
+        assertThat(interior(baseline).stream().filter(s -> s.role() == GcodeJob.Role.INFILL))
+                .isNotEmpty();
+        assertThat(interior(gyroid).stream().filter(s -> s.role() == GcodeJob.Role.INFILL))
+                .isNotEmpty()
+                .isNotEqualTo(interior(baseline).stream()
+                        .filter(s -> s.role() == GcodeJob.Role.INFILL)
+                        .toList());
+    }
+
+    @Test
     void separateModelAndSupportStlsReimportAsOneUncenteredAssembly() throws Exception {
         Files.createDirectories(artifacts);
         var session = shelf(false);

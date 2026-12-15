@@ -32,8 +32,8 @@ jobs:
   native:
     name: ${{ inputs.suite || 'Package release' }} (${{ inputs.os }})
     runs-on: ${{ inputs.os }}
-    # Release jobs package installers and upload release assets.
-    timeout-minutes: ${{ inputs.release-candidate && 60 || (inputs.archive || (inputs.os == 'ubuntu-24.04' && inputs.suite == ':gui:e2eTest')) && 30 || 20 }}
+    # Allow for setup and artifact upload around the 25-minute macOS CLI workflow tests.
+    timeout-minutes: ${{ inputs.release-candidate && 60 || (inputs.archive || inputs.suite == 'headlessWorkflowCheck' || (inputs.os == 'ubuntu-24.04' && inputs.suite == ':gui:e2eTest')) && 30 || 20 }}
     env:
       ORG_GRADLE_PROJECT_uiTestShard: ${{ inputs.ui-shard }}
       ORG_GRADLE_PROJECT_uiTestShardCount: ${{ inputs.ui-shard-count }}

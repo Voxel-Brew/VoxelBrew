@@ -6430,6 +6430,33 @@ class WorkbenchUiTest {
     }
 
     @Test
+    void sketchPlanePickerUsesConstructionPlaneClickedInViewport() throws Exception {
+        var plane = new ConstructionFeature(
+                "datum",
+                dev.voxelbrew.api.model.construction.ConstructionTools.Tool.OFFSET_PLANE,
+                List.of(ConstructionFeature.Input.originPlane(2)),
+                12,
+                false);
+        var input = directory.resolve("sketch-plane.vxb");
+        DocumentWriter.save(new CadDocument("sketch-plane", List.of(plane), 1), input, false);
+        fx(() -> workbench.controller().openOriginal(input)).get(20, TimeUnit.SECONDS);
+        ready();
+        click("constrained-sketch");
+        standardView(1);
+        // The negative quadrant is clear of the origin plane targets.
+        modelClick(-12, -8, 12);
+        sketchReady();
+        sketchType(SketchTools.Tool.RECTANGLE_TWO_POINT);
+        sketchNumericPoint(0, 0);
+        sketchNumericPoint(20, 10);
+        click("constraint-finish");
+        ready();
+        var sketch = (Feature.Sketch) document().features().getLast();
+        assertThat(sketch.plane().constructionSupport()).isEqualTo(plane.id());
+        assertThat(sketch.plane().frame().apply(0, 0, 0)).containsExactly(0, 0, 12);
+    }
+
+    @Test
     void sketchPlanePickerCreatesAllOriginOrientationsAndCancelsWithoutHistory() throws Exception {
         ready();
         var empty = fx(() -> workbench.controller().snapshot());

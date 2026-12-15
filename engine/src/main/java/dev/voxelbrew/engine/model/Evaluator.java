@@ -164,19 +164,15 @@ public final class Evaluator {
             active.put(body.id(), body);
         }
 
-        private double extrusionOffset(Feature.Extrude e, Feature.Sketch sketch, ExtrusionStart position) {
+        private Feature.Plane extrusionReference(String id, ExtrusionStart.Reference position) {
             return switch (position) {
-                case ExtrusionStart.Sketch ignored -> sketch.plane().offsetZ();
-                case ExtrusionStart.Offset offset -> sketch.plane().offsetZ() + offset.millimeters();
-                case ExtrusionStart.Plane reference ->
-                    ExtrusionStart.planeOffset(sketch.plane(), extrusionPlane(e.id(), reference));
+                case ExtrusionStart.Plane reference -> extrusionPlane(id, reference);
                 case ExtrusionStart.BodyFace reference -> {
                     var source = outputs.get(reference.body());
                     if (source == null) {
-                        throw new ModelException(e.id(), "Missing body output for extrusion face");
+                        throw new ModelException(id, "Missing body output for extrusion face");
                     }
-                    yield ExtrusionStart.planeOffset(
-                            sketch.plane(), reference.resolve(source.solid().planarFaces()));
+                    yield reference.resolve(source.solid().planarFaces());
                 }
             };
         }
@@ -184,37 +180,38 @@ public final class Evaluator {
         private void rebuildExtrude(BodyExtrusion definition) {
             var e = definition.extrusion();
             Feature.Sketch sketch = profile(e.id(), e.profile(), sketches);
-            double start = extrusionOffset(e, sketch, definition.start());
-            double distance =
-                    definition.end() == null ? e.distance() : extrusionOffset(e, sketch, definition.end()) - start;
-            if (definition.end() != null && Math.abs(distance) < 1e-8) {
-                throw new ModelException(e.id(), "Extrusion start and end must be different");
-            }
-            if (!Double.isFinite(start) || !Double.isFinite(start + distance)) {
+            var plane = sketch.plane();
+            double start = switch (definition.start()) {
+                case ExtrusionStart.Sketch ignored -> plane.offsetZ();
+                case ExtrusionStart.Offset offset -> plane.offsetZ() + offset.millimeters();
+                case ExtrusionStart.Reference reference ->
+                    ExtrusionStart.planeOffset(plane, extrusionReference(e.id(), reference));
+            };
+            var end = definition.end() == null
+                    ? null
+                    : ExtrusionEnd.relativeTo(plane, extrusionReference(e.id(), definition.end()));
+            if (!Double.isFinite(start) || !Double.isFinite(end == null ? start + e.distance() : end.offset())) {
                 throw new ModelException(e.id(), "Extrusion start and end must be finite");
             }
+            Function<java.util.function.DoubleFunction<Solid>, Solid> sweep =
+                    prism -> place(end == null ? prism.apply(e.distance()) : end.sweep(start, prism), plane.frame());
             Solid solid;
             var additionalBodies = new ArrayList<Evaluation.Body>();
             if (sketch.profile() instanceof Feature.Rectangle r) {
-                solid = place(
-                        Solid.rectanglePrism(r.x(), r.y(), start, r.width(), r.height(), distance),
-                        sketch.plane().frame());
+                solid = sweep.apply(
+                        distance -> Solid.rectanglePrism(r.x(), r.y(), start, r.width(), r.height(), distance));
             } else if (sketch.profile() instanceof Feature.Circle c) {
-                solid = place(
-                        Solid.circlePrism(c.centerX(), c.centerY(), start, c.diameter(), distance),
-                        sketch.plane().frame());
+                solid = sweep.apply(
+                        distance -> Solid.circlePrism(c.centerX(), c.centerY(), start, c.diameter(), distance));
             } else if (sketch.profile() instanceof Feature.Constrained) {
                 var regions = dev.voxelbrew.engine.sketch.SketchProfiles.referencedRegions(
                         sketch, e.profile().profileId());
-                solid = place(
-                        Solid.profilePrism(regions.getFirst().profile(), start, distance),
-                        sketch.plane().frame());
+                solid = sweep.apply(
+                        distance -> Solid.profilePrism(regions.getFirst().profile(), start, distance));
                 owned.add(solid);
                 for (int region = 1; region < regions.size(); region++) {
                     var r = regions.get(region);
-                    var extra = place(
-                            Solid.profilePrism(r.profile(), start, distance),
-                            sketch.plane().frame());
+                    var extra = sweep.apply(distance -> Solid.profilePrism(r.profile(), start, distance));
                     owned.add(extra);
                     String name = "body-" + r.id();
                     var body = new Evaluation.Body(e.id() + "." + name, new Feature.BodyRef(e.id(), name), extra);

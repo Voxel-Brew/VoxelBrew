@@ -5477,12 +5477,19 @@ class WorkbenchUiTest {
     void extrusionEndsAtAPlaneAndCanReturnToDistance() throws Exception {
         var plane = new ConstructionFeature(
                 "datum",
-                dev.voxelbrew.api.model.construction.ConstructionTools.Tool.OFFSET_PLANE,
-                List.of(ConstructionFeature.Input.originPlane(2)),
-                24,
+                dev.voxelbrew.api.model.construction.ConstructionTools.Tool.ANGLED_PLANE,
+                List.of(
+                        ConstructionFeature.Input.originPlane(2),
+                        new ConstructionFeature.Input(
+                                ConstructionFeature.Selection.ORIGIN_AXIS,
+                                "",
+                                "",
+                                0,
+                                new dev.voxelbrew.api.model.construction.ConstructionGeometry.Vector(0, 0, 0))),
+                45,
                 false);
         var sketch = new Feature.Sketch(
-                "profile", "rectangle", Feature.Plane.origin("XY"), new Feature.Rectangle(0, 0, 10, 8));
+                "profile", "rectangle", Feature.Plane.origin("XY"), new Feature.Rectangle(0, 14, 10, 8));
         Path input = directory.resolve("extrusion start.vxb");
         DocumentWriter.save(new CadDocument("extrusion-start", List.of(plane, sketch), 2), input, false);
         fx(() -> workbench.controller().openOriginal(input)).get(20, TimeUnit.SECONDS);
@@ -5497,6 +5504,8 @@ class WorkbenchUiTest {
                             .fire();
             ((ComboBox<?>) node("#extrude-start")).getSelectionModel().select(1);
             ((TextField) node("#extrude-start-offset")).setText("1 cm");
+            assertThat(((ComboBox<?>) node("#extrude-start")).getTooltip().getText())
+                    .contains("parallel");
             ((ComboBox<?>) node("#extrude-end")).getSelectionModel().select(1);
             ((ComboBox<?>) node("#extrude-end-plane")).getSelectionModel().selectFirst();
             return null;
@@ -5519,7 +5528,7 @@ class WorkbenchUiTest {
                         .getFirst()
                         .bounds()
                         .maxZ()))
-                .isCloseTo(24, within(1e-6));
+                .isCloseTo(22, within(1e-6));
         fx(() -> {
             ((ComboBox<?>) node("#extrude-end")).getSelectionModel().select(0);
             ((Button) node("#apply-extrude-start")).fire();

@@ -4,7 +4,9 @@ import dev.voxelbrew.api.i18n.TranslationService;
 import dev.voxelbrew.api.model.Feature;
 import dev.voxelbrew.api.model.parameters.ParameterSet;
 import dev.voxelbrew.api.model.parameters.ParameterUnit;
+import dev.voxelbrew.engine.model.ExtrusionEnd;
 import dev.voxelbrew.engine.model.ExtrusionStart;
+import dev.voxelbrew.engine.sketch.SketchProfiles;
 import java.util.Map;
 import java.util.function.Function;
 import java.util.function.Supplier;
@@ -19,8 +21,11 @@ final class ExtrusionStartFields extends VBox {
     private final ComboBox<ExtrusionStart.Reference> plane = new ComboBox<>();
     private final ComboBox<EndMode> endMode = new ComboBox<>();
     private final ComboBox<ExtrusionStart.Reference> endPlane = new ComboBox<>();
+    private final javafx.beans.binding.BooleanBinding toPlane =
+            endMode.valueProperty().isEqualTo(EndMode.PLANE);
     private final FormulaField offset;
     private final Map<ExtrusionStart.Reference, Feature.Plane> planes;
+    private final Map<ExtrusionStart.Reference, Feature.Plane> ends;
     private final TranslationService translations;
     private final ExtrusionStart initial;
 
@@ -39,6 +44,7 @@ final class ExtrusionStartFields extends VBox {
             TranslationService translations,
             Supplier<ParameterSet> parameters,
             Map<ExtrusionStart.Reference, Feature.Plane> planes,
+            Map<ExtrusionStart.Reference, Feature.Plane> ends,
             Function<ExtrusionStart.Reference, String> planeName,
             ExtrusionStart initial,
             String offsetExpression,
@@ -46,6 +52,7 @@ final class ExtrusionStartFields extends VBox {
         super(5);
         this.translations = translations;
         this.planes = planes;
+        this.ends = ends;
         this.initial = initial;
         mode.setId("extrude-start");
         mode.getItems().setAll(Mode.values());
@@ -114,12 +121,12 @@ final class ExtrusionStartFields extends VBox {
         endMode.getItems().setAll(EndMode.values());
         UiText.enums(endMode, translations, "extrude.end.");
         endMode.setValue(end == null ? EndMode.DISTANCE : EndMode.PLANE);
-        endMode.setDisable(planes.isEmpty() && end == null);
+        endMode.setDisable(ends.isEmpty() && end == null);
         endMode.setTooltip(new Tooltip(
-                translations.translate(planes.isEmpty() ? "extrude.noStartPlane" : "extrude.pickStartPlaneHint")));
+                translations.translate(ends.isEmpty() ? "extrude.noEndPlane" : "extrude.pickEndPlaneHint")));
         endPlane.setId("extrude-end-plane");
-        endPlane.getItems().setAll(planes.keySet());
-        if (end != null && !planes.containsKey(end)) endPlane.getItems().add(end);
+        endPlane.getItems().setAll(ends.keySet());
+        if (end != null && !ends.containsKey(end)) endPlane.getItems().add(end);
         UiText.choices(endPlane, planeName);
         endPlane.setValue(end);
         endPlane.setPromptText(translations.translate("extrude.start.PLANE"));
@@ -130,19 +137,19 @@ final class ExtrusionStartFields extends VBox {
     }
 
     javafx.beans.binding.BooleanBinding toPlane() {
-        return endMode.valueProperty().isEqualTo(EndMode.PLANE);
+        return toPlane;
     }
 
     ExtrusionStart.Reference end() {
         if (endMode.getValue() == EndMode.DISTANCE) return null;
         if (endPlane.getValue() == null) {
-            throw new IllegalArgumentException(translations.translate("extrude.pickStartPlaneHint"));
+            throw new IllegalArgumentException(translations.translate("extrude.pickEndPlaneHint"));
         }
         return endPlane.getValue();
     }
 
     boolean offers(ExtrusionStart.Reference reference) {
-        return planes.containsKey(reference);
+        return (endMode.getValue() == EndMode.PLANE ? ends : planes).containsKey(reference);
     }
 
     void selectPickedPlane(ExtrusionStart.Reference reference) {
@@ -168,6 +175,36 @@ final class ExtrusionStartFields extends VBox {
                     throw new IllegalArgumentException(translations.translate("extrude.chooseParallelPlane"));
                 }
                 yield plane.getValue();
+            }
+        };
+    }
+
+    // The preview needs a representative signed distance for automatic cut direction
+    // and for switching back to distance. Replay trims each region to the exact plane.
+    double endDistance(
+            Feature.Sketch sketch,
+            java.util.List<String> selected,
+            ExtrusionStart start,
+            ExtrusionStart.Reference end) {
+        var plane = sketch.plane();
+        var target = ExtrusionEnd.relativeTo(plane, ends.get(end));
+        double z = plane.offsetZ() + displacement(plane, start);
+        if (ExtrusionStart.parallel(plane, ends.get(end))) {
+            return target.distanceAt(0, 0, z);
+        }
+        return switch (sketch.profile()) {
+            case Feature.Rectangle r -> target.distanceAt(r.x() + r.width() / 2, r.y() + r.height() / 2, z);
+            case Feature.Circle c -> target.distanceAt(c.centerX(), c.centerY(), z);
+            case Feature.Constrained c -> {
+                var outline = selected.isEmpty()
+                        ? SketchProfiles.profileContours(c.geometry()).getFirst()
+                        : SketchProfiles.regionContours(c.geometry())
+                                .get(selected.getFirst())
+                                .getFirst();
+                yield outline.stream()
+                        .mapToDouble(p -> target.distanceAt(p.x(), p.y(), z))
+                        .average()
+                        .orElseThrow();
             }
         };
     }

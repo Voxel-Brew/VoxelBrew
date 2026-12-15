@@ -122,7 +122,8 @@ public final class ModelSession {
                                 extrusion.operation(),
                                 inputs.getFirst(),
                                 inputs.subList(1, inputs.size()),
-                                extrusion.start())
+                                extrusion.start(),
+                                extrusion.end())
                         .feature();
             }
         }

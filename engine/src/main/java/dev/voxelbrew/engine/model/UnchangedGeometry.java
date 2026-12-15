@@ -33,8 +33,9 @@ public final class UnchangedGeometry implements Predicate<Feature.BodyRef> {
         if (BodyExtrusion.matches(feature)) {
             var e = BodyExtrusion.from(feature);
             return e.targets().stream()
-                    .map(target ->
-                            new BodyExtrusion(e.extrusion(), e.operation(), target, List.of(), e.start()).feature())
+                    .map(target -> new BodyExtrusion(
+                                    e.extrusion(), e.operation(), target, List.of(), e.start(), e.end())
+                            .feature())
                     .toList();
         }
         return List.of();

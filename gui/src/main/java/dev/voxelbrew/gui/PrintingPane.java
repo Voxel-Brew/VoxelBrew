@@ -344,7 +344,11 @@ final class PrintingPane extends BorderPane implements AutoCloseable {
         this.slicers = slicers;
         this.slicerSettings = slicerSettings;
         this.validator = validator;
-        sliceProcessFields = new SliceProcessFields(translations, this::saveProcess, this::invalidateJob);
+        sliceProcessFields = new SliceProcessFields(
+                translations,
+                () -> document.snapshot().document().parameters(),
+                this::saveProcess,
+                this::invalidateJob);
         configureWorkspaceControls();
         var placement = placementControls();
         var nozzleRow = new HBox(8, new Label(translations.translate("print.nozzleDiameter")), nozzle);
@@ -869,6 +873,7 @@ final class PrintingPane extends BorderPane implements AutoCloseable {
     private void bindWorkspaceSettings(
             ToggleGroup viewMode, RadioButton solidView, RadioButton topView, TitledPane legend) {
         fields.forEach((key, field) -> workspace.add(key, field::expression, field::setExpression));
+        sliceProcessFields.bindWorkspace(workspace);
         for (var choice : List.of(bodies, instances, materials, supportIds, supportOwners, targetPlate)) {
             workspace.add(choice.getId(), choice::getValue, value -> choice.setValue(value.isEmpty() ? null : value));
         }

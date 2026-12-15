@@ -14,6 +14,7 @@ import dev.voxelbrew.engine.geometry.GeometryException;
 import dev.voxelbrew.engine.geometry.Solid;
 import dev.voxelbrew.engine.sketch.BodyProjection;
 import dev.voxelbrew.engine.sketch.FaceProjection;
+import dev.voxelbrew.engine.sketch.SketchConstraints;
 import dev.voxelbrew.engine.sketch.SketchSolver;
 import java.io.IOException;
 import java.nio.file.Path;
@@ -73,15 +74,18 @@ public final class Evaluator {
             var resolved = dev.voxelbrew.engine.parameters.FeatureDimensions.resolve(
                     projected, document.features(), document.parameters(), values);
             if (feature instanceof Feature.Sketch old
+                    && old.profile() instanceof Feature.Constrained original
                     && projected instanceof Feature.Sketch next
-                    && old.profile() != next.profile()
                     && resolved instanceof Feature.Sketch sketch
                     && sketch.profile() instanceof Feature.Constrained c) {
-                return new Feature.Sketch(
-                        sketch.id(),
-                        sketch.profileId(),
-                        sketch.plane(),
-                        new Feature.Constrained(SketchSolver.solve(c.geometry()).requireSolved()));
+                var geometry = old.profile() != next.profile()
+                        ? SketchSolver.solve(c.geometry()).requireSolved()
+                        : c.geometry();
+                geometry = SketchConstraints.resetMovedLabels(original.geometry(), geometry);
+                if (geometry != c.geometry()) {
+                    return new Feature.Sketch(
+                            sketch.id(), sketch.profileId(), sketch.plane(), new Feature.Constrained(geometry));
+                }
             }
             return resolved;
         }

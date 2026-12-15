@@ -219,6 +219,9 @@ class SketchPlaneTest {
                 SketchGeometry.Type.COINCIDENT,
                 List.of(point.ref(SketchGeometry.Part.POINT), right.ref(SketchGeometry.Part.END)),
                 0));
+        var measured = SketchConstraints.referenceDimension(
+                geometry, "edgeLength", SketchGeometry.Type.LENGTH, List.of(right.ref()));
+        geometry = geometry.add(SketchConstraints.positionLabel(measured, new SketchGeometry.Vec(56, 2)));
         session.add(new Feature.Sketch("side", "sideProfile", plane, new Feature.Constrained(geometry)));
         var file = directory.resolve("projected-body.vxb");
         DocumentWriter.save(session.document(), file, false);
@@ -233,6 +236,9 @@ class SketchPlaneTest {
             assertThat(resolved.entity(right.id()).at(1).y()).isCloseTo(8, within(.001));
             assertThat(resolved.entity(point.id()).value(0)).isCloseTo(70, within(.001));
             assertThat(resolved.entity(point.id()).value(1)).isCloseTo(8, within(.001));
+            var dimension = resolved.constraints().getLast();
+            assertThat(SketchConstraints.labelPosition(dimension)).isEmpty();
+            assertThat(SketchConstraints.measuredValue(resolved, dimension)).isCloseTo(8, within(.001));
         }
     }
 

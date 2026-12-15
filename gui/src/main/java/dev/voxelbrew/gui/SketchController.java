@@ -79,6 +79,7 @@ final class SketchController implements AutoCloseable {
     private record Request(
             long sequence,
             SketchGeometry geometry,
+            SketchGeometry before,
             ParameterSet parameters,
             SketchGeometry.Ref reference,
             SketchGeometry.Vec start,
@@ -153,10 +154,11 @@ final class SketchController implements AutoCloseable {
         next = dev.voxelbrew.engine.sketch.FaceProjection.usedReferences(next);
         if (next.equals(definition) && nextParameters.equals(parameters)) return;
         interactionError = "";
+        var before = definition;
         remember();
         definition = displayed = next;
         parameters = nextParameters;
-        submit(null, null, null, false);
+        submit(before, null, null, null, false);
     }
 
     private void remember() {
@@ -201,10 +203,20 @@ final class SketchController implements AutoCloseable {
 
     private void submit(
             SketchGeometry.Ref reference, SketchGeometry.Vec start, SketchGeometry.Vec target, boolean commit) {
+        submit(definition, reference, start, target, commit);
+    }
+
+    private void submit(
+            SketchGeometry before,
+            SketchGeometry.Ref reference,
+            SketchGeometry.Vec start,
+            SketchGeometry.Vec target,
+            boolean commit) {
         if (closed) return;
         busy = true;
         dragging = reference != null;
-        var request = new Request(sequence.incrementAndGet(), definition, parameters, reference, start, target, commit);
+        var request = new Request(
+                sequence.incrementAndGet(), definition, before, parameters, reference, start, target, commit);
         synchronized (lock) {
             pending = request;
             if (!running) {
@@ -217,12 +229,18 @@ final class SketchController implements AutoCloseable {
 
     private SketchSolver.Result solveRequest(Request request) {
         var geometry = FeatureDimensions.resolveSketch(request.geometry(), featureId, request.parameters());
-        if (request.reference() == null) return solver.apply(geometry);
-        var solved = request.start() == null
-                ? Sketches.drag(geometry, request.reference(), request.target())
-                : Sketches.dragCurve(geometry, request.reference().entityId(), request.start(), request.target());
+        SketchSolver.Result solved;
+        if (request.reference() == null) {
+            solved = solver.apply(geometry);
+        } else {
+            solved = request.start() == null
+                    ? Sketches.drag(geometry, request.reference(), request.target())
+                    : Sketches.dragCurve(geometry, request.reference().entityId(), request.start(), request.target());
+        }
         if (!solved.solved()) return solved;
-        var positioned = SketchDimensions.moveLabels(geometry, solved.geometry());
+        var positioned = request.reference() == null
+                ? SketchConstraints.resetMovedLabels(request.before(), solved.geometry())
+                : SketchDimensions.moveLabels(geometry, solved.geometry());
         return positioned == solved.geometry()
                 ? solved
                 : new SketchSolver.Result(

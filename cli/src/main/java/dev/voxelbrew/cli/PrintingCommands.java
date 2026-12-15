@@ -221,6 +221,15 @@ final class PrintingCommands {
         @Option(names = "--infill", description = "Infill percent")
         Double infill;
 
+        @Option(names = "--infill-pattern", description = "default, lines, grid, triangles, gyroid or concentric")
+        String infillPattern;
+
+        @Option(names = "--top-layers", description = "Top solid layers (whole number or default)")
+        String topLayers;
+
+        @Option(names = "--bottom-layers", description = "Bottom solid layers (whole number or default)")
+        String bottomLayers;
+
         @Option(names = "--supports", negatable = true)
         Boolean supports;
 
@@ -277,6 +286,14 @@ final class PrintingCommands {
                 workspace.remove(SlicerInstallation.SELECTION);
                 updated = updated.withWorkspaceSettings(workspace);
             }
+            var current = SliceProcessOptions.read(setup);
+            var options = new SliceProcessOptions(
+                    infillPattern == null
+                            ? current.pattern()
+                            : SliceProcessOptions.InfillPattern.valueOf(infillPattern.toUpperCase(Locale.ROOT)),
+                    topLayers == null ? current.topLayers() : SliceProcessOptions.layerOverride(topLayers),
+                    bottomLayers == null ? current.bottomLayers() : SliceProcessOptions.layerOverride(bottomLayers));
+            updated = updated.withWorkspaceSettings(options.applyTo(updated.workspaceSettings()));
             session.setPrintSetup(updated);
             if (printer != null && !printer.startsWith("generic-marlin-rect-")) {
                 session.setPrintSetup(session.document()

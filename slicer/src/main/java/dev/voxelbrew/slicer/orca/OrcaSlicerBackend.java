@@ -21,6 +21,27 @@ public final class OrcaSlicerBackend implements ProcessSlicer {
         return name.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]", "");
     }
 
+    static void addProcessOptions(Map<String, String> overrides, PrintSetup setup, double infillPercent) {
+        var options = SliceProcessOptions.read(setup);
+        var pattern = options.patternAtDensity(infillPercent);
+        if (pattern != SliceProcessOptions.InfillPattern.DEFAULT) {
+            overrides.put(
+                    "sparse-infill-pattern",
+                    switch (pattern) {
+                        case LINES -> "rectilinear";
+                        default -> pattern.name().toLowerCase(Locale.ROOT);
+                    });
+        }
+        if (options.topLayers() != null) {
+            overrides.put("top-shell-layers", options.topLayers().toString());
+            overrides.put("top-shell-thickness", "0");
+        }
+        if (options.bottomLayers() != null) {
+            overrides.put("bottom-shell-layers", options.bottomLayers().toString());
+            overrides.put("bottom-shell-thickness", "0");
+        }
+    }
+
     private static void extractGcode(Path packageFile, Path output)
             throws IOException, SlicerException.InvalidArtifact {
         if (!Files.isRegularFile(packageFile) || Files.size(packageFile) > 48L * 1024 * 1024) {
@@ -250,6 +271,7 @@ public final class OrcaSlicerBackend implements ProcessSlicer {
         overrides.put("enable-arc-fitting", "0");
         overrides.put("wall-loops", Integer.toString(process.walls()));
         overrides.put("sparse-infill-density", process.infillPercent() + "%");
+        addProcessOptions(overrides, request.model().setup(), process.infillPercent());
         overrides.put("enable-support", process.automaticSupports() ? "1" : "0");
         overrides.put("support-on-build-plate-only", process.supportsOnBedOnly() ? "1" : "0");
         overrides.put("support-threshold-angle", Double.toString(process.supportThreshold()));

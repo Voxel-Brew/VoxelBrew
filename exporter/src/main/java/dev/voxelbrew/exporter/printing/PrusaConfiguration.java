@@ -28,6 +28,24 @@ public final class PrusaConfiguration {
         return result;
     }
 
+    private static void addProcessOptions(Map<String, String> result, ManufacturingModel model) {
+        var options = SliceProcessOptions.read(model.setup());
+        var pattern = options.patternAtDensity(model.profile().process().infillPercent());
+        if (pattern != SliceProcessOptions.InfillPattern.DEFAULT) {
+            result.put(
+                    "fill_pattern",
+                    pattern == SliceProcessOptions.InfillPattern.LINES
+                            ? "rectilinear"
+                            : pattern.name().toLowerCase(Locale.ROOT));
+        }
+        if (options.topLayers() != null) {
+            result.put("top_solid_layers", options.topLayers().toString());
+        }
+        if (options.bottomLayers() != null) {
+            result.put("bottom_solid_layers", options.bottomLayers().toString());
+        }
+    }
+
     public static SortedMap<String, String> settings(ManufacturingModel model) throws IOException {
         var result = readBaseSettings();
         var profile = model.profile();
@@ -68,6 +86,7 @@ public final class PrusaConfiguration {
         result.put("first_layer_height", amount(p.layerHeightQuantity(), MILLIMETRE));
         result.put("perimeters", Integer.toString(p.walls()));
         result.put("fill_density", amount(p.infillQuantity(), PERCENT) + "%");
+        addProcessOptions(result, model);
         boolean enforce = model.setup().supports().stream().anyMatch(s -> s.role() == SupportVolume.Role.ENFORCER);
         result.put("support_material", p.automaticSupports() || enforce ? "1" : "0");
         result.put("support_material_auto", p.automaticSupports() ? "1" : "0");

@@ -6685,6 +6685,42 @@ class WorkbenchUiTest {
     }
 
     @Test
+    void modelTreeEyesToggleIndividualPlanesAndTheGroup() throws Exception {
+        var tool = dev.voxelbrew.api.model.construction.ConstructionTools.Tool.OFFSET_PLANE;
+        var inputs = List.of(ConstructionFeature.Input.originPlane(2));
+        var lower = new ConstructionFeature("lower", tool, inputs, 5, false);
+        var upper = new ConstructionFeature("upper", tool, inputs, 20, false);
+        Path input = directory.resolve("planes.vxb");
+        DocumentWriter.save(new CadDocument("planes", List.of(lower, upper), 2), input, false);
+        fx(() -> workbench.controller().openOriginal(input)).get(20, TimeUnit.SECONDS);
+        ready();
+        fx(() -> {
+            var revision = workbench.controller().snapshot().revision();
+            var root = ((SubScene) node("#viewport-scene")).getRoot();
+            var lowerPlane = root.lookup("#construction-lower");
+            var upperPlane = root.lookup("#construction-upper");
+            var eye = (Button) node("#plane-visibility-lower");
+            var group = (Button) node("#plane-visibility");
+            eye.fire();
+            assertThat(lowerPlane.isVisible()).isFalse();
+            assertThat(upperPlane.isVisible()).isTrue();
+            assertThat(eye.getAccessibleText()).startsWith("Show ");
+            Screenshot.save(
+                    stage.getScene(), Path.of(System.getProperty("voxelbrew.ui.artifacts"), "plane-visibility.png"));
+            group.fire();
+            assertThat(lowerPlane.isVisible()).isFalse();
+            assertThat(upperPlane.isVisible()).isFalse();
+            assertThat(group.getAccessibleText()).isEqualTo("Show Planes");
+            group.fire();
+            assertThat(lowerPlane.isVisible()).isTrue();
+            assertThat(upperPlane.isVisible()).isTrue();
+            assertThat(eye.getAccessibleText()).startsWith("Hide ");
+            assertThat(workbench.controller().snapshot().revision()).isEqualTo(revision);
+            return null;
+        });
+    }
+
+    @Test
     void modelTreeEyesToggleSketchesAndBodiesIndependently() throws Exception {
         createRenameBodies();
         fx(() -> {

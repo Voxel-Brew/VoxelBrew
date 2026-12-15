@@ -60,6 +60,7 @@ public final class Viewport extends StackPane {
 
     private final Map<String, MeshView> bodyViews = new LinkedHashMap<>();
     private final Map<String, DocumentController.Body> shownBodies = new LinkedHashMap<>();
+    private final Set<String> hiddenPlanes = new HashSet<>();
     private final Set<String> hiddenBodies = new HashSet<>();
     private final Map<String, Boolean> sketchVisibilityOverrides = new HashMap<>();
     private final Set<String> availableSketches = new HashSet<>();
@@ -132,6 +133,7 @@ public final class Viewport extends StackPane {
 
     private String pressedSketch;
 
+    private Map<String, Group> shownPlanes = Map.of();
     private Consumer<Point3D> planeClick;
 
     private double planeZ;
@@ -152,6 +154,12 @@ public final class Viewport extends StackPane {
     private int highlightedFace = -1;
 
     private Map<String, dev.voxelbrew.api.model.BodyStyle> bodyStyles = Map.of();
+
+    enum VisibilityKind {
+        BODY,
+        SKETCH,
+        PLANE
+    }
 
     private record SketchPick(String featureId, Point3D a, Point3D b) {}
 
@@ -525,7 +533,8 @@ public final class Viewport extends StackPane {
     public void showConstruction(
             java.util.Map<String, dev.voxelbrew.api.model.construction.ConstructionGeometry.Datum> values,
             Consumer<String> selected) {
-        construction.show(values, selected);
+        shownPlanes = construction.show(values, selected);
+        applyPlaneVisibility();
     }
 
     public void previewConstruction(dev.voxelbrew.api.model.construction.ConstructionGeometry.Datum value) {
@@ -882,39 +891,56 @@ public final class Viewport extends StackPane {
         visibilityRevision.set(visibilityRevision.get() + 1);
     }
 
-    boolean canToggleVisibility(boolean body, String id) {
-        var ids = body ? shownBodies.keySet() : availableSketches;
-        return (body || beforeProfileEdit == null) && (id == null ? !ids.isEmpty() : ids.contains(id));
+    private Set<String> availableIds(VisibilityKind kind) {
+        return switch (kind) {
+            case BODY -> shownBodies.keySet();
+            case SKETCH -> availableSketches;
+            case PLANE -> shownPlanes.keySet();
+        };
     }
 
-    boolean modelItemVisible(boolean body, String id) {
-        if (body) {
-            return id == null
-                    ? shownBodies.keySet().stream().anyMatch(key -> !hiddenBodies.contains(key))
-                    : shownBodies.containsKey(id) && !hiddenBodies.contains(id);
+    boolean canToggleVisibility(VisibilityKind kind, String id) {
+        var ids = availableIds(kind);
+        return (kind != VisibilityKind.SKETCH || beforeProfileEdit == null)
+                && (id == null ? !ids.isEmpty() : ids.contains(id));
+    }
+
+    boolean modelItemVisible(VisibilityKind kind, String id) {
+        if (kind == VisibilityKind.SKETCH) {
+            return id == null ? !visibleSketches.isEmpty() : visibleSketches.contains(id);
         }
-        return id == null ? !visibleSketches.isEmpty() : visibleSketches.contains(id);
+        var ids = availableIds(kind);
+        var hidden = kind == VisibilityKind.BODY ? hiddenBodies : hiddenPlanes;
+        return id == null ? !hidden.containsAll(ids) : ids.contains(id) && !hidden.contains(id);
     }
 
-    void toggleVisibility(boolean body, String id) {
-        if (!canToggleVisibility(body, id)) return;
-        boolean show = !modelItemVisible(body, id);
-        if (body) {
-            var ids = id == null ? shownBodies.keySet() : Set.of(id);
-            if (show) hiddenBodies.removeAll(ids);
-            else hiddenBodies.addAll(ids);
-            applyBodyVisibility();
-        } else {
-            var ids = id == null ? availableSketches : Set.of(id);
+    void toggleVisibility(VisibilityKind kind, String id) {
+        if (!canToggleVisibility(kind, id)) return;
+        boolean show = !modelItemVisible(kind, id);
+        var ids = id == null ? availableIds(kind) : Set.of(id);
+        if (kind == VisibilityKind.SKETCH) {
             ids.forEach(key -> sketchVisibilityOverrides.put(key, show));
             renderSketches();
+            return;
         }
+        var hidden = kind == VisibilityKind.BODY ? hiddenBodies : hiddenPlanes;
+        if (show) hidden.removeAll(ids);
+        else hidden.addAll(ids);
+        if (kind == VisibilityKind.BODY) applyBodyVisibility();
+        else applyPlaneVisibility();
+    }
+
+    private void applyPlaneVisibility() {
+        shownPlanes.forEach((id, node) -> node.setVisible(!hiddenPlanes.contains(id)));
+        visibilityChanged();
     }
 
     void resetVisibility() {
         hiddenBodies.clear();
+        hiddenPlanes.clear();
         sketchVisibilityOverrides.clear();
         applyBodyVisibility();
+        applyPlaneVisibility();
         renderSketches();
     }
 

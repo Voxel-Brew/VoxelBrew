@@ -71,10 +71,12 @@ final class ConstructionView extends Group {
         return cylinder;
     }
 
-    void show(Map<String, Datum> values, Consumer<String> selected) {
+    Map<String, Group> show(Map<String, Datum> values, Consumer<String> selected) {
         getChildren().clear();
+        var planes = new java.util.HashMap<String, Group>();
         values.forEach((id, value) -> {
             var node = node(value, Color.web("#e6a347"));
+            if (value instanceof Plane) planes.put(id, node);
             node.setId("construction-" + id);
             node.setOnMouseClicked(event -> {
                 if (event.getButton() == MouseButton.PRIMARY) {
@@ -84,6 +86,7 @@ final class ConstructionView extends Group {
             });
             getChildren().add(node);
         });
+        return planes;
     }
 
     void preview(Datum datum) {

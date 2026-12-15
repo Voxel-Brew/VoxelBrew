@@ -303,6 +303,19 @@ class SlicerAcceptanceTest {
     }
 
     @Test
+    void prusaSlicesWithHoneycombInfill() throws Exception {
+        var cube = cube();
+        process(cube, 2, 20, false, false, .2, 3, 0, 0, "PLA");
+        var setup = cube.document().printSetup();
+        var options = new SliceProcessOptions(SliceProcessOptions.InfillPattern.HONEYCOMB, null, null);
+        cube.setPrintSetup(setup.withWorkspaceSettings(options.applyTo(setup.workspaceSettings())));
+        var honeycomb = slice(cube, "cube-honeycomb-infill");
+        assertThat(honeycomb.report()).containsEntry("process.fill_pattern", "honeycomb");
+        assertThat(interior(honeycomb).stream().filter(s -> s.role() == GcodeJob.Role.INFILL))
+                .isNotEmpty();
+    }
+
+    @Test
     void separateModelAndSupportStlsReimportAsOneUncenteredAssembly() throws Exception {
         Files.createDirectories(artifacts);
         var session = shelf(false);

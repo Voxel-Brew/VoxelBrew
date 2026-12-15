@@ -1,6 +1,9 @@
 package dev.voxelbrew.engine.printing;
 
 import dev.voxelbrew.api.model.printing.PrintSetup;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.TreeMap;
@@ -12,12 +15,56 @@ public record SliceProcessOptions(InfillPattern pattern, Integer topLayers, Inte
     private static final String BOTTOM = "process.bottom-layers";
 
     public enum InfillPattern {
-        DEFAULT,
-        LINES,
-        GRID,
-        TRIANGLES,
-        GYROID,
-        CONCENTRIC
+        DEFAULT("", true, true),
+        LINES("rectilinear", true, true),
+        ALIGNED_RECTILINEAR("alignedrectilinear", false, true),
+        GRID("grid", true, false),
+        TRIANGLES("triangles", true, false),
+        STARS("stars", false, false),
+        CUBIC("cubic", false, false),
+        LINE("line", false, false),
+        CONCENTRIC("concentric", true, true),
+        HONEYCOMB("honeycomb", false, false),
+        HONEYCOMB_3D("3dhoneycomb", false, false),
+        GYROID("gyroid", true, false),
+        HILBERT_CURVE("hilbertcurve", false, true),
+        ARCHIMEDEAN_CHORDS("archimedeanchords", false, true),
+        OCTAGRAM_SPIRAL("octagramspiral", false, true),
+        ADAPTIVE_CUBIC("adaptivecubic", false, false),
+        SUPPORT_CUBIC("supportcubic", false, false),
+        LIGHTNING("lightning", false, false);
+
+        private final String prusaId;
+        private final boolean shared;
+        private final boolean solid;
+
+        public static List<InfillPattern> availableFor(String backendId) {
+            return Arrays.stream(values())
+                    .filter(pattern -> pattern.supports(backendId))
+                    .toList();
+        }
+
+        public static InfillPattern parse(String input) {
+            String name = input.strip().replace('-', '_').toUpperCase(Locale.ROOT);
+            return Arrays.stream(values())
+                    .filter(pattern -> pattern.name().equals(name) || pattern.prusaId.equalsIgnoreCase(name))
+                    .findFirst()
+                    .orElseThrow(() -> new IllegalArgumentException("Unknown infill pattern: " + input));
+        }
+
+        InfillPattern(String prusaId, boolean shared, boolean solid) {
+            this.prusaId = prusaId;
+            this.shared = shared;
+            this.solid = solid;
+        }
+
+        public boolean supports(String backendId) {
+            return shared || "prusa-slicer".equals(backendId);
+        }
+
+        public String prusaId() {
+            return prusaId;
+        }
     }
 
     public static SliceProcessOptions read(PrintSetup setup) {
@@ -45,11 +92,14 @@ public record SliceProcessOptions(InfillPattern pattern, Integer topLayers, Inte
     }
 
     public InfillPattern patternAtDensity(double percent) {
-        // The intersecting and gyroid patterns are sparse infill patterns.
-        return switch (pattern) {
-            case GRID, TRIANGLES, GYROID -> percent == 100 ? InfillPattern.LINES : pattern;
-            default -> pattern;
-        };
+        // PrusaSlicer accepts only solid fill patterns at full density.
+        return percent == 100 && !pattern.solid ? InfillPattern.LINES : pattern;
+    }
+
+    public SliceProcessOptions forBackend(String backendId) {
+        return pattern.supports(backendId)
+                ? this
+                : new SliceProcessOptions(InfillPattern.DEFAULT, topLayers, bottomLayers);
     }
 
     public Map<String, String> applyTo(Map<String, String> settings) {

@@ -32,11 +32,7 @@ public final class PrusaConfiguration {
         var options = SliceProcessOptions.read(model.setup());
         var pattern = options.patternAtDensity(model.profile().process().infillPercent());
         if (pattern != SliceProcessOptions.InfillPattern.DEFAULT) {
-            result.put(
-                    "fill_pattern",
-                    pattern == SliceProcessOptions.InfillPattern.LINES
-                            ? "rectilinear"
-                            : pattern.name().toLowerCase(Locale.ROOT));
+            result.put("fill_pattern", pattern.prusaId());
         }
         if (options.topLayers() != null) {
             result.put("top_solid_layers", options.topLayers().toString());

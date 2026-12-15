@@ -203,6 +203,8 @@ public final class CuraSlicerBackend implements ProcessSlicer {
                     case TRIANGLES -> "triangles";
                     case GYROID -> "gyroid";
                     case CONCENTRIC -> "concentric";
+                    default ->
+                        throw new SlicerException.UnsupportedInput("Cura does not support infill pattern " + pattern);
                 });
         // CuraEngine takes explicit spacing. Multi-direction patterns print several line sets per layer.
         int lineSets = switch (pattern) {

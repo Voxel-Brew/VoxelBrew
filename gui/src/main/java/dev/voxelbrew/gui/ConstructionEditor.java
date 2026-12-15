@@ -7,8 +7,12 @@ import dev.voxelbrew.api.model.ConstructionFeature.Selection;
 import dev.voxelbrew.api.model.construction.ConstructionGeometry.*;
 import dev.voxelbrew.api.model.construction.ConstructionTools.InputRole;
 import dev.voxelbrew.api.model.construction.ConstructionTools.Tool;
+import dev.voxelbrew.api.model.parameters.Expressions;
+import dev.voxelbrew.api.model.parameters.ParameterSet;
+import dev.voxelbrew.api.model.parameters.ParameterUnit;
 import dev.voxelbrew.engine.construction.ConstructionEvaluator;
 import dev.voxelbrew.engine.model.ModelSession;
+import dev.voxelbrew.engine.parameters.FeatureDimensions;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -24,7 +28,7 @@ final class ConstructionEditor extends VBox {
 
     private final List<ComboBox<Input>> selectors = new ArrayList<>();
 
-    private final List<List<TextField>> coordinates = new ArrayList<>();
+    private final List<List<FormulaField>> coordinates = new ArrayList<>();
 
     private final DocumentController controller;
 
@@ -44,7 +48,7 @@ final class ConstructionEditor extends VBox {
 
     private final PauseTransition previewDelay = new PauseTransition(Duration.millis(150));
 
-    private final TextField value = new TextField("0");
+    private final FormulaField value;
 
     private final CheckBox alternate = new CheckBox();
 
@@ -62,9 +66,7 @@ final class ConstructionEditor extends VBox {
 
     private boolean previewRequested;
 
-    private static double number(TextField field) {
-        return DecimalInput.parse(field.getText());
-    }
+    private record Draft(ConstructionFeature feature, ParameterSet parameters) {}
 
     static String valueKey(Tool tool) {
         return switch (tool) {
@@ -116,11 +118,13 @@ final class ConstructionEditor extends VBox {
         var choices = inputChoices();
         addInputSelectors(choices);
         String key = valueKey(tool);
+        var unit = FeatureDimensions.constructionValueUnit(tool);
+        value = formulaField("value", original == null ? 0 : original.value(), unit);
         if (key != null) {
+            if (unit == ParameterUnit.NUMBER) value.bounds(0, true, 1, true);
             getChildren().add(InspectorDetails.field(new Label(translations.translate(key)), value));
+            value.textProperty().addListener((o, before, after) -> updatePreview());
         }
-        value.setId("construction-value");
-        if (original != null) value.setText(Double.toString(original.value()));
         alternate.setText(translations.translate("construction.alternate"));
         if (original != null) alternate.setSelected(original.alternate());
         if (tool == Tool.MIDPLANE) getChildren().add(alternate);
@@ -150,7 +154,6 @@ final class ConstructionEditor extends VBox {
         selectors.forEach(selector -> selector.valueProperty().addListener((o, before, after) -> updatePreview()));
         coordinates.forEach(
                 row -> row.forEach(field -> field.textProperty().addListener((o, before, after) -> updatePreview())));
-        value.textProperty().addListener((o, before, after) -> updatePreview());
         alternate.selectedProperty().addListener((o, before, after) -> updatePreview());
         activate(0);
         updatePreview();
@@ -208,8 +211,25 @@ final class ConstructionEditor extends VBox {
         viewport.pickEdges(choices.stream().anyMatch(input -> input.selection() == Selection.EDGE));
     }
 
-    private ConstructionFeature definition() {
+    private FormulaField formulaField(String field, double initial, ParameterUnit unit) {
+        var parameters = snapshot.document().parameters();
+        var input = FormulaField.number(Double.toString(initial), () -> parameters, unit, translations);
+        input.setId("construction-" + field.replace(':', '-'));
+        var binding = parameters.binding(new ParameterSet.Target(id, field));
+        if (!binding.isEmpty()) input.setExpression(binding);
+        return input;
+    }
+
+    private ParameterSet bind(ParameterSet parameters, String field, FormulaField input) {
+        var target = new ParameterSet.Target(id, field);
+        var expression = input == null ? "" : input.expression().strip();
+        if (Expressions.isNumber(expression)) expression = "";
+        return parameters.binding(target).equals(expression) ? parameters : parameters.bind(target, expression);
+    }
+
+    private Draft definition() {
         var inputs = new ArrayList<Input>();
+        var parameters = snapshot.document().parameters();
         for (int i = 0; i < selectors.size(); i++) {
             var input = selectors.get(i).getValue();
             if (input == null) {
@@ -222,11 +242,24 @@ final class ConstructionEditor extends VBox {
                         "",
                         "",
                         0,
-                        new Vector(number(xyz.get(0)), number(xyz.get(1)), number(xyz.get(2))));
+                        new Vector(
+                                xyz.get(0).value(),
+                                xyz.get(1).value(),
+                                xyz.get(2).value()));
+            }
+            for (int axis = 0; axis < 3; axis++) {
+                parameters = bind(
+                        parameters,
+                        FeatureDimensions.constructionPositionField(i, axis),
+                        input.selection() == Selection.POSITION
+                                ? coordinates.get(i).get(axis)
+                                : null);
             }
             inputs.add(input);
         }
-        return new ConstructionFeature(id, tool, inputs, number(value), alternate.isSelected());
+        double numericValue = valueKey(tool) == null ? (original == null ? 0 : original.value()) : value.value();
+        if (valueKey(tool) != null) parameters = bind(parameters, "value", value);
+        return new Draft(new ConstructionFeature(id, tool, inputs, numericValue, alternate.isSelected()), parameters);
     }
 
     private void updatePreview() {
@@ -250,12 +283,12 @@ final class ConstructionEditor extends VBox {
             return;
         }
         try {
-            var feature = definition();
+            var draft = definition();
             long request = generation;
             error.setText("");
             evaluating = true;
             controller
-                    .previewConstruction(feature)
+                    .previewConstruction(draft.feature(), draft.parameters())
                     .whenComplete((datum, failure) -> Platform.runLater(() -> {
                         evaluating = false;
                         if (closed) return;
@@ -275,9 +308,9 @@ final class ConstructionEditor extends VBox {
                                             : failure.getCause().getMessage());
                         } else if (commit) {
                             close();
-                            if (original == null) controller.add(feature);
+                            if (original == null) controller.add(draft.feature(), draft.parameters());
                             else {
-                                controller.replaceFeature(feature);
+                                controller.replaceFeature(draft.feature(), draft.parameters());
                             }
                             finished.run();
                         } else {
@@ -380,13 +413,15 @@ final class ConstructionEditor extends VBox {
             selector.focusedProperty().addListener((o, a, focused) -> {
                 if (focused && active != slot) activate(slot);
             });
-            var xyz = List.of(new TextField("0"), new TextField("0"), new TextField("0"));
-            for (int axis = 0; axis < 3; axis++) {
-                xyz.get(axis).setPromptText("XYZ".substring(axis, axis + 1));
-                xyz.get(axis).setPrefColumnCount(4);
+            var stored = original == null ? null : original.inputs().get(slot);
+            var xyz = role == InputRole.POINT || stored != null && stored.selection() == Selection.POSITION
+                    ? coordinateFields(slot, stored == null ? ORIGIN : stored.position())
+                    : List.<FormulaField>of();
+            var row = new VBox(4);
+            for (int axis = 0; axis < xyz.size(); axis++) {
+                row.getChildren()
+                        .add(InspectorDetails.field(new Label("XYZ".substring(axis, axis + 1)), xyz.get(axis)));
             }
-            var row = new HBox(4);
-            row.getChildren().addAll(xyz);
             row.visibleProperty().bind(selector.valueProperty().map(v -> v.selection() == Selection.POSITION));
             row.managedProperty().bind(row.visibleProperty());
             selectors.add(selector);
@@ -398,16 +433,19 @@ final class ConstructionEditor extends VBox {
                                             "construction.role." + tool.inputs().get(i))),
                                     selector),
                             row);
-            if (original != null) {
-                var input = original.inputs().get(i);
+            if (stored != null) {
                 selector.setValue(
-                        input.selection() == Selection.POSITION
+                        stored.selection() == Selection.POSITION
                                 ? new Input(Selection.POSITION, "", "", 0, ORIGIN)
-                                : input);
-                xyz.get(0).setText(Double.toString(input.position().x()));
-                xyz.get(1).setText(Double.toString(input.position().y()));
-                xyz.get(2).setText(Double.toString(input.position().z()));
+                                : stored);
             }
         }
+    }
+
+    private List<FormulaField> coordinateFields(int slot, Vector position) {
+        return List.of(
+                formulaField(FeatureDimensions.constructionPositionField(slot, 0), position.x(), ParameterUnit.MM),
+                formulaField(FeatureDimensions.constructionPositionField(slot, 1), position.y(), ParameterUnit.MM),
+                formulaField(FeatureDimensions.constructionPositionField(slot, 2), position.z(), ParameterUnit.MM));
     }
 }

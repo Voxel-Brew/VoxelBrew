@@ -5028,6 +5028,38 @@ class WorkbenchUiTest {
     }
 
     @Test
+    void dimensionBetweenConcentricRimsEditsTheRadialGap() throws Exception {
+        ready();
+        click("constrained-sketch");
+        click("choose-plane-xy");
+        sketchReady();
+        for (int radius : List.of(10, 25)) {
+            sketchType(SketchTools.Tool.CIRCLE_CENTER);
+            sketchNumericPoint(0, 0);
+            sketchNumericPoint(radius, 0);
+            sketchReady();
+            click("sketch-tool-select");
+        }
+        key(KeyCode.D);
+        sketchClick(10, 0, false);
+        sketchClick(25, 0, false);
+        assertThat(fx(() -> ((FormulaField) node("#sketch-inline-dimension")).value()))
+                .isCloseTo(15, within(.001));
+        text("sketch-inline-dimension", "12");
+        key(KeyCode.ENTER);
+        sketchReady();
+        var circles = sketchGeometry().entities();
+        assertThat(circles.getLast().value(2) - circles.getFirst().value(2)).isCloseTo(12, within(.001));
+        key(KeyCode.ESCAPE);
+        fx(() -> {
+            Screenshot.save(
+                    stage.getScene(), Path.of(System.getProperty("voxelbrew.ui.artifacts"), "concentric-gap.png"));
+            return null;
+        });
+        click("constraint-cancel");
+    }
+
+    @Test
     void dimensionFromCircleCenterToRectangleSide() throws Exception {
         rectangleDraft(60, 40, 0);
         sketchType(SketchTools.Tool.CIRCLE_CENTER);
@@ -5471,6 +5503,71 @@ class WorkbenchUiTest {
             assertThat(start.getSelectionModel().getSelectedIndex()).isZero();
             return null;
         });
+    }
+
+    @Test
+    void extrusionEndsAtAPlaneAndCanReturnToDistance() throws Exception {
+        var plane = new ConstructionFeature(
+                "datum",
+                dev.voxelbrew.api.model.construction.ConstructionTools.Tool.ANGLED_PLANE,
+                List.of(
+                        ConstructionFeature.Input.originPlane(2),
+                        new ConstructionFeature.Input(
+                                ConstructionFeature.Selection.ORIGIN_AXIS,
+                                "",
+                                "",
+                                0,
+                                new dev.voxelbrew.api.model.construction.ConstructionGeometry.Vector(0, 0, 0))),
+                45,
+                false);
+        var sketch = new Feature.Sketch(
+                "profile", "rectangle", Feature.Plane.origin("XY"), new Feature.Rectangle(0, 14, 10, 8));
+        Path input = directory.resolve("extrusion start.vxb");
+        DocumentWriter.save(new CadDocument("extrusion-start", List.of(plane, sketch), 2), input, false);
+        fx(() -> workbench.controller().openOriginal(input)).get(20, TimeUnit.SECONDS);
+        ready();
+        fx(() -> {
+            ((Button) node("#history-1")).fire();
+            ((MenuButton) node("#operations-menu"))
+                    .getItems().stream()
+                            .filter(item -> "extrude".equals(item.getId()))
+                            .findFirst()
+                            .orElseThrow()
+                            .fire();
+            ((ComboBox<?>) node("#extrude-start")).getSelectionModel().select(1);
+            ((TextField) node("#extrude-start-offset")).setText("1 cm");
+            assertThat(((ComboBox<?>) node("#extrude-start")).getTooltip().getText())
+                    .contains("parallel");
+            ((ComboBox<?>) node("#extrude-end")).getSelectionModel().select(1);
+            ((ComboBox<?>) node("#extrude-end-plane")).getSelectionModel().selectFirst();
+            return null;
+        });
+        ready();
+        fx(() -> {
+            Screenshot.save(
+                    workbench.getCenter(),
+                    Path.of(System.getProperty("voxelbrew.ui.artifacts"), "extrude-end-plane.png"));
+            ((Button) node("#commit-extrusion")).fire();
+            return null;
+        });
+        ready();
+        assertThat(BodyExtrusion.from(document().features().getLast()).end())
+                .isEqualTo(new ExtrusionStart.Plane(ExtrusionStart.Plane.Source.CONSTRUCTION, "datum"));
+        assertThat(fx(() -> workbench
+                        .controller()
+                        .build()
+                        .bodies()
+                        .getFirst()
+                        .bounds()
+                        .maxZ()))
+                .isCloseTo(22, within(1e-6));
+        fx(() -> {
+            ((ComboBox<?>) node("#extrude-end")).getSelectionModel().select(0);
+            ((Button) node("#apply-extrude-start")).fire();
+            return null;
+        });
+        ready();
+        assertThat(BodyExtrusion.from(document().features().getLast()).end()).isNull();
     }
 
     @Test
@@ -6398,6 +6495,33 @@ class WorkbenchUiTest {
     }
 
     @Test
+    void sketchPlanePickerUsesConstructionPlaneClickedInViewport() throws Exception {
+        var plane = new ConstructionFeature(
+                "datum",
+                dev.voxelbrew.api.model.construction.ConstructionTools.Tool.OFFSET_PLANE,
+                List.of(ConstructionFeature.Input.originPlane(2)),
+                12,
+                false);
+        var input = directory.resolve("sketch-plane.vxb");
+        DocumentWriter.save(new CadDocument("sketch-plane", List.of(plane), 1), input, false);
+        fx(() -> workbench.controller().openOriginal(input)).get(20, TimeUnit.SECONDS);
+        ready();
+        click("constrained-sketch");
+        standardView(1);
+        // The negative quadrant is clear of the origin plane targets.
+        modelClick(-12, -8, 12);
+        sketchReady();
+        sketchType(SketchTools.Tool.RECTANGLE_TWO_POINT);
+        sketchNumericPoint(0, 0);
+        sketchNumericPoint(20, 10);
+        click("constraint-finish");
+        ready();
+        var sketch = (Feature.Sketch) document().features().getLast();
+        assertThat(sketch.plane().constructionSupport()).isEqualTo(plane.id());
+        assertThat(sketch.plane().frame().apply(0, 0, 0)).containsExactly(0, 0, 12);
+    }
+
+    @Test
     void sketchPlanePickerCreatesAllOriginOrientationsAndCancelsWithoutHistory() throws Exception {
         ready();
         var empty = fx(() -> workbench.controller().snapshot());
@@ -6650,6 +6774,42 @@ class WorkbenchUiTest {
         } finally {
             if (updates != null) updates.close();
         }
+    }
+
+    @Test
+    void modelTreeEyesToggleIndividualPlanesAndTheGroup() throws Exception {
+        var tool = dev.voxelbrew.api.model.construction.ConstructionTools.Tool.OFFSET_PLANE;
+        var inputs = List.of(ConstructionFeature.Input.originPlane(2));
+        var lower = new ConstructionFeature("lower", tool, inputs, 5, false);
+        var upper = new ConstructionFeature("upper", tool, inputs, 20, false);
+        Path input = directory.resolve("planes.vxb");
+        DocumentWriter.save(new CadDocument("planes", List.of(lower, upper), 2), input, false);
+        fx(() -> workbench.controller().openOriginal(input)).get(20, TimeUnit.SECONDS);
+        ready();
+        fx(() -> {
+            var revision = workbench.controller().snapshot().revision();
+            var root = ((SubScene) node("#viewport-scene")).getRoot();
+            var lowerPlane = root.lookup("#construction-lower");
+            var upperPlane = root.lookup("#construction-upper");
+            var eye = (Button) node("#plane-visibility-lower");
+            var group = (Button) node("#plane-visibility");
+            eye.fire();
+            assertThat(lowerPlane.isVisible()).isFalse();
+            assertThat(upperPlane.isVisible()).isTrue();
+            assertThat(eye.getAccessibleText()).startsWith("Show ");
+            Screenshot.save(
+                    stage.getScene(), Path.of(System.getProperty("voxelbrew.ui.artifacts"), "plane-visibility.png"));
+            group.fire();
+            assertThat(lowerPlane.isVisible()).isFalse();
+            assertThat(upperPlane.isVisible()).isFalse();
+            assertThat(group.getAccessibleText()).isEqualTo("Show Planes");
+            group.fire();
+            assertThat(lowerPlane.isVisible()).isTrue();
+            assertThat(upperPlane.isVisible()).isTrue();
+            assertThat(eye.getAccessibleText()).startsWith("Hide ");
+            assertThat(workbench.controller().snapshot().revision()).isEqualTo(revision);
+            return null;
+        });
     }
 
     @Test
@@ -8430,7 +8590,11 @@ class WorkbenchUiTest {
                     if (!(parent instanceof ScrollPane scroll)) continue;
                     var viewport = scroll.lookup(".viewport");
                     var visible = viewport.localToScreen(viewport.getLayoutBounds());
-                    if (bounds.getMinY() >= visible.getMinY() && bounds.getMaxY() <= visible.getMaxY()) continue;
+                    // Leave room for focus scrolling between the native press and release.
+                    // A combo flush with the inspector edge can move out from under the pointer.
+                    double margin = target instanceof ComboBox<?> ? bounds.getHeight() : 0;
+                    if (bounds.getMinY() >= visible.getMinY() + margin
+                            && bounds.getMaxY() <= visible.getMaxY() - margin) continue;
                     if (bounds.getHeight() > visible.getHeight()
                             && bounds.getCenterY() >= visible.getMinY()
                             && bounds.getCenterY() <= visible.getMaxY()) continue;
@@ -10709,7 +10873,9 @@ class WorkbenchUiTest {
 
     @Test
     void extrudeCanJoinAndThenEditTheSameFeatureIntoABlindCut() throws Exception {
-        openPrepared("plate-5mm.vxb");
+        var prepared = PreparedDocuments.copy("plate-5mm.vxb", directory);
+        fx(() -> workbench.controller().open(prepared)).get(20, TimeUnit.SECONDS);
+        ready();
         double original = volume();
         fx(() -> {
             workbench

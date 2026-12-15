@@ -32,11 +32,13 @@ class GeometryInputs {
             when BodyExtrusion.matches(custom) -> {
                 var extrusion = BodyExtrusion.from(custom);
                 var inputs = new ArrayList<>(targets(extrusion.extrusion().profile(), extrusion.targets()));
-                if (extrusion.start() instanceof ExtrusionStart.Plane plane
-                        && plane.source() != ExtrusionStart.Plane.Source.ORIGIN) {
-                    inputs.add(definition(plane.id()));
-                } else if (extrusion.start() instanceof ExtrusionStart.BodyFace face) {
-                    inputs.add(face.body());
+                for (var position : new ExtrusionStart[] {extrusion.start(), extrusion.end()}) {
+                    if (position instanceof ExtrusionStart.Plane plane
+                            && plane.source() != ExtrusionStart.Plane.Source.ORIGIN) {
+                        inputs.add(definition(plane.id()));
+                    } else if (position instanceof ExtrusionStart.BodyFace face) {
+                        inputs.add(face.body());
+                    }
                 }
                 yield inputs;
             }

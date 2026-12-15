@@ -10,6 +10,52 @@ import org.junit.jupiter.api.Test;
 
 class SketchDimensionsTest {
     @Test
+    void concentricRimsMeasureAlongTheSameRadiusInEitherOrder() {
+        var inner = new Entity("sketch-projection-inner", Kind.CIRCLE, List.of(3., 4., 2.), true);
+        var outer = new Entity("outer", Kind.CIRCLE, List.of(3., 4., 9.), false);
+        var g = new SketchGeometry(List.of(inner, outer), List.of(), List.of());
+        var label = new Vec(3, -8);
+        var refs = List.of(inner.ref(), outer.ref());
+        for (var order : List.of(refs, refs.reversed())) {
+            assertThat(SketchDimensions.measure(g, order, label))
+                    .isEqualTo(new SketchDimensions.Measurement(Type.DISTANCE, 7));
+            var gap = new Constraint("gap", Type.DISTANCE, order, List.of(7., label.x(), label.y()));
+            var ends = SketchDimensions.endpoints(gap, g);
+            assertThat(List.of(ends.start(), ends.end())).containsExactlyInAnyOrder(new Vec(3, 2), new Vec(3, -5));
+        }
+        var offset = g.replace(new Entity("outer", Kind.CIRCLE, List.of(4., 4., 9.), false));
+        assertThatThrownBy(() -> SketchDimensions.measure(offset, refs, label))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void angleArcUsesTheExtendedIntersectionAndOnlyHitsTheDisplayedSector() {
+        var a = new Entity("a", Kind.LINE, List.of(5., 2., 12., 2.), false);
+        var b = new Entity("b", Kind.LINE, List.of(3., 6., 3., 12.), false);
+        var label = new Vec(6, 6);
+        var arc = SketchDimensions.angleArc(a, b, label, 1);
+        assertThat(arc.center()).isEqualTo(new Vec(3, 2));
+        assertThat(arc.radius()).isEqualTo(5);
+        assertThat(arc.sweep()).isEqualTo(Math.PI / 2);
+        assertThat(arc.hit(label, .1)).isTrue();
+        assertThat(arc.hit(new Vec(0, -2), .1)).isFalse();
+        assertThat(arc.hit(new Vec(5.5, 4.5), .1)).isFalse();
+        assertThat(SketchDimensions.angleArc(b, a, label, 1).sweep()).isEqualTo(-Math.PI / 2);
+        assertThat(SketchDimensions.angleArc(a, b, new Vec(0, 6), 1).hit(new Vec(0, 6), .1))
+                .isTrue();
+    }
+
+    @Test
+    void oppositeSectorPreservesTheDirectedObtuseAngle() {
+        var a = new Entity("a", Kind.LINE, List.of(0., 0., 10., 0.), false);
+        var b = new Entity("b", Kind.LINE, List.of(0., 0., -10., 10.), false);
+        var arc = SketchDimensions.angleArc(a, b, new Vec(-1, -1), 5);
+        assertThat(arc.sweep()).isCloseTo(3 * Math.PI / 4, within(1e-10));
+        assertThat(arc.hit(new Vec(-3, -4), .1)).isTrue();
+        assertThat(SketchDimensions.angleArc(a, a, new Vec(1, 1), 1)).isNull();
+    }
+
+    @Test
     void labelsFollowEachProjectedArrowAndStayReadableAfterEveryQuarterTurn() {
         for (boolean clockwise : List.of(true, false)) {
             var view = SketchViewBasis.DEFAULT;

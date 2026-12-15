@@ -124,7 +124,9 @@ public final class FeatureDimensions {
             }
         } else if (BodyExtrusion.matches(feature)) {
             var extrusion = BodyExtrusion.from(feature);
-            length.accept("distance", extrusion.extrusion().distance());
+            if (extrusion.end() == null) {
+                length.accept("distance", extrusion.extrusion().distance());
+            }
             if (extrusion.start() instanceof dev.voxelbrew.engine.model.ExtrusionStart.Offset offset) {
                 length.accept("startOffset", offset.millimeters());
             }
@@ -189,7 +191,8 @@ public final class FeatureDimensions {
                             extrusion.operation(),
                             extrusion.target(),
                             extrusion.additionalTargets(),
-                            start)
+                            start,
+                            extrusion.end())
                     .feature();
         }
         if (feature instanceof Feature.EdgeFinish f) {

@@ -261,6 +261,12 @@ message BodyExtrusion {
     string sketch_plane = 8;
     FaceSupport body_face = 9;
   }
+  oneof end {
+    string end_origin = 10;
+    string end_construction = 11;
+    string end_sketch = 12;
+    FaceSupport end_face = 13;
+  }
 }
 
 message BodyJoin {

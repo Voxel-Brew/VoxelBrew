@@ -27,6 +27,7 @@ public final class SketchConstraints {
     }
 
     public static Constraint referenceDimension(SketchGeometry g, String id, Type type, List<Ref> refs) {
+        validateCircleDistance(g, type, refs);
         var c = new Constraint(id, type, refs, List.of());
         measuredValue(g, c);
         return c;
@@ -118,7 +119,26 @@ public final class SketchConstraints {
                 point, start.plus(axis.times(point.minus(start).dot(axis)))));
     }
 
+    private static void validateCircleDistance(SketchGeometry g, Type type, List<Ref> refs) {
+        if (type != Type.DISTANCE || refs.size() != 2 || refs.stream().anyMatch(r -> r.part() != Part.OBJECT)) return;
+        var a = object(g, refs.getFirst());
+        var b = object(g, refs.getLast());
+        if (a.kind() == Kind.CIRCLE && b.kind() == Kind.CIRCLE) concentricGap(a, b);
+    }
+
+    /** Validate the initial selection only. Solver iterations can temporarily move the centers apart. */
+    public static double concentricGap(Entity a, Entity b) {
+        if (a.kind() != Kind.CIRCLE
+                || b.kind() != Kind.CIRCLE
+                || a.id().equals(b.id())
+                || a.point(Part.CENTER).distance(b.point(Part.CENTER)) > TOLERANCE) {
+            throw new IllegalArgumentException("Select two concentric circles");
+        }
+        return Math.abs(a.value(2) - b.value(2));
+    }
+
     public static Constraint create(SketchGeometry g, String id, Type type, List<Ref> refs, double value) {
+        validateCircleDistance(g, type, refs);
         List<Double> values = List.of();
         if (type.dimension()) values = List.of(value);
         else if (type == Type.FIX && refs.size() == 1) {
@@ -187,7 +207,8 @@ public final class SketchConstraints {
             case CURVATURE -> "Select two curve endpoints; at least one must be a spline.";
             case POLYGON -> "Select at least three connected lines in boundary order.";
             case LENGTH -> "Select one line.";
-            case DISTANCE -> "Select two points, two parallel lines, or a point or circle and a line.";
+            case DISTANCE ->
+                "Select two points, two parallel lines, two concentric circles, or a point or circle and a line.";
             case DISTANCE_X, DISTANCE_Y -> "Select two points (the origin is selectable).";
             case RADIUS, DIAMETER -> "Select a circle or arc.";
             case ANGLE -> "Select one line (from X), or two lines. Enter degrees.";
@@ -428,13 +449,16 @@ public final class SketchConstraints {
             double radians = Math.toRadians(delta);
             return new double[] {10 * Math.atan2(Math.sin(radians), Math.cos(radians))};
         }
-        if (c.type() == Type.DISTANCE
-                && c.refs().stream()
-                        .allMatch(r -> r.part() == Part.OBJECT
-                                && g.entity(r.entityId()).kind() == Kind.LINE)) {
-            var a = direction(line(g, c.refs().getFirst())).unit();
-            var b = direction(line(g, c.refs().getLast())).unit();
-            return new double[] {10 * a.cross(b), delta};
+        if (c.type() == Type.DISTANCE && c.refs().stream().allMatch(r -> r.part() == Part.OBJECT)) {
+            var a = object(g, c.refs().getFirst());
+            var b = object(g, c.refs().getLast());
+            if (a.kind() == Kind.LINE && b.kind() == Kind.LINE) {
+                return new double[] {10 * direction(a).unit().cross(direction(b).unit()), delta};
+            }
+            if (a.kind() == Kind.CIRCLE && b.kind() == Kind.CIRCLE) {
+                var offset = a.point(Part.CENTER).minus(b.point(Part.CENTER));
+                return new double[] {offset.x(), offset.y(), delta};
+            }
         }
         return new double[] {delta};
     }
@@ -458,6 +482,9 @@ public final class SketchConstraints {
                 if (c.type() == Type.DISTANCE && refs.stream().allMatch(r -> r.part() == Part.OBJECT)) {
                     var first = object(g, refs.getFirst());
                     var second = object(g, refs.getLast());
+                    if (first.kind() == Kind.CIRCLE && second.kind() == Kind.CIRCLE) {
+                        return Math.abs(first.value(2) - second.value(2));
+                    }
                     if (first.kind() == Kind.CIRCLE || second.kind() == Kind.CIRCLE) {
                         var circle = first.kind() == Kind.CIRCLE ? first : second;
                         var edge = line(g, circle == first ? refs.getLast() : refs.getFirst());

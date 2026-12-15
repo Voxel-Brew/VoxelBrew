@@ -746,7 +746,8 @@ public final class VoxelBrew implements Runnable {
                                 e.operation(),
                                 e.target(),
                                 e.additionalTargets(),
-                                e.start())
+                                e.start(),
+                                e.end())
                         .feature());
             } else if (CutTargets.through(original) && (sketch != null || body != null || bodyOutput != null)) {
                 var c = CutTargets.firstThroughCut(original);

@@ -9,7 +9,8 @@ public record BodyExtrusion(
         Operation operation,
         Feature.BodyRef target,
         java.util.List<Feature.BodyRef> additionalTargets,
-        @lombok.NonNull ExtrusionStart start) {
+        @lombok.NonNull ExtrusionStart start,
+        ExtrusionStart.Reference end) {
     public enum Operation {
         NEW_BODY,
         JOIN,
@@ -34,7 +35,7 @@ public record BodyExtrusion(
         if (feature instanceof Feature.Extrude e) return new BodyExtrusion(e, Operation.NEW_BODY, null);
         if (!encoded(feature)) throw new IllegalArgumentException("Expected an extrusion");
         var custom = (Feature.Custom) feature;
-        if (custom.payloadVersion() < 1 || custom.payloadVersion() > 4) {
+        if (custom.payloadVersion() < 1 || custom.payloadVersion() > 5) {
             throw new IllegalArgumentException("Unsupported body extrusion version");
         }
         try {
@@ -50,6 +51,14 @@ public record BodyExtrusion(
                     new ExtrusionStart.Plane(ExtrusionStart.Plane.Source.SKETCH, data.getSketchPlane());
                 case BODY_FACE -> decodeFace(data.getBodyFace());
                 case START_NOT_SET -> ExtrusionStart.Sketch.PLANE;
+            };
+            ExtrusionStart.Reference end = switch (data.getEndCase()) {
+                case END_ORIGIN -> new ExtrusionStart.Plane(ExtrusionStart.Plane.Source.ORIGIN, data.getEndOrigin());
+                case END_CONSTRUCTION ->
+                    new ExtrusionStart.Plane(ExtrusionStart.Plane.Source.CONSTRUCTION, data.getEndConstruction());
+                case END_SKETCH -> new ExtrusionStart.Plane(ExtrusionStart.Plane.Source.SKETCH, data.getEndSketch());
+                case END_FACE -> decodeFace(data.getEndFace());
+                case END_NOT_SET -> null;
             };
             boolean newBody = custom.payloadVersion() >= 3 && !data.hasTarget();
             Operation operation = data.getSubtract() ? Operation.CUT : Operation.JOIN;
@@ -67,7 +76,8 @@ public record BodyExtrusion(
                     data.getAdditionalTargetsList().stream()
                             .map(ref -> new Feature.BodyRef(ref.getFeatureId(), ref.getOutputName()))
                             .toList(),
-                    start);
+                    start,
+                    end);
         } catch (com.google.protobuf.InvalidProtocolBufferException failure) {
             throw new IllegalArgumentException("Invalid body extrusion", failure);
         }
@@ -107,6 +117,15 @@ public record BodyExtrusion(
         this(extrusion, operation, target, additionalTargets, ExtrusionStart.Sketch.PLANE);
     }
 
+    public BodyExtrusion(
+            Feature.Extrude extrusion,
+            Operation operation,
+            Feature.BodyRef target,
+            java.util.List<Feature.BodyRef> additionalTargets,
+            ExtrusionStart start) {
+        this(extrusion, operation, target, additionalTargets, start, null);
+    }
+
     public BodyExtrusion {
         additionalTargets = java.util.List.copyOf(additionalTargets);
         if (!additionalTargets.isEmpty() && operation != Operation.CUT) {
@@ -125,7 +144,7 @@ public record BodyExtrusion(
     }
 
     public Feature feature() {
-        if (operation == Operation.NEW_BODY && start == ExtrusionStart.Sketch.PLANE) return extrusion;
+        if (end == null && operation == Operation.NEW_BODY && start == ExtrusionStart.Sketch.PLANE) return extrusion;
         var ref = extrusion.profile();
         var data = DocumentProto.BodyExtrusion.newBuilder()
                 .setExtrusion(DocumentProto.Extrude.newBuilder()
@@ -155,6 +174,19 @@ public record BodyExtrusion(
             case ExtrusionStart.Offset ignored -> 3;
             case ExtrusionStart.Plane ignored -> 3;
         };
+        if (end != null) {
+            version = 5;
+            switch (end) {
+                case ExtrusionStart.BodyFace face -> data.setEndFace(encodeFace(face));
+                case ExtrusionStart.Plane plane -> {
+                    switch (plane.source()) {
+                        case ORIGIN -> data.setEndOrigin(plane.id());
+                        case CONSTRUCTION -> data.setEndConstruction(plane.id());
+                        case SKETCH -> data.setEndSketch(plane.id());
+                    }
+                }
+            }
+        }
         return new Feature.Custom(
                 extrusion.id(),
                 "dev.voxelbrew",
@@ -174,7 +206,7 @@ public record BodyExtrusion(
     }
 
     public Feature withStart(ExtrusionStart value) {
-        return new BodyExtrusion(extrusion, operation, target, additionalTargets, value).feature();
+        return new BodyExtrusion(extrusion, operation, target, additionalTargets, value, end).feature();
     }
 
     public java.util.List<Feature.BodyRef> targets() {

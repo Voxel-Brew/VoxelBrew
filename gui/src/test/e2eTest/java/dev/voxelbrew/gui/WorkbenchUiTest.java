@@ -3919,6 +3919,7 @@ class WorkbenchUiTest {
     @Test
     void constructionMenuCreatesEditablePlaneAndCancelsDraftWithoutHistory() throws Exception {
         ready();
+        assertThat(modelPlaneLabels()).isEmpty();
         click("construction-menu");
         assertThat(fx(() -> ((MenuButton) node("#construction-menu")).isShowing()))
                 .as("Construct menu stays open after mouse click")
@@ -3937,6 +3938,7 @@ class WorkbenchUiTest {
         assertThat(document().features().isEmpty())
                 .as("Preview does not create a history entry")
                 .isTrue();
+        assertThat(modelPlaneLabels()).isEmpty();
         click("construction-apply");
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
         while (document().features().isEmpty() && System.nanoTime() < deadline) Thread.sleep(40);
@@ -3949,7 +3951,13 @@ class WorkbenchUiTest {
                         .origin()
                         .z()))
                 .isEqualTo(12);
-        click("history-0");
+        assertThat(modelPlaneLabels()).containsExactly("Offset plane");
+        bodyTreeClick("Offset plane", MouseButton.PRIMARY, 1);
+        fx(() -> {
+            Screenshot.save(
+                    stage.getScene(), Path.of(System.getProperty("voxelbrew.ui.artifacts"), "model-tree-planes.png"));
+            return null;
+        });
         click("construction-edit");
         text("construction-value", "20");
         click("construction-cancel");
@@ -3961,9 +3969,11 @@ class WorkbenchUiTest {
         shortcut(KeyCode.Z, false);
         ready();
         assertThat(document().features().isEmpty()).isTrue();
+        assertThat(modelPlaneLabels()).isEmpty();
         shortcut(KeyCode.Z, true);
         ready();
         assertThat(document().features().getFirst()).isEqualTo(feature);
+        assertThat(modelPlaneLabels()).containsExactly("Offset plane");
         fx(() -> {
             workbench
                     .controller()
@@ -3982,7 +3992,8 @@ class WorkbenchUiTest {
         });
         ready();
         assertThat(fx(() -> workbench.controller().build().valid())).isFalse();
-        click("history-0");
+        assertThat(modelPlaneLabels()).singleElement().asString().startsWith("Offset plane  [");
+        bodyTreeClick(modelPlaneLabels().getFirst(), MouseButton.PRIMARY, 1);
         click("construction-edit");
         choice("construction-input-0", 4);
         click("construction-apply");
@@ -3993,6 +4004,18 @@ class WorkbenchUiTest {
                 .as("Broken construction can be repaired in its editor")
                 .isTrue();
         assertThat(document().features().getFirst()).isEqualTo(feature);
+    }
+
+    private List<String> modelPlaneLabels() throws Exception {
+        return fx(() -> ((TreeView<?>) node("#model-tree"))
+                .getRoot().getChildren().stream()
+                        .filter(row -> row.getValue().toString().equals("Planes"))
+                        .findFirst()
+                        .orElseThrow()
+                        .getChildren()
+                        .stream()
+                        .map(row -> row.getValue().toString())
+                        .toList());
     }
 
     @Test

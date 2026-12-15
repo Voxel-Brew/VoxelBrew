@@ -3,6 +3,7 @@ package dev.voxelbrew.gui;
 import dev.voxelbrew.api.exporter.ExporterProviderRegistry;
 import dev.voxelbrew.api.i18n.TranslationService;
 import dev.voxelbrew.api.model.*;
+import dev.voxelbrew.api.model.construction.ConstructionTools;
 import dev.voxelbrew.api.model.mesh.MeshData;
 import dev.voxelbrew.api.model.parameters.*;
 import dev.voxelbrew.api.model.sketch.SketchGeometry.Entity;
@@ -87,6 +88,7 @@ public final class Workbench extends BorderPane implements AutoCloseable {
     private final TreeView<Entry> tree = new TreeView<>();
     private final TreeItem<Entry> operationRows = new TreeItem<>();
     private final TreeItem<Entry> sketchRows = new TreeItem<>();
+    private final TreeItem<Entry> planeRows = new TreeItem<>();
     private final TreeItem<Entry> bodyRows = new TreeItem<>();
 
     private final VBox inspector = new VBox(12), form = new VBox(9);
@@ -658,6 +660,20 @@ public final class Workbench extends BorderPane implements AutoCloseable {
 
     static Path exportSuggestion(Path saveFolder, Path projectPath) {
         return projectPath == null ? saveFolder.resolve("Untitled.vxb") : projectPath;
+    }
+
+    private static boolean isPlaneTool(ConstructionTools.Tool tool) {
+        return switch (tool) {
+            case OFFSET_PLANE,
+                    ANGLED_PLANE,
+                    TANGENT_PLANE,
+                    MIDPLANE,
+                    PERPENDICULAR_PLANE,
+                    PLANE_TWO_EDGES,
+                    PLANE_THREE_POINTS,
+                    PLANE_ALONG_PATH -> true;
+            default -> false;
+        };
     }
 
     private static boolean canCut(Feature.Sketch sketch) {
@@ -1346,9 +1362,10 @@ public final class Workbench extends BorderPane implements AutoCloseable {
     private void rebuildTree(CadDocument document) {
         tree.edit(null);
         var selectedRow = tree.getSelectionModel().getSelectedItem();
-        boolean keepSketchRow = selectedRow != null && selectedRow.getParent() == sketchRows;
+        var selectedGroup = selectedRow == null ? null : selectedRow.getParent();
         var operations = new ArrayList<TreeItem<Entry>>();
         var sketches = new ArrayList<TreeItem<Entry>>();
+        var planes = new ArrayList<TreeItem<Entry>>();
         var bodies = new ArrayList<TreeItem<Entry>>();
         var diagnostics = new HashMap<String, String>();
         for (var result : controller.build().diagnostics()) {
@@ -1369,6 +1386,10 @@ public final class Workbench extends BorderPane implements AutoCloseable {
                         FeatureTimeline.featureIcon(feature));
                 sketches.add(sketchRow);
             }
+            if (feature instanceof ConstructionFeature construction && isPlaneTool(construction.tool())) {
+                planes.add(new TreeItem<>(
+                        new Entry(feature.id(), label + diagnostic, false), FeatureTimeline.featureIcon(feature)));
+            }
         }
         for (var body : controller.build().bodies()) {
             bodies.add(new TreeItem<>(
@@ -1383,9 +1404,10 @@ public final class Workbench extends BorderPane implements AutoCloseable {
         }
         operationRows.getChildren().setAll(operations);
         sketchRows.getChildren().setAll(sketches);
+        planeRows.getChildren().setAll(planes);
         bodyRows.getChildren().setAll(bodies);
-        if (keepSketchRow && sketchRows.isExpanded()) {
-            sketches.stream()
+        if ((selectedGroup == sketchRows || selectedGroup == planeRows) && selectedGroup.isExpanded()) {
+            selectedGroup.getChildren().stream()
                     .filter(row -> row.getValue().id().equals(selectedFeature))
                     .findFirst()
                     .ifPresent(tree.getSelectionModel()::select);
@@ -3882,9 +3904,11 @@ public final class Workbench extends BorderPane implements AutoCloseable {
         operationRows.setGraphic(OperationIcons.icon("features"));
         sketchRows.setValue(new Entry(null, translations.translate("gui.sketches"), false));
         sketchRows.setGraphic(OperationIcons.icon("constrained-sketch"));
+        planeRows.setValue(new Entry(null, translations.translate("gui.planes"), false));
+        planeRows.setGraphic(ConstructionIcons.icon(ConstructionTools.Tool.OFFSET_PLANE));
         bodyRows.setValue(new Entry(null, translations.translate("gui.bodies"), true));
         bodyRows.setGraphic(OperationIcons.icon("bodies"));
-        for (var group : List.of(operationRows, bodyRows, sketchRows)) {
+        for (var group : List.of(operationRows, bodyRows, sketchRows, planeRows)) {
             group.setExpanded(true);
             root.getChildren().add(group);
         }

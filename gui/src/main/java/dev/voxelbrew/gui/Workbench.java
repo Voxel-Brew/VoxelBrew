@@ -4241,9 +4241,13 @@ public final class Workbench extends BorderPane implements AutoCloseable {
         if (lastBuild != controller.build()) {
             viewport.showBodies(controller.build().bodies());
             viewport.showConstruction(controller.build().construction(), id -> {
-                if (tool == Tool.PLANE) chooseConstructionPlane(id);
-                else if (constructionEditor != null) constructionEditor.pickDatum(id);
-                else selectFeature(id);
+                if (tool == Tool.PLANE) {
+                    chooseConstructionPlane(id);
+                } else if (constructionEditor != null) {
+                    constructionEditor.pickDatum(id);
+                } else {
+                    selectFeature(id);
+                }
             });
             if (fitNext && !controller.build().bodies().isEmpty()) {
                 viewport.fit(meshes());

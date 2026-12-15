@@ -17,10 +17,17 @@ import javafx.scene.layout.VBox;
 final class ExtrusionStartFields extends VBox {
     private final ComboBox<Mode> mode = new ComboBox<>();
     private final ComboBox<ExtrusionStart.Reference> plane = new ComboBox<>();
+    private final ComboBox<EndMode> endMode = new ComboBox<>();
+    private final ComboBox<ExtrusionStart.Reference> endPlane = new ComboBox<>();
     private final FormulaField offset;
     private final Map<ExtrusionStart.Reference, Feature.Plane> planes;
     private final TranslationService translations;
     private final ExtrusionStart initial;
+
+    private enum EndMode {
+        DISTANCE,
+        PLANE
+    }
 
     private enum Mode {
         SKETCH,
@@ -34,7 +41,8 @@ final class ExtrusionStartFields extends VBox {
             Map<ExtrusionStart.Reference, Feature.Plane> planes,
             Function<ExtrusionStart.Reference, String> planeName,
             ExtrusionStart initial,
-            String offsetExpression) {
+            String offsetExpression,
+            ExtrusionStart.Reference end) {
         super(5);
         this.translations = translations;
         this.planes = planes;
@@ -78,6 +86,7 @@ final class ExtrusionStartFields extends VBox {
                         ? saved
                         : plane.getItems().stream().findFirst().orElse(null));
         UiText.choices(plane, planeName);
+        var endField = configureEnd(end, planeName);
         double initialOffset = initial instanceof ExtrusionStart.Offset saved ? saved.millimeters() : 0;
         offset = FormulaField.number(
                 offsetExpression.isEmpty() ? Double.toString(initialOffset) : offsetExpression,
@@ -95,7 +104,41 @@ final class ExtrusionStartFields extends VBox {
                 .addAll(
                         InspectorDetails.field(new Label(translations.translate("extrude.start")), mode),
                         offsetField,
-                        planeField);
+                        planeField,
+                        InspectorDetails.field(new Label(translations.translate("extrude.end")), endMode),
+                        endField);
+    }
+
+    private VBox configureEnd(ExtrusionStart.Reference end, Function<ExtrusionStart.Reference, String> planeName) {
+        endMode.setId("extrude-end");
+        endMode.getItems().setAll(EndMode.values());
+        UiText.enums(endMode, translations, "extrude.end.");
+        endMode.setValue(end == null ? EndMode.DISTANCE : EndMode.PLANE);
+        endMode.setDisable(planes.isEmpty() && end == null);
+        endMode.setTooltip(new Tooltip(
+                translations.translate(planes.isEmpty() ? "extrude.noStartPlane" : "extrude.pickStartPlaneHint")));
+        endPlane.setId("extrude-end-plane");
+        endPlane.getItems().setAll(planes.keySet());
+        if (end != null && !planes.containsKey(end)) endPlane.getItems().add(end);
+        UiText.choices(endPlane, planeName);
+        endPlane.setValue(end);
+        endPlane.setPromptText(translations.translate("extrude.start.PLANE"));
+        var endField = InspectorDetails.field(new Label(translations.translate("extrude.start.PLANE")), endPlane);
+        endField.visibleProperty().bind(toPlane());
+        endField.managedProperty().bind(endField.visibleProperty());
+        return endField;
+    }
+
+    javafx.beans.binding.BooleanBinding toPlane() {
+        return endMode.valueProperty().isEqualTo(EndMode.PLANE);
+    }
+
+    ExtrusionStart.Reference end() {
+        if (endMode.getValue() == EndMode.DISTANCE) return null;
+        if (endPlane.getValue() == null) {
+            throw new IllegalArgumentException(translations.translate("extrude.pickStartPlaneHint"));
+        }
+        return endPlane.getValue();
     }
 
     boolean offers(ExtrusionStart.Reference reference) {
@@ -104,6 +147,10 @@ final class ExtrusionStartFields extends VBox {
 
     void selectPickedPlane(ExtrusionStart.Reference reference) {
         if (!offers(reference)) return;
+        if (endMode.getValue() == EndMode.PLANE) {
+            endPlane.setValue(reference);
+            return;
+        }
         plane.setValue(reference);
         mode.setValue(Mode.PLANE);
     }
@@ -143,6 +190,8 @@ final class ExtrusionStartFields extends VBox {
         plane.valueProperty().addListener((o, a, b) -> {
             if (mode.getValue() == Mode.PLANE) change.run();
         });
+        endMode.valueProperty().addListener((o, a, b) -> change.run());
+        endPlane.valueProperty().addListener((o, a, b) -> change.run());
         offset.textProperty().addListener((o, a, b) -> change.run());
     }
 }

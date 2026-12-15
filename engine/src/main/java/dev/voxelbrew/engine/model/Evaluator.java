@@ -164,10 +164,8 @@ public final class Evaluator {
             active.put(body.id(), body);
         }
 
-        private void rebuildExtrude(BodyExtrusion definition) {
-            var e = definition.extrusion();
-            Feature.Sketch sketch = profile(e.id(), e.profile(), sketches);
-            double start = switch (definition.start()) {
+        private double extrusionOffset(Feature.Extrude e, Feature.Sketch sketch, ExtrusionStart position) {
+            return switch (position) {
                 case ExtrusionStart.Sketch ignored -> sketch.plane().offsetZ();
                 case ExtrusionStart.Offset offset -> sketch.plane().offsetZ() + offset.millimeters();
                 case ExtrusionStart.Plane reference ->
@@ -175,36 +173,47 @@ public final class Evaluator {
                 case ExtrusionStart.BodyFace reference -> {
                     var source = outputs.get(reference.body());
                     if (source == null) {
-                        throw new ModelException(e.id(), "Missing body output for extrusion start face");
+                        throw new ModelException(e.id(), "Missing body output for extrusion face");
                     }
                     yield ExtrusionStart.planeOffset(
                             sketch.plane(), reference.resolve(source.solid().planarFaces()));
                 }
             };
-            if (!Double.isFinite(start) || !Double.isFinite(start + e.distance())) {
+        }
+
+        private void rebuildExtrude(BodyExtrusion definition) {
+            var e = definition.extrusion();
+            Feature.Sketch sketch = profile(e.id(), e.profile(), sketches);
+            double start = extrusionOffset(e, sketch, definition.start());
+            double distance =
+                    definition.end() == null ? e.distance() : extrusionOffset(e, sketch, definition.end()) - start;
+            if (definition.end() != null && Math.abs(distance) < 1e-8) {
+                throw new ModelException(e.id(), "Extrusion start and end must be different");
+            }
+            if (!Double.isFinite(start) || !Double.isFinite(start + distance)) {
                 throw new ModelException(e.id(), "Extrusion start and end must be finite");
             }
             Solid solid;
             var additionalBodies = new ArrayList<Evaluation.Body>();
             if (sketch.profile() instanceof Feature.Rectangle r) {
                 solid = place(
-                        Solid.rectanglePrism(r.x(), r.y(), start, r.width(), r.height(), e.distance()),
+                        Solid.rectanglePrism(r.x(), r.y(), start, r.width(), r.height(), distance),
                         sketch.plane().frame());
             } else if (sketch.profile() instanceof Feature.Circle c) {
                 solid = place(
-                        Solid.circlePrism(c.centerX(), c.centerY(), start, c.diameter(), e.distance()),
+                        Solid.circlePrism(c.centerX(), c.centerY(), start, c.diameter(), distance),
                         sketch.plane().frame());
             } else if (sketch.profile() instanceof Feature.Constrained) {
                 var regions = dev.voxelbrew.engine.sketch.SketchProfiles.referencedRegions(
                         sketch, e.profile().profileId());
                 solid = place(
-                        Solid.profilePrism(regions.getFirst().profile(), start, e.distance()),
+                        Solid.profilePrism(regions.getFirst().profile(), start, distance),
                         sketch.plane().frame());
                 owned.add(solid);
                 for (int region = 1; region < regions.size(); region++) {
                     var r = regions.get(region);
                     var extra = place(
-                            Solid.profilePrism(r.profile(), start, e.distance()),
+                            Solid.profilePrism(r.profile(), start, distance),
                             sketch.plane().frame());
                     owned.add(extra);
                     String name = "body-" + r.id();
@@ -249,7 +258,7 @@ public final class Evaluator {
                     if (sketch != null) return sketch.plane();
                 }
             }
-            throw new ModelException(id, "Missing extrusion start plane " + reference.id());
+            throw new ModelException(id, "Missing extrusion plane " + reference.id());
         }
 
         private void rebuildJoin(String id, BodyJoin join) {

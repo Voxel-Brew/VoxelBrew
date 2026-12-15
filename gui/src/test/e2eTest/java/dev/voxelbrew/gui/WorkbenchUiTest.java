@@ -5506,6 +5506,62 @@ class WorkbenchUiTest {
     }
 
     @Test
+    void extrusionEndsAtAPlaneAndCanReturnToDistance() throws Exception {
+        var plane = new ConstructionFeature(
+                "datum",
+                dev.voxelbrew.api.model.construction.ConstructionTools.Tool.OFFSET_PLANE,
+                List.of(ConstructionFeature.Input.originPlane(2)),
+                24,
+                false);
+        var sketch = new Feature.Sketch(
+                "profile", "rectangle", Feature.Plane.origin("XY"), new Feature.Rectangle(0, 0, 10, 8));
+        Path input = directory.resolve("extrusion start.vxb");
+        DocumentWriter.save(new CadDocument("extrusion-start", List.of(plane, sketch), 2), input, false);
+        fx(() -> workbench.controller().openOriginal(input)).get(20, TimeUnit.SECONDS);
+        ready();
+        fx(() -> {
+            ((Button) node("#history-1")).fire();
+            ((MenuButton) node("#operations-menu"))
+                    .getItems().stream()
+                            .filter(item -> "extrude".equals(item.getId()))
+                            .findFirst()
+                            .orElseThrow()
+                            .fire();
+            ((ComboBox<?>) node("#extrude-start")).getSelectionModel().select(1);
+            ((TextField) node("#extrude-start-offset")).setText("1 cm");
+            ((ComboBox<?>) node("#extrude-end")).getSelectionModel().select(1);
+            ((ComboBox<?>) node("#extrude-end-plane")).getSelectionModel().selectFirst();
+            return null;
+        });
+        ready();
+        fx(() -> {
+            Screenshot.save(
+                    workbench.getCenter(),
+                    Path.of(System.getProperty("voxelbrew.ui.artifacts"), "extrude-end-plane.png"));
+            ((Button) node("#commit-extrusion")).fire();
+            return null;
+        });
+        ready();
+        assertThat(BodyExtrusion.from(document().features().getLast()).end())
+                .isEqualTo(new ExtrusionStart.Plane(ExtrusionStart.Plane.Source.CONSTRUCTION, "datum"));
+        assertThat(fx(() -> workbench
+                        .controller()
+                        .build()
+                        .bodies()
+                        .getFirst()
+                        .bounds()
+                        .maxZ()))
+                .isCloseTo(24, within(1e-6));
+        fx(() -> {
+            ((ComboBox<?>) node("#extrude-end")).getSelectionModel().select(0);
+            ((Button) node("#apply-extrude-start")).fire();
+            return null;
+        });
+        ready();
+        assertThat(BodyExtrusion.from(document().features().getLast()).end()).isNull();
+    }
+
+    @Test
     void extrusionStartsFromOffsetAndCanBeEditedToUseAReferencePlane() throws Exception {
         var plane = new ConstructionFeature(
                 "datum",

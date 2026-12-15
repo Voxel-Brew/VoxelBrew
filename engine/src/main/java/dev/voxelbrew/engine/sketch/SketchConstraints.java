@@ -5,6 +5,7 @@ import static dev.voxelbrew.api.model.sketch.SketchGeometry.*;
 import dev.voxelbrew.api.model.sketch.SketchCurves;
 import dev.voxelbrew.api.model.sketch.SketchGeometry;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 
 /** Geometric equations shared by the solver, persistence validation, CLI, and desktop editor. */
@@ -53,6 +54,53 @@ public final class SketchConstraints {
         return labelPosition(c)
                 .map(position -> positionLabel(updated, position))
                 .orElse(updated);
+    }
+
+    /** Return affected annotations to automatic placement after a dimension or its geometry changes. */
+    public static SketchGeometry resetMovedLabels(SketchGeometry before, SketchGeometry after) {
+        if (before == after
+                || after.constraints().stream().noneMatch(c -> labelPosition(c).isPresent())) return after;
+        var previous = new HashMap<String, Constraint>();
+        before.constraints().forEach(c -> previous.put(c.id(), c));
+        var annotations = after.constraints().stream()
+                .map(c -> resetMovedLabel(previous.get(c.id()), c, before, after))
+                .toList();
+        return annotations.equals(after.constraints()) ? after : after.withConstraints(annotations);
+    }
+
+    private static Constraint resetMovedLabel(
+            Constraint old, Constraint next, SketchGeometry before, SketchGeometry after) {
+        var label = labelPosition(next);
+        if (label.isEmpty()
+                || old == null
+                || old.type() != next.type()
+                || !old.refs().equals(next.refs())
+                || !label.equals(labelPosition(old))) return next;
+        boolean reference = referenceDimension(next);
+        boolean valueChanged = !reference
+                && (referenceDimension(old)
+                        || Math.abs(old.values().getFirst() - next.values().getFirst()) > TOLERANCE);
+        if (!valueChanged && next.refs().stream().noneMatch(ref -> geometryMoved(ref, before, after))) return next;
+        return new Constraint(
+                next.id(),
+                next.type(),
+                next.refs(),
+                reference ? List.of() : List.of(next.values().getFirst()));
+    }
+
+    private static boolean geometryMoved(Ref ref, SketchGeometry before, SketchGeometry after) {
+        if (ref.equals(ORIGIN)) return false;
+        var old = before.entity(ref.entityId());
+        var next = after.entity(ref.entityId());
+        if (old.kind() != next.kind()) return true;
+        if (ref.part() != Part.OBJECT) {
+            return before.point(ref).distance(after.point(ref)) > TOLERANCE;
+        }
+        if (old.values().size() != next.values().size()) return true;
+        for (int i = 0; i < old.values().size(); i++) {
+            if (Math.abs(old.value(i) - next.value(i)) > TOLERANCE) return true;
+        }
+        return false;
     }
 
     public static java.util.Optional<PointLineDistance> pointLineDistance(SketchGeometry geometry, List<Ref> refs) {

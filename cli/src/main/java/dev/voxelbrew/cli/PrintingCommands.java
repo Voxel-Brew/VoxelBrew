@@ -221,6 +221,17 @@ final class PrintingCommands {
         @Option(names = "--infill", description = "Infill percent")
         Double infill;
 
+        @Option(
+                names = "--infill-pattern",
+                description = "default or a backend pattern such as gyroid or adaptive-cubic")
+        String infillPattern;
+
+        @Option(names = "--top-layers", description = "Top solid layers (whole number or default)")
+        String topLayers;
+
+        @Option(names = "--bottom-layers", description = "Bottom solid layers (whole number or default)")
+        String bottomLayers;
+
         @Option(names = "--supports", negatable = true)
         Boolean supports;
 
@@ -277,6 +288,18 @@ final class PrintingCommands {
                 workspace.remove(SlicerInstallation.SELECTION);
                 updated = updated.withWorkspaceSettings(workspace);
             }
+            var current = SliceProcessOptions.read(setup);
+            var options = new SliceProcessOptions(
+                    infillPattern == null
+                            ? current.forBackend(updated.backendId()).pattern()
+                            : SliceProcessOptions.InfillPattern.parse(infillPattern),
+                    topLayers == null ? current.topLayers() : SliceProcessOptions.layerOverride(topLayers),
+                    bottomLayers == null ? current.bottomLayers() : SliceProcessOptions.layerOverride(bottomLayers));
+            if (!options.pattern().supports(updated.backendId())) {
+                throw new IllegalArgumentException(
+                        "Infill pattern " + options.pattern() + " is unavailable in " + updated.backendId());
+            }
+            updated = updated.withWorkspaceSettings(options.applyTo(updated.workspaceSettings()));
             session.setPrintSetup(updated);
             if (printer != null && !printer.startsWith("generic-marlin-rect-")) {
                 session.setPrintSetup(session.document()

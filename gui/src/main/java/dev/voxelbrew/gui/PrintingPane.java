@@ -74,6 +74,7 @@ final class PrintingPane extends BorderPane implements AutoCloseable {
     private final ExecutorService validator;
 
     private final TranslationService translations;
+    private final SliceProcessFields sliceProcessFields;
 
     private final Label plateSize = new Label();
 
@@ -343,6 +344,11 @@ final class PrintingPane extends BorderPane implements AutoCloseable {
         this.slicers = slicers;
         this.slicerSettings = slicerSettings;
         this.validator = validator;
+        sliceProcessFields = new SliceProcessFields(
+                translations,
+                () -> document.snapshot().document().parameters(),
+                this::saveProcess,
+                this::invalidateJob);
         configureWorkspaceControls();
         var placement = placementControls();
         var nozzleRow = new HBox(8, new Label(translations.translate("print.nozzleDiameter")), nozzle);
@@ -357,6 +363,7 @@ final class PrintingPane extends BorderPane implements AutoCloseable {
                 row("print-layer-height", translations.translate("gui.layer_height_mm"), "0.2"),
                 row("print-walls", translations.translate("gui.perimeter_walls"), "2"),
                 row("print-infill", translations.translate("gui.infill"), "20"),
+                sliceProcessFields,
                 row("print-threshold", translations.translate("gui.support_threshold_degrees_from_horizontal"), "45"),
                 row("print-gap", translations.translate("gui.support_contact_gap_mm"), "0.2"),
                 row("print-interfaces", translations.translate("gui.interface_layers"), "3"),
@@ -866,6 +873,7 @@ final class PrintingPane extends BorderPane implements AutoCloseable {
     private void bindWorkspaceSettings(
             ToggleGroup viewMode, RadioButton solidView, RadioButton topView, TitledPane legend) {
         fields.forEach((key, field) -> workspace.add(key, field::expression, field::setExpression));
+        sliceProcessFields.bindWorkspace(workspace);
         for (var choice : List.of(bodies, instances, materials, supportIds, supportOwners, targetPlate)) {
             workspace.add(choice.getId(), choice::getValue, value -> choice.setValue(value.isEmpty() ? null : value));
         }
@@ -924,7 +932,7 @@ final class PrintingPane extends BorderPane implements AutoCloseable {
             else {
                 settings.put(SlicerInstallation.SELECTION, installation);
             }
-            return settings;
+            return SliceProcessOptions.read(setup()).applyTo(settings);
         });
     }
 
@@ -1018,6 +1026,7 @@ final class PrintingPane extends BorderPane implements AutoCloseable {
         materials.setValue(setup().materialId());
         backends.setValue(selectedSlicer());
         var p = setup().process();
+        sliceProcessFields.load(setup().backendId(), SliceProcessOptions.read(setup()));
         String[] names = {"layer-height", "walls", "infill", "threshold", "gap", "interfaces", "brim", "raft"};
         double[] values = {
             p.layerHeight(),
@@ -1976,6 +1985,8 @@ final class PrintingPane extends BorderPane implements AutoCloseable {
                         Objects.requireNonNull(materials.getValue(), translations.translate("gui.choose_a_material")),
                         process);
         if (backend != null) next = backend.select(next);
+        next = next.withWorkspaceSettings(
+                sliceProcessFields.options().forBackend(next.backendId()).applyTo(next.workspaceSettings()));
         if (!next.equals(setup())) commit(next);
     }
 

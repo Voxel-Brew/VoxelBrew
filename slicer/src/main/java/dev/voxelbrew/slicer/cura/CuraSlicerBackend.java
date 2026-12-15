@@ -193,12 +193,37 @@ public final class CuraSlicerBackend implements ProcessSlicer {
         result.put("layer_height_0", Double.toString(process.layerHeight()));
         result.put("wall_line_count", Integer.toString(process.walls()));
         result.put("infill_sparse_density", Double.toString(process.infillPercent()));
-        result.put("infill_pattern", "lines");
+        var options = SliceProcessOptions.read(model.setup());
+        var pattern = options.patternAtDensity(process.infillPercent());
+        result.put(
+                "infill_pattern",
+                switch (pattern) {
+                    case DEFAULT, LINES -> "lines";
+                    case GRID -> "grid";
+                    case TRIANGLES -> "triangles";
+                    case GYROID -> "gyroid";
+                    case CONCENTRIC -> "concentric";
+                    default ->
+                        throw new SlicerException.UnsupportedInput("Cura does not support infill pattern " + pattern);
+                });
+        // CuraEngine takes explicit spacing. Multi-direction patterns print several line sets per layer.
+        int lineSets = switch (pattern) {
+            case GRID -> 2;
+            case TRIANGLES -> 3;
+            default -> 1;
+        };
         result.put(
                 "infill_line_distance",
                 process.infillPercent() == 0
                         ? "0"
-                        : Double.toString(profile.printer().nozzleMm() * 100 / process.infillPercent()));
+                        : Double.toString(profile.printer().nozzleMm() * 100 * lineSets / process.infillPercent()));
+        if (options.topLayers() != null) {
+            result.put("top_layers", options.topLayers().toString());
+        }
+        if (options.bottomLayers() != null) {
+            result.put("bottom_layers", options.bottomLayers().toString());
+            result.put("initial_bottom_layers", options.bottomLayers().toString());
+        }
         result.put("support_enable", "false");
         result.put("adhesion_type", "none");
         result.put("mesh_position_x", "0");

@@ -1,6 +1,8 @@
 package dev.voxelbrew.engine.parameters;
 
 import dev.voxelbrew.api.model.*;
+import dev.voxelbrew.api.model.construction.ConstructionGeometry.Vector;
+import dev.voxelbrew.api.model.construction.ConstructionTools.Tool;
 import dev.voxelbrew.api.model.parameters.Expressions;
 import dev.voxelbrew.api.model.parameters.ParameterSet;
 import dev.voxelbrew.api.model.parameters.ParameterUnit;
@@ -40,6 +42,18 @@ public final class FeatureDimensions {
         };
     }
 
+    public static ParameterUnit constructionValueUnit(Tool tool) {
+        return switch (tool) {
+            case OFFSET_PLANE -> ParameterUnit.MM;
+            case ANGLED_PLANE -> ParameterUnit.DEG;
+            default -> ParameterUnit.NUMBER;
+        };
+    }
+
+    public static String constructionPositionField(int input, int axis) {
+        return "position:" + input + ":" + "xyz".charAt(axis);
+    }
+
     private static boolean sharesOffsetPlane(Feature feature, List<Feature> all, ParameterSet.Binding binding) {
         if (feature instanceof Feature.Sketch sketch && binding.target().field().equals("offsetZ")) {
             return all.stream()
@@ -76,12 +90,15 @@ public final class FeatureDimensions {
                 }
             }
         } else if (feature instanceof ConstructionFeature c) {
-            var unit = switch (c.tool()) {
-                case OFFSET_PLANE -> ParameterUnit.MM;
-                case ANGLED_PLANE -> ParameterUnit.DEG;
-                default -> ParameterUnit.NUMBER;
-            };
-            result.add(new Dimension(new ParameterSet.Target(c.id(), "value"), unit, c.value()));
+            result.add(new Dimension(
+                    new ParameterSet.Target(c.id(), "value"), constructionValueUnit(c.tool()), c.value()));
+            for (int i = 0; i < c.inputs().size(); i++) {
+                var input = c.inputs().get(i);
+                if (input.selection() != ConstructionFeature.Selection.POSITION) continue;
+                length.accept(constructionPositionField(i, 0), input.position().x());
+                length.accept(constructionPositionField(i, 1), input.position().y());
+                length.accept(constructionPositionField(i, 2), input.position().z());
+            }
         } else {
             solidDimensions(feature, result, length);
         }
@@ -144,8 +161,22 @@ public final class FeatureDimensions {
                     .feature(feature.id());
         }
         if (feature instanceof ConstructionFeature c) {
+            var inputs = new ArrayList<>(c.inputs());
+            for (int i = 0; i < inputs.size(); i++) {
+                var input = inputs.get(i);
+                if (input.selection() != ConstructionFeature.Selection.POSITION) continue;
+                var p = input.position();
+                var position = new Vector(
+                        changes.getOrDefault(constructionPositionField(i, 0), p.x()),
+                        changes.getOrDefault(constructionPositionField(i, 1), p.y()),
+                        changes.getOrDefault(constructionPositionField(i, 2), p.z()));
+                inputs.set(
+                        i,
+                        new ConstructionFeature.Input(
+                                input.selection(), input.source(), input.output(), input.index(), position));
+            }
             return new ConstructionFeature(
-                    c.id(), c.tool(), c.inputs(), changes.getOrDefault("value", c.value()), c.alternate());
+                    c.id(), c.tool(), inputs, changes.getOrDefault("value", c.value()), c.alternate());
         }
         if (BodyExtrusion.matches(feature)) {
             var extrusion = BodyExtrusion.from(feature);

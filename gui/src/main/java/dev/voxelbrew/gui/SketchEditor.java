@@ -2427,11 +2427,22 @@ final class SketchEditor extends BorderPane implements AutoCloseable {
         var endpoints = SketchDimensions.endpoints(c, g);
         var a = endpoints.start();
         var b = endpoints.end();
+        boolean linear = switch (c.type()) {
+            case LENGTH, DISTANCE, DISTANCE_X, DISTANCE_Y, RADIUS, DIAMETER -> true;
+            default -> false;
+        };
+        var axis = switch (c.type()) {
+            case DISTANCE_X -> new Vec(1, 0);
+            case DISTANCE_Y -> new Vec(0, 1);
+            default -> b.minus(a);
+        };
+        var normal = linear && axis.length() > 1e-10 ? axis.unit().normal() : new Vec(0, 1);
+        if (normal.y() < -1e-10 || (Math.abs(normal.y()) <= 1e-10 && normal.x() > 0)) normal = normal.times(-1);
         var label = draggedDimension != null
                         && draggedDimension.constraint().id().equals(c.id())
                         && dragLabelPosition != null
                 ? dragLabelPosition
-                : SketchConstraints.labelPosition(c).orElse(endpoints.midpoint().plus(new Vec(0, 20 / scale)));
+                : SketchConstraints.labelPosition(c).orElse(endpoints.midpoint().plus(normal.times(20 / scale)));
         double x = px(label), y = py(label);
         String text = dimensionLabel(c, g);
         double width = Math.max(40, text.length() * 8);
@@ -2439,15 +2450,9 @@ final class SketchEditor extends BorderPane implements AutoCloseable {
         graphics.setStroke(Color.web(dark ? "#bacbdd" : "#263746"));
         graphics.setLineWidth(1);
         graphics.setLineDashes();
-        if (switch (c.type()) {
-            case LENGTH, DISTANCE, DISTANCE_X, DISTANCE_Y, RADIUS, DIAMETER -> true;
-            default -> false;
-        }) {
-            Vec u = b.minus(a);
-            if (c.type() == Type.DISTANCE_X) u = new Vec(1, 0);
-            if (c.type() == Type.DISTANCE_Y) u = new Vec(0, 1);
-            if (u.distance(new Vec(0, 0)) > 1e-10) {
-                u = u.unit();
+        if (linear) {
+            if (axis.length() > 1e-10) {
+                var u = axis.unit();
                 var start = label.plus(u.times(a.minus(label).dot(u)));
                 var end = label.plus(u.times(b.minus(label).dot(u)));
                 lineAx = px(start);

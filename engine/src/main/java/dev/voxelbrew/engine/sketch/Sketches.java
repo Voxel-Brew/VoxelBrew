@@ -124,10 +124,11 @@ public final class Sketches {
         if (!SketchConstraints.drivingDimension(constraint)) {
             throw new IllegalArgumentException("Constraint is not a driving dimension: " + id);
         }
-        return SketchSolver.solve(g.withConstraints(g.constraints().stream()
+        var solved = SketchSolver.solve(g.withConstraints(g.constraints().stream()
                         .map(c -> c.id().equals(id) ? SketchConstraints.drivingValue(c, value) : c)
                         .toList()))
                 .requireSolved();
+        return SketchConstraints.resetMovedLabels(g, solved);
     }
 
     public static SketchSolver.Result reshape(SketchGeometry g, Entity entity) {

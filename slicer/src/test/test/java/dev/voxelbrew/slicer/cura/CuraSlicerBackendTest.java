@@ -22,6 +22,7 @@ class CuraSlicerBackendTest {
         Files.writeString(file, "speed_print=35\nlayer_height=9\nsupport_enable=true\n");
         var backend = (CuraSlicerBackend) new CuraSlicerBackend().configure(Map.of("settings", file.toString()));
         var settings = backend.settings(model);
+        assertThat(settings).containsEntry("infill_pattern", "lines").containsEntry("infill_line_distance", "2.0");
         assertThat(settings.get("speed_print")).isEqualTo("35");
         assertThat(settings.get("layer_height")).isEqualTo("0.2");
         assertThat(settings.get("support_enable")).isEqualTo("false");
@@ -37,5 +38,18 @@ class CuraSlicerBackendTest {
                         new Cancellation(),
                         line -> {})))
                 .isInstanceOf(dev.voxelbrew.api.slicer.SlicerException.Configuration.class);
+    }
+
+    @Test
+    void curaAppliesPatternSpacingAndSolidLayerCounts() throws Exception {
+        var options = new SliceProcessOptions(SliceProcessOptions.InfillPattern.TRIANGLES, 6, 0);
+        var setup = PrintSetup.empty().withWorkspaceSettings(options.applyTo(Map.of()));
+        var model = new ManufacturingModel("document", "revision", setup, PrintProfile.resolve(setup), Map.of());
+        assertThat(new CuraSlicerBackend().settings(model))
+                .containsEntry("infill_pattern", "triangles")
+                .containsEntry("infill_line_distance", "6.0")
+                .containsEntry("top_layers", "6")
+                .containsEntry("bottom_layers", "0")
+                .containsEntry("initial_bottom_layers", "0");
     }
 }

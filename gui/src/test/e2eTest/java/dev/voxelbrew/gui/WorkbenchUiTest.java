@@ -8495,7 +8495,11 @@ class WorkbenchUiTest {
                     if (!(parent instanceof ScrollPane scroll)) continue;
                     var viewport = scroll.lookup(".viewport");
                     var visible = viewport.localToScreen(viewport.getLayoutBounds());
-                    if (bounds.getMinY() >= visible.getMinY() && bounds.getMaxY() <= visible.getMaxY()) continue;
+                    // Leave room for focus scrolling between the native press and release.
+                    // A combo flush with the inspector edge can move out from under the pointer.
+                    double margin = target instanceof ComboBox<?> ? bounds.getHeight() : 0;
+                    if (bounds.getMinY() >= visible.getMinY() + margin
+                            && bounds.getMaxY() <= visible.getMaxY() - margin) continue;
                     if (bounds.getHeight() > visible.getHeight()
                             && bounds.getCenterY() >= visible.getMinY()
                             && bounds.getCenterY() <= visible.getMaxY()) continue;
@@ -10774,7 +10778,9 @@ class WorkbenchUiTest {
 
     @Test
     void extrudeCanJoinAndThenEditTheSameFeatureIntoABlindCut() throws Exception {
-        openPrepared("plate-5mm.vxb");
+        var prepared = PreparedDocuments.copy("plate-5mm.vxb", directory);
+        fx(() -> workbench.controller().open(prepared)).get(20, TimeUnit.SECONDS);
+        ready();
         double original = volume();
         fx(() -> {
             workbench

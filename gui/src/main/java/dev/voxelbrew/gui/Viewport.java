@@ -1082,7 +1082,12 @@ public final class Viewport extends StackPane {
         }
     }
 
+    void showExtrusionHandle(boolean visible) {
+        handle.setVisible(visible);
+    }
+
     public void clearHandle() {
+        handle.setVisible(true);
         extrusionPick = null;
         profileHighlights.getChildren().clear();
         requestLayout();

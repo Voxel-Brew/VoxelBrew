@@ -35,6 +35,61 @@ class ExtrusionStartTest {
     }
 
     @Test
+    void endPlaneFollowsEditsAcrossAnOffsetStart() throws Exception {
+        var session = sketchOn(new Feature.Plane("elevated", 3));
+        session.add(new ConstructionFeature(
+                "end",
+                ConstructionTools.Tool.OFFSET_PLANE,
+                List.of(ConstructionFeature.Input.originPlane(2)),
+                12,
+                false));
+        var end = new ExtrusionStart.Plane(ExtrusionStart.Plane.Source.CONSTRUCTION, "end");
+        session.add(new BodyExtrusion(
+                        new Feature.Extrude("extrusion", PROFILE, 7),
+                        BodyExtrusion.Operation.NEW_BODY,
+                        null,
+                        List.of(),
+                        new ExtrusionStart.Offset(2),
+                        end)
+                .feature());
+        var reopened = new ModelSession(DocumentCodec.decode(DocumentCodec.encode(session.document())));
+        reopened.editDimension("end", "value", 1);
+        try (var result = reopened.evaluate()) {
+            assertThat(result.valid()).as(result.diagnostics().toString()).isTrue();
+            var bounds = result.bodies().getFirst().solid().bounds();
+            assertThat(bounds.minZ()).isCloseTo(1, offset(1e-6));
+            assertThat(bounds.maxZ()).isCloseTo(5, offset(1e-6));
+        }
+    }
+
+    @Test
+    void endFaceTracksTheSourceBodyAfterReload() throws Exception {
+        var session = sketchOn(XY);
+        session.add(new Feature.Extrude("base", PROFILE, 12));
+        ExtrusionStart.BodyFace end;
+        try (var result = session.evaluate()) {
+            var body = result.bodies().getFirst();
+            var faces = body.solid().planarFaces();
+            var top = faces.stream().filter(face -> face.nz() > .99).findFirst().orElseThrow();
+            end = ExtrusionStart.BodyFace.attach(body.output(), faces, top.faceIndex());
+        }
+        session.add(new BodyExtrusion(
+                        new Feature.Extrude("extrusion", PROFILE, 12),
+                        BodyExtrusion.Operation.NEW_BODY,
+                        null,
+                        List.of(),
+                        ExtrusionStart.Sketch.PLANE,
+                        end)
+                .feature());
+        var reopened = new ModelSession(DocumentCodec.decode(DocumentCodec.encode(session.document())));
+        reopened.editDimension("base", "distance", 16);
+        try (var result = reopened.evaluate()) {
+            assertThat(result.valid()).as(result.diagnostics().toString()).isTrue();
+            assertThat(result.bodies().getLast().solid().bounds().maxZ()).isCloseTo(16, offset(1e-6));
+        }
+    }
+
+    @Test
     void offsetUsesLengthUnitsAndSurvivesRoundTripAndDistanceEditing() throws Exception {
         var session = sketchOn(new Feature.Plane("elevated", 30));
         session.add(extrusion(new ExtrusionStart.Offset(0), -5));
@@ -104,6 +159,26 @@ class ExtrusionStartTest {
             var bounds = result.bodies().getLast().solid().bounds();
             assertThat(bounds.minZ()).isCloseTo(18, offset(1e-6));
             assertThat(bounds.maxZ()).isCloseTo(22, offset(1e-6));
+        }
+    }
+
+    @Test
+    void rejectsCoincidentAndNonparallelEndPlanes() {
+        for (String origin : List.of("XY", "XZ")) {
+            var session = sketchOn(XY);
+            session.add(new BodyExtrusion(
+                            new Feature.Extrude("extrusion", PROFILE, 5),
+                            BodyExtrusion.Operation.NEW_BODY,
+                            null,
+                            List.of(),
+                            ExtrusionStart.Sketch.PLANE,
+                            new ExtrusionStart.Plane(ExtrusionStart.Plane.Source.ORIGIN, origin))
+                    .feature());
+            try (var result = session.evaluate()) {
+                assertThat(result.valid()).isFalse();
+                assertThat(result.diagnostics().getLast().message())
+                        .contains(origin.equals("XY") ? "different" : "parallel");
+            }
         }
     }
 

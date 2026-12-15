@@ -5028,6 +5028,38 @@ class WorkbenchUiTest {
     }
 
     @Test
+    void dimensionBetweenConcentricRimsEditsTheRadialGap() throws Exception {
+        ready();
+        click("constrained-sketch");
+        click("choose-plane-xy");
+        sketchReady();
+        for (int radius : List.of(10, 25)) {
+            sketchType(SketchTools.Tool.CIRCLE_CENTER);
+            sketchNumericPoint(0, 0);
+            sketchNumericPoint(radius, 0);
+            sketchReady();
+            click("sketch-tool-select");
+        }
+        key(KeyCode.D);
+        sketchClick(10, 0, false);
+        sketchClick(25, 0, false);
+        assertThat(fx(() -> ((FormulaField) node("#sketch-inline-dimension")).value()))
+                .isCloseTo(15, within(.001));
+        text("sketch-inline-dimension", "12");
+        key(KeyCode.ENTER);
+        sketchReady();
+        var circles = sketchGeometry().entities();
+        assertThat(circles.getLast().value(2) - circles.getFirst().value(2)).isCloseTo(12, within(.001));
+        key(KeyCode.ESCAPE);
+        fx(() -> {
+            Screenshot.save(
+                    stage.getScene(), Path.of(System.getProperty("voxelbrew.ui.artifacts"), "concentric-gap.png"));
+            return null;
+        });
+        click("constraint-cancel");
+    }
+
+    @Test
     void dimensionFromCircleCenterToRectangleSide() throws Exception {
         rectangleDraft(60, 40, 0);
         sketchType(SketchTools.Tool.CIRCLE_CENTER);

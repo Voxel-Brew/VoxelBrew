@@ -1258,15 +1258,15 @@ public final class DocumentController implements AutoCloseable {
     }
 
     public CompletableFuture<dev.voxelbrew.api.model.construction.ConstructionGeometry.Datum> previewConstruction(
-            ConstructionFeature feature) {
+            ConstructionFeature feature, dev.voxelbrew.api.model.parameters.ParameterSet parameters) {
         var captured = session.document();
         return CompletableFuture.supplyAsync(
                 () -> {
                     var temporary = new ModelSession(captured);
                     if (captured.features().stream().anyMatch(f -> f.id().equals(feature.id()))) {
-                        temporary.replace(feature);
+                        temporary.replace(feature, parameters);
                     } else {
-                        temporary.add(feature);
+                        temporary.add(feature, parameters);
                     }
                     try (var evaluation = Evaluator.evaluate(temporary.document(), pluginDirectory)) {
                         if (!evaluation.valid()) {

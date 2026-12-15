@@ -4130,10 +4130,17 @@ class WorkbenchUiTest {
         assertThat(fx(() -> constructionChoices(1).getValue()))
                 .extracting(ConstructionFeature.Input::selection, ConstructionFeature.Input::index)
                 .containsExactly(ConstructionFeature.Selection.ORIGIN_AXIS, 0);
-        text("construction-value", "35");
+        assertThat(fx(() -> node("#construction-value"))).isInstanceOf(FormulaField.class);
+        text("construction-value", "=20 + 15");
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
         while (fx(() -> constructionDraft().getChildren().isEmpty()) && System.nanoTime() < deadline) Thread.sleep(40);
         assertThat(fx(() -> constructionDraft().getChildren().size())).isEqualTo(1);
+        assertThat(fx(() -> constructionDraft()
+                        .getChildren()
+                        .getFirst()
+                        .getLocalToParentTransform()
+                        .getMyz()))
+                .isCloseTo(-Math.sin(Math.toRadians(35)), within(1e-9));
         assertThat(document().features()).isEmpty();
         fx(() -> {
             Screenshot.save(
@@ -4141,10 +4148,28 @@ class WorkbenchUiTest {
                     Path.of(System.getProperty("voxelbrew.ui.artifacts"), "construction-plane-preview.png"));
             return null;
         });
-        key(KeyCode.ESCAPE);
+        click("construction-apply");
+        deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+        while (document().features().isEmpty() && System.nanoTime() < deadline) Thread.sleep(40);
+        ready();
         assertThat(fx(() -> constructionDraft().getChildren().isEmpty())).isTrue();
         assertThat(fx(() -> workbench.lookup("#construction-axis-x-label"))).isNull();
-        assertThat(document().features()).isEmpty();
+        var feature = (ConstructionFeature) document().features().getFirst();
+        var target = new ParameterSet.Target(feature.id(), "value");
+        assertThat(feature.value()).isEqualTo(35);
+        assertThat(document().parameters().binding(target)).isEqualTo("=20 + 15");
+        click("history-0");
+        click("construction-edit");
+        assertThat(fx(() -> ((FormulaField) node("#construction-value")).expression()))
+                .isEqualTo("=20 + 15");
+        text("construction-value", "45");
+        click("construction-apply");
+        deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+        while (!document().parameters().binding(target).isEmpty() && System.nanoTime() < deadline) Thread.sleep(40);
+        ready();
+        assertThat(document().parameters().binding(target)).isEmpty();
+        assertThat(((ConstructionFeature) document().features().getFirst()).value())
+                .isEqualTo(45);
     }
 
     @Test

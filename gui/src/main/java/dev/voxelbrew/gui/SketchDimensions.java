@@ -10,10 +10,44 @@ import java.util.List;
 final class SketchDimensions {
     record Measurement(Type type, double value) {}
 
+    record AngleArc(Vec center, Vec start, Vec end, double radius) {
+        double sweep() {
+            return Math.atan2(start.cross(end), start.dot(end));
+        }
+
+        boolean hit(Vec point, double tolerance) {
+            var delta = point.minus(center);
+            if (Math.abs(delta.length() - radius) > tolerance) return false;
+            double sign = Math.signum(start.cross(end));
+            return (sign * start.cross(delta) >= 0 && sign * delta.cross(end) >= 0)
+                    || delta.distance(start.times(radius)) <= tolerance
+                    || delta.distance(end.times(radius)) <= tolerance;
+        }
+    }
+
     record Endpoints(Vec start, Vec end) {
         Vec midpoint() {
             return start.plus(end).times(0.5);
         }
+    }
+
+    static AngleArc angleArc(Entity first, Entity second, Vec label, double minimumRadius) {
+        var u = first.at(1).minus(first.at(0)).unit();
+        var v = second.at(1).minus(second.at(0)).unit();
+        double cross = u.cross(v);
+        if (Math.abs(cross) < 1e-6) return null;
+        double along = second.at(0).minus(first.at(0)).cross(v) / cross;
+        var center = first.at(0).plus(u.times(along));
+        var offset = label.minus(center);
+        // Opposite sectors have the same measured angle. At right angles all four do.
+        if (Math.abs(u.dot(v)) < 1e-9) {
+            if (offset.dot(u) < 0) u = u.times(-1);
+            if (offset.dot(v) < 0) v = v.times(-1);
+        } else if (offset.dot(u.plus(v)) < 0) {
+            u = u.times(-1);
+            v = v.times(-1);
+        }
+        return new AngleArc(center, u, v, Math.max(minimumRadius, offset.length()));
     }
 
     static List<Ref> references(SketchGeometry g, List<Ref> refs) {

@@ -1757,8 +1757,9 @@ class WorkbenchUiTest {
 
     @Test
     void slicerProcessSavesPatternAndIndependentSolidLayers() throws Exception {
+        Path input = PreparedDocuments.copy("plate-5mm.vxb", directory);
+        fx(() -> workbench.controller().open(input)).get(20, TimeUnit.SECONDS);
         ready();
-        openPrepared("plate-5mm.vxb");
         click("workspace-print");
         ready();
         click("print-tab-process");
@@ -1766,10 +1767,38 @@ class WorkbenchUiTest {
             var pattern = (ComboBox<?>) node("#print-infill-pattern");
             assertThat(pattern.getValue()).isEqualTo(SliceProcessOptions.InfillPattern.DEFAULT);
             pattern.getSelectionModel().select(SliceProcessOptions.InfillPattern.GYROID.ordinal());
+            assertThat(pattern.getButtonCell().getGraphic()).isNotNull();
+            pattern.show();
             return null;
         });
-        text("print-top-layers", "6");
+        fx(() -> {
+            var pattern = (ComboBox<?>) node("#print-infill-pattern");
+            var skin = (javafx.scene.control.skin.ComboBoxListViewSkin<?>) pattern.getSkin();
+            var popup = skin.getPopupContent().getScene();
+            popup.getRoot().applyCss();
+            popup.getRoot().layout();
+            var options = skin.getPopupContent().lookupAll(".list-cell").stream()
+                    .map(row -> (ListCell<?>) row)
+                    .filter(cell -> !cell.isEmpty())
+                    .toList();
+            assertThat(options)
+                    .hasSize(SliceProcessOptions.InfillPattern.values().length)
+                    .allSatisfy(cell -> {
+                        assertThat(cell.getText()).isNotBlank();
+                        assertThat(cell.getGraphic()).isNotNull();
+                    });
+            Screenshot.save(popup, Path.of(System.getProperty("voxelbrew.ui.artifacts"), "slicer-infill-patterns.png"));
+            pattern.hide();
+            return null;
+        });
+        text("print-top-layers", "=2+4");
         key(KeyCode.TAB);
+        text("print-bottom-layers", "=3/2");
+        fx(() -> {
+            var field = (FormulaField) node("#print-bottom-layers");
+            assertThatThrownBy(field::integer).isInstanceOf(IllegalArgumentException.class);
+            return null;
+        });
         text("print-bottom-layers", "0");
         key(KeyCode.TAB);
         fx(() -> {
@@ -1781,6 +1810,7 @@ class WorkbenchUiTest {
         });
         assertThat(SliceProcessOptions.read(document().printSetup()))
                 .isEqualTo(new SliceProcessOptions(SliceProcessOptions.InfillPattern.GYROID, 6, 0));
+        assertThat(document().printSetup().workspaceSettings()).containsEntry("print-top-layers", "=2+4");
     }
 
     @Test

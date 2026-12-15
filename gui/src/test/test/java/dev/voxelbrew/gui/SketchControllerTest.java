@@ -317,6 +317,36 @@ class SketchControllerTest {
     }
 
     @Test
+    void recalculatingADimensionResetsItsLabelAndUndoRestoresThePlacement() throws Exception {
+        var queue = new ConcurrentLinkedQueue<Runnable>();
+        var original = Sketches.rectangle("r", 0, 0, 10, 5, true);
+        var label = new Vec(5, -12);
+        original = original.withConstraints(original.constraints().stream()
+                .map(c -> c.id().equals("width") ? SketchConstraints.positionLabel(c, label) : c)
+                .toList());
+        try (var controller = new SketchController(original, queue::add)) {
+            await(controller, queue);
+            controller.edit(controller
+                    .definition()
+                    .withConstraints(controller.definition().constraints().stream()
+                            .map(c -> c.id().equals("width") ? SketchConstraints.drivingValue(c, 40) : c)
+                            .toList()));
+            await(controller, queue);
+            var width = controller.displayed().constraints().stream()
+                    .filter(c -> c.id().equals("width"))
+                    .findFirst()
+                    .orElseThrow();
+            assertThat(width.values()).containsExactly(40.0);
+            var endpoints = SketchDimensions.endpoints(width, controller.displayed());
+            assertThat(endpoints.midpoint().x()).isCloseTo(20, within(.001));
+
+            controller.undo();
+            await(controller, queue);
+            assertThat(controller.displayed()).isEqualTo(original);
+        }
+    }
+
+    @Test
     void fixedPointDragDoesNotChangeHistoryOrLeaveAFailedDraft() throws Exception {
         var queue = new ConcurrentLinkedQueue<Runnable>();
         var original = Sketches.rectangle("r", 0, 0, 60, 40, true);

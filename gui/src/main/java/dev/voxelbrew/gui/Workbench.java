@@ -641,6 +641,12 @@ public final class Workbench extends BorderPane implements AutoCloseable {
         return format.format(value);
     }
 
+    private static String percentageText(double fraction) {
+        var format = java.text.NumberFormat.getPercentInstance();
+        format.setMaximumFractionDigits(15);
+        return format.format(java.math.BigDecimal.valueOf(fraction));
+    }
+
     static int parseNotificationDuration(String value) {
         int millis = Integer.parseInt(value.strip());
         if (millis <= 0) throw new IllegalArgumentException("Notification duration must be positive");
@@ -1564,7 +1570,12 @@ public final class Workbench extends BorderPane implements AutoCloseable {
                         ConstructionEditor.inputLabel(input, controller, translations));
             }
             var valueKey = ConstructionEditor.valueKey(construction.tool());
-            if (valueKey != null) details.row(translations.translate(valueKey), numericText(construction.value()));
+            if (valueKey != null) {
+                var displayed = ConstructionEditor.usesPercentage(construction.tool())
+                        ? percentageText(construction.value())
+                        : numericText(construction.value());
+                details.row(translations.translate(valueKey), displayed);
+            }
             form.getChildren().add(details);
             var edit = new Button(translations.translate("construction.edit"));
             edit.setId("construction-edit");

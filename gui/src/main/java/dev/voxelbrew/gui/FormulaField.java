@@ -136,10 +136,12 @@ final class FormulaField extends TextField {
     }
 
     private void acceptUnit() {
-        if (unit == null
-                || displayUnit != null
-                || getText() == null
-                || textProperty().isBound()) return;
+        if (unit == null || getText() == null || textProperty().isBound()) return;
+        if (displayUnit != null) {
+            var text = removePercentSuffix(getText());
+            if (!getText().equals(text)) setText(text);
+            return;
+        }
         var literal = QUANTITY.matcher(getText().strip());
         if (!literal.matches()) return;
         var declared = unit.get();
@@ -159,7 +161,7 @@ final class FormulaField extends TextField {
 
     /** Expression for model bindings and evaluation, including a literal's chosen unit. */
     String expression() {
-        String text = getText();
+        String text = removePercentSuffix(getText());
         if (unit == null && !Expressions.isFormula(text)) return text;
         String normalized = DecimalInput.expression(text);
         if (enteredUnit != null
@@ -169,6 +171,14 @@ final class FormulaField extends TextField {
             return normalized.strip() + " " + enteredUnit;
         }
         return normalized;
+    }
+
+    private String removePercentSuffix(String text) {
+        if (!"%".equals(displayUnit) || text == null) return text;
+        var trimmed = text.stripTrailing();
+        if (!trimmed.endsWith("%")) return text;
+        var number = trimmed.substring(0, trimmed.length() - 1).strip();
+        return Expressions.isNumber(DecimalInput.expression(number)) ? number : text;
     }
 
     private ParameterUnit shownUnit() {
@@ -307,8 +317,9 @@ final class FormulaField extends TextField {
     }
 
     void refreshFormula() {
-        boolean formula = Expressions.isFormula(getText())
-                || (unit != null && !getText().isBlank() && !Expressions.isNumber(DecimalInput.expression(getText())));
+        String text = removePercentSuffix(getText());
+        boolean formula = Expressions.isFormula(text)
+                || (unit != null && !text.isBlank() && !Expressions.isNumber(DecimalInput.expression(text)));
         pseudoClassStateChanged(FORMULA, formula);
         try {
             var selected = shownUnit();
@@ -326,9 +337,11 @@ final class FormulaField extends TextField {
                 requestLayout();
             }
             String result = getText().isBlank() ? "" : evaluatedText();
-            String suffix = unit == null || unit.get() == ParameterUnit.NUMBER
-                    ? ""
-                    : " " + unit.get().canonicalUnit();
+            String suffix = displayUnit != null
+                    ? " " + displayUnit
+                    : unit == null || unit.get() == ParameterUnit.NUMBER
+                            ? ""
+                            : " " + unit.get().canonicalUnit();
             preview.setText(expressionType.mark
                     + "  "
                     + (formula

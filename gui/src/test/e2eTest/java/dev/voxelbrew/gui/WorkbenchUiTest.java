@@ -4131,6 +4131,12 @@ class WorkbenchUiTest {
                 .extracting(ConstructionFeature.Input::selection, ConstructionFeature.Input::index)
                 .containsExactly(ConstructionFeature.Selection.ORIGIN_AXIS, 0);
         assertThat(fx(() -> node("#construction-value"))).isInstanceOf(FormulaField.class);
+        assertThat(fx(() -> ((FormulaField) node("#construction-value")).bounds()))
+                .isEqualTo(new NumericFieldBounds(-180, true, 180, true));
+        text("construction-value", "=180 + 1");
+        click("construction-apply");
+        assertThat(fx(() -> ((Label) node("#construction-error")).getText())).contains("180");
+        assertThat(document().features()).isEmpty();
         text("construction-value", "=20 + 15");
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
         while (fx(() -> constructionDraft().getChildren().isEmpty()) && System.nanoTime() < deadline) Thread.sleep(40);
@@ -4173,6 +4179,61 @@ class WorkbenchUiTest {
     }
 
     @Test
+    void constructionPathDisplaysPercentagesAndKeepsFractionBindings() throws Exception {
+        var session = new ModelSession(CadDocument.empty());
+        session.add(
+                new Feature.Sketch("base", "profile", Feature.Plane.origin("XY"), new Feature.Rectangle(0, 0, 20, 10)));
+        session.add(new Feature.Extrude("block", new Feature.ProfileRef("base", "profile"), 15));
+        var edge = new ConstructionFeature.Input(
+                ConstructionFeature.Selection.EDGE,
+                "block",
+                "body",
+                0,
+                new dev.voxelbrew.api.model.construction.ConstructionGeometry.Vector(0, 0, 0));
+        var feature = new ConstructionFeature(
+                "path-plane",
+                dev.voxelbrew.api.model.construction.ConstructionTools.Tool.PLANE_ALONG_PATH,
+                List.of(edge),
+                .25,
+                false);
+        var target = new ParameterSet.Target(feature.id(), "value");
+        session.add(feature, session.document().parameters().bind(target, "=1/4"));
+        var file = directory.resolve("construction-path.vxb");
+        DocumentWriter.save(session.document(), file, false);
+        fx(() -> workbench.controller().open(file)).get(20, TimeUnit.SECONDS);
+        ready();
+        click("history-2");
+        click("construction-edit");
+        assertThat(fx(() -> ((FormulaField) node("#construction-value")).bounds()))
+                .isEqualTo(new NumericFieldBounds(0, true, 100, true));
+        assertThat(fx(() -> ((FormulaField) node("#construction-value")).value()))
+                .isEqualTo(25);
+        text("construction-value", "101%");
+        click("construction-apply");
+        assertThat(fx(() -> ((Label) node("#construction-error")).getText())).contains("100");
+        assertThat(document().parameters().binding(target)).isEqualTo("=1/4");
+        text("construction-value", "=20 + 30");
+        click("construction-apply");
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+        while (document().parameters().binding(target).equals("=1/4") && System.nanoTime() < deadline) Thread.sleep(40);
+        ready();
+        assertThat(document().parameters().binding(target)).isEqualTo("=(20 + 30)/100");
+        assertThat(((ConstructionFeature) document().features().getLast()).value())
+                .isEqualTo(.5);
+        click("construction-edit");
+        assertThat(fx(() -> ((FormulaField) node("#construction-value")).expression()))
+                .isEqualTo("=20 + 30");
+        text("construction-value", "100%");
+        click("construction-apply");
+        deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+        while (!document().parameters().binding(target).isEmpty() && System.nanoTime() < deadline) Thread.sleep(40);
+        ready();
+        assertThat(document().parameters().binding(target)).isEmpty();
+        assertThat(((ConstructionFeature) document().features().getLast()).value())
+                .isEqualTo(1);
+    }
+
+    @Test
     void constructionPlaneChoicesExcludeAxesAndCurvedFaces() throws Exception {
         var session = new ModelSession(CadDocument.empty());
         session.add(new Feature.Sketch("round", "profile", Feature.Plane.origin("XY"), new Feature.Circle(0, 0, 20)));
@@ -4190,7 +4251,8 @@ class WorkbenchUiTest {
                 false));
         var file = directory.resolve("construction-references.vxb");
         DocumentWriter.save(session.document(), file, false);
-        open(file);
+        fx(() -> workbench.controller().open(file)).get(20, TimeUnit.SECONDS);
+        ready();
         click("construction-menu");
         click("construct-offset-plane");
         var choices = fx(() -> List.copyOf(constructionChoices(0).getItems()));
@@ -8501,7 +8563,7 @@ class WorkbenchUiTest {
         var entered = new StringBuilder();
         for (char c : value.toCharArray()) {
             fx(() -> {
-                boolean shift = Character.isUpperCase(c) || ":_~+$\"()*^".indexOf(c) >= 0;
+                boolean shift = Character.isUpperCase(c) || ":_~+$%\"()*^".indexOf(c) >= 0;
                 KeyCode code;
                 if (Character.isLetter(c)) code = KeyCode.valueOf(Character.toString(Character.toUpperCase(c)));
                 else if (Character.isDigit(c)) {
@@ -8517,6 +8579,7 @@ class WorkbenchUiTest {
                         case ' ' -> KeyCode.SPACE;
                         case '=', '+' -> KeyCode.EQUALS;
                         case '$' -> KeyCode.DIGIT4;
+                        case '%' -> KeyCode.DIGIT5;
                         case '"' -> KeyCode.QUOTE;
                         case '(' -> KeyCode.DIGIT9;
                         case ')' -> KeyCode.DIGIT0;

@@ -3919,7 +3919,7 @@ class WorkbenchUiTest {
     @Test
     void constructionMenuCreatesEditablePlaneAndCancelsDraftWithoutHistory() throws Exception {
         ready();
-        assertThat(modelPlaneLabels()).isEmpty();
+        assertThat(modelPlaneLabels()).as("Planes group before creation").isNull();
         click("construction-menu");
         assertThat(fx(() -> ((MenuButton) node("#construction-menu")).isShowing()))
                 .as("Construct menu stays open after mouse click")
@@ -3953,7 +3953,7 @@ class WorkbenchUiTest {
         assertThat(document().features().isEmpty())
                 .as("Preview does not create a history entry")
                 .isTrue();
-        assertThat(modelPlaneLabels()).isEmpty();
+        assertThat(modelPlaneLabels()).as("Planes group during preview").isNull();
         click("construction-apply");
         deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
         while (document().features().isEmpty() && System.nanoTime() < deadline) Thread.sleep(40);
@@ -3988,7 +3988,7 @@ class WorkbenchUiTest {
         shortcut(KeyCode.Z, false);
         ready();
         assertThat(document().features().isEmpty()).isTrue();
-        assertThat(modelPlaneLabels()).isEmpty();
+        assertThat(modelPlaneLabels()).as("Planes group after undo").isNull();
         shortcut(KeyCode.Z, true);
         ready();
         assertThat(document().features().getFirst()).isEqualTo(feature);
@@ -4034,11 +4034,10 @@ class WorkbenchUiTest {
             return view.getRoot().getChildren().stream()
                     .filter(row -> row.getValue().toString().equals("Planes"))
                     .findFirst()
-                    .orElseThrow()
-                    .getChildren()
-                    .stream()
-                    .map(row -> row.getValue().toString())
-                    .toList();
+                    .map(group -> group.getChildren().stream()
+                            .map(row -> row.getValue().toString())
+                            .toList())
+                    .orElse(null);
         });
     }
 

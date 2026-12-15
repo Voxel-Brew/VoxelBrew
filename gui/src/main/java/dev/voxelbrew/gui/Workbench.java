@@ -1412,6 +1412,12 @@ public final class Workbench extends BorderPane implements AutoCloseable {
         sketchRows.getChildren().setAll(sketches);
         planeRows.getChildren().setAll(planes);
         bodyRows.getChildren().setAll(bodies);
+        var groups = tree.getRoot().getChildren();
+        if (planes.isEmpty()) {
+            groups.remove(planeRows);
+        } else if (!groups.contains(planeRows)) {
+            groups.add(planeRows);
+        }
         if ((selectedGroup == sketchRows || selectedGroup == planeRows) && selectedGroup.isExpanded()) {
             selectedGroup.getChildren().stream()
                     .filter(row -> row.getValue().id().equals(selectedFeature))
@@ -3926,10 +3932,11 @@ public final class Workbench extends BorderPane implements AutoCloseable {
         planeRows.setGraphic(ConstructionIcons.icon(ConstructionTools.Tool.OFFSET_PLANE));
         bodyRows.setValue(new Entry(null, translations.translate("gui.bodies"), true));
         bodyRows.setGraphic(OperationIcons.icon("bodies"));
-        for (var group : List.of(operationRows, bodyRows, sketchRows, planeRows)) {
+        for (var group : List.of(operationRows, bodyRows, sketchRows)) {
             group.setExpanded(true);
             root.getChildren().add(group);
         }
+        planeRows.setExpanded(true);
         tree.setRoot(root);
         tree.setShowRoot(false);
         tree.setEditable(true);

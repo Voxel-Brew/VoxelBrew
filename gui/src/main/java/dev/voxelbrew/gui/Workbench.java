@@ -27,6 +27,9 @@ import javafx.application.Platform;
 import javafx.beans.InvalidationListener;
 import javafx.beans.WeakInvalidationListener;
 import javafx.beans.value.ChangeListener;
+import javafx.event.ActionEvent;
+import javafx.event.EventHandler;
+import javafx.geometry.Insets;
 import javafx.geometry.Pos;
 import javafx.scene.control.*;
 import javafx.scene.input.*;
@@ -44,6 +47,8 @@ public final class Workbench extends BorderPane implements AutoCloseable {
     private static final String EXPORT_NOTIFICATION_DURATION_KEY = "export.notification.duration-ms";
 
     private static final int DEFAULT_EXPORT_NOTIFICATION_DURATION_MS = 3000;
+
+    private static final double DESIGNER_PANE_MIN_WIDTH = 80;
 
     private static final List<String> STANDARD_VIEWS =
             List.of("Isometric", "Top", "Front", "Right", "Back", "Left", "Bottom");
@@ -1003,13 +1008,23 @@ public final class Workbench extends BorderPane implements AutoCloseable {
             @Override
             protected void layoutChildren() {
                 super.layoutChildren();
-                if (left.getMinWidth() == Region.USE_PREF_SIZE && left.getWidth() > 0) {
-                    // Use the preferred width for the initial layout, then let the divider collapse the pane.
-                    left.setMinWidth(0);
+                if (left.getMinWidth() == Region.USE_PREF_SIZE && left.getWidth() > 0 && inspector.getWidth() > 0) {
+                    // Keep the opening widths before enabling the narrower drag limit.
+                    left.setMinWidth(DESIGNER_PANE_MIN_WIDTH);
+                    inspector.setMinWidth(DESIGNER_PANE_MIN_WIDTH);
                 }
             }
         };
         split.setDividerPositions(0.18, 0.78);
+        var paneControls = new HBox(
+                2,
+                designerPaneToggle("model", split, left, 0, 0),
+                designerPaneToggle("properties", split, inspector, 1, 1));
+        paneControls.getStyleClass().add("viewport-pane-controls");
+        paneControls.setMaxSize(Region.USE_PREF_SIZE, Region.USE_PREF_SIZE);
+        StackPane.setAlignment(paneControls, Pos.TOP_LEFT);
+        StackPane.setMargin(paneControls, new Insets(8));
+        viewport.getChildren().add(paneControls);
         var design = new BorderPane(split);
         design.setId("design-workspace");
         design.setTop(toolbar);
@@ -3976,6 +3991,42 @@ public final class Workbench extends BorderPane implements AutoCloseable {
             constructionMenu.getItems().add(item);
         }
         return constructionMenu;
+    }
+
+    private ToggleButton designerPaneToggle(
+            String name, SplitPane split, Region pane, int divider, double minimizedPosition) {
+        String label = translations.translate("gui." + name);
+        var icon = new SVGPath();
+        icon.setContent(
+                "M3 3H17Q18 3 18 4V14Q18 15 17 15H3Q2 15 2 14V4Q2 3 3 3Z" + (divider == 0 ? " M7 3V15" : " M13 3V15"));
+        icon.getStyleClass().add("view-cube-control-icon");
+        icon.setMouseTransparent(true);
+        var toggle = new ToggleButton(null, icon);
+        toggle.setId("toggle-" + name + "-pane");
+        toggle.getStyleClass().addAll("view-cube-control", "viewport-pane-control");
+        toggle.setAccessibleText(label);
+        UiHelp.describe(toggle, translations.translate("help.toggle-designer-pane", label));
+        toggle.setSelected(true);
+        toggle.setOnAction(new EventHandler<ActionEvent>() {
+            private double expandedPosition;
+
+            @Override
+            public void handle(ActionEvent event) {
+                if (toggle.isSelected()) {
+                    pane.setMaxWidth(Region.USE_COMPUTED_SIZE);
+                    pane.setMinWidth(DESIGNER_PANE_MIN_WIDTH);
+                    pane.setVisible(true);
+                    split.setDividerPosition(divider, expandedPosition);
+                } else {
+                    expandedPosition = split.getDividerPositions()[divider];
+                    pane.setMinWidth(0);
+                    pane.setMaxWidth(0);
+                    pane.setVisible(false);
+                    split.setDividerPosition(divider, minimizedPosition);
+                }
+            }
+        });
+        return toggle;
     }
 
     private VBox modelPanel() {

@@ -317,7 +317,8 @@ public final class Workbench extends BorderPane implements AutoCloseable {
             visibility.setTooltip(visibilityHint);
             visibility.setOnAction(event -> {
                 var entry = getItem();
-                if (entry != null) viewport.toggleVisibility(entry.body(), entry.id());
+                var kind = visibilityKind();
+                if (entry != null && kind != null) viewport.toggleVisibility(kind, entry.id());
             });
             visibility.setOnMouseClicked(MouseEvent::consume);
             viewport.visibilityRevisionProperty().addListener(new WeakInvalidationListener(visibilityListener));
@@ -434,8 +435,9 @@ public final class Workbench extends BorderPane implements AutoCloseable {
                 setGraphic(null);
                 return;
             }
-            if (row == bodyRows || row == sketchRows || row.getParent() == bodyRows || row.getParent() == sketchRows) {
-                visibility.setId((entry.body() ? "body" : "sketch")
+            var kind = visibilityKind();
+            if (kind != null) {
+                visibility.setId(kind.name().toLowerCase(Locale.ROOT)
                         + "-visibility"
                         + (entry.id() == null ? "" : "-" + entry.id()));
                 updateVisibility();
@@ -446,11 +448,21 @@ public final class Workbench extends BorderPane implements AutoCloseable {
             }
         }
 
+        private Viewport.VisibilityKind visibilityKind() {
+            var row = getTreeItem();
+            if (row == null) return null;
+            if (row == bodyRows || row.getParent() == bodyRows) return Viewport.VisibilityKind.BODY;
+            if (row == sketchRows || row.getParent() == sketchRows) return Viewport.VisibilityKind.SKETCH;
+            if (row == planeRows || row.getParent() == planeRows) return Viewport.VisibilityKind.PLANE;
+            return null;
+        }
+
         private void updateVisibility() {
             var entry = getItem();
-            if (entry == null || isEmpty()) return;
-            visibility.setDisable(!viewport.canToggleVisibility(entry.body(), entry.id()));
-            boolean visible = viewport.modelItemVisible(entry.body(), entry.id());
+            var kind = visibilityKind();
+            if (entry == null || isEmpty() || kind == null) return;
+            visibility.setDisable(!viewport.canToggleVisibility(kind, entry.id()));
+            boolean visible = viewport.modelItemVisible(kind, entry.id());
             eye.setContent(visible ? EYE_PATH : HIDDEN_EYE_PATH);
             String label =
                     translations.translate(visible ? "gui.visibility.hide" : "gui.visibility.show", entry.label());

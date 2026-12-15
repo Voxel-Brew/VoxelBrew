@@ -6,6 +6,7 @@ import dev.voxelbrew.api.model.Transform;
 import dev.voxelbrew.api.model.geometry.Bounds;
 import dev.voxelbrew.api.model.mesh.MeshData;
 import dev.voxelbrew.engine.model.BodyExtrusion;
+import dev.voxelbrew.engine.sketch.Sketches;
 import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -895,6 +896,7 @@ public final class Viewport extends StackPane {
         group.getTransforms().add(viewTransform(sketch.plane().frame()));
         if (chosen) addProfileHighlight(group, geometry, sketch.plane().offsetZ());
         for (var entity : geometry.entities()) {
+            if (Sketches.projected(entity.id())) continue;
             java.util.List<dev.voxelbrew.api.model.sketch.SketchGeometry.Entity> curves;
             try {
                 curves = geometry.curves(entity);

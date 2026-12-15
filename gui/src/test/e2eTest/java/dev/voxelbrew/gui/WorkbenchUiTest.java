@@ -5807,9 +5807,24 @@ class WorkbenchUiTest {
                     stage.getScene(), Path.of(System.getProperty("voxelbrew.ui.artifacts"), "sketch-projection.png"));
             return null;
         });
+        sketchType(SketchTools.Tool.CIRCLE_CENTER);
+        sketchNumericPoint(35, 25);
+        sketchNumericPoint(42, 25);
         click("constraint-finish");
         ready();
-        assertThat(document().features()).hasSize(3);
+        var features = document().features();
+        assertThat(features).hasSize(3);
+        fx(() -> {
+            var viewportRoot = ((SubScene) node("#viewport-scene")).getRoot();
+            var overlay =
+                    viewportRoot.lookup("#sketch-overlay-" + features.getLast().id());
+            assertThat(overlay).isNotNull();
+            assertThat(overlay.lookupAll(".sketch-curves")).hasSize(1);
+            Screenshot.save(
+                    stage.getScene(),
+                    Path.of(System.getProperty("voxelbrew.ui.artifacts"), "designer-sketch-with-projections.png"));
+            return null;
+        });
     }
 
     @Test

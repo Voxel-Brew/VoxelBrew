@@ -286,6 +286,14 @@ public final class Solid implements AutoCloseable {
         }
     }
 
+    /** Detached topology types in construction reference index order. */
+    public int[] constructionInputTypes(int topology) {
+        synchronized (lock) {
+            requireOpen();
+            return NativeKernel.constructionInputTypes(token, topology);
+        }
+    }
+
     /** Splits into independently owned solids on the negative and positive sides of a plane. */
     public Split split(double nx, double ny, double nz, double offset) {
         synchronized (lock) {

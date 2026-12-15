@@ -268,7 +268,7 @@ public final class DocumentController implements AutoCloseable {
             boolean valid,
             List<Feature> features,
             Map<String, dev.voxelbrew.api.model.construction.ConstructionGeometry.Datum> construction,
-            List<ConstructionFeature.Input> constructionInputs,
+            Map<ConstructionFeature.Input, Integer> constructionInputs,
             Map<String, List<Entity>> projections,
             Map<Feature.BodyRef, String> bodyIds,
             BodyLabels labels) {
@@ -278,7 +278,7 @@ public final class DocumentController implements AutoCloseable {
                 boolean valid,
                 List<Feature> features,
                 Map<String, dev.voxelbrew.api.model.construction.ConstructionGeometry.Datum> construction,
-                List<ConstructionFeature.Input> constructionInputs,
+                Map<ConstructionFeature.Input, Integer> constructionInputs,
                 Map<String, List<Entity>> projections,
                 Map<Feature.BodyRef, String> bodyIds) {
             this(
@@ -299,7 +299,7 @@ public final class DocumentController implements AutoCloseable {
                 boolean valid,
                 List<Feature> features,
                 Map<String, dev.voxelbrew.api.model.construction.ConstructionGeometry.Datum> construction,
-                List<ConstructionFeature.Input> constructionInputs,
+                Map<ConstructionFeature.Input, Integer> constructionInputs,
                 Map<String, List<Entity>> projections) {
             this(bodies, diagnostics, valid, features, construction, constructionInputs, projections, Map.of());
         }
@@ -310,13 +310,13 @@ public final class DocumentController implements AutoCloseable {
                 boolean valid,
                 List<Feature> features,
                 Map<String, dev.voxelbrew.api.model.construction.ConstructionGeometry.Datum> construction,
-                List<ConstructionFeature.Input> constructionInputs) {
+                Map<ConstructionFeature.Input, Integer> constructionInputs) {
             this(bodies, diagnostics, valid, features, construction, constructionInputs, Map.of());
         }
 
         public Build(
                 List<Body> bodies, List<Evaluation.Diagnostic> diagnostics, boolean valid, List<Feature> features) {
-            this(bodies, diagnostics, valid, features, Map.of(), List.of());
+            this(bodies, diagnostics, valid, features, Map.of(), Map.of());
         }
 
         public Build(List<Body> bodies, List<Evaluation.Diagnostic> diagnostics, boolean valid) {
@@ -328,7 +328,7 @@ public final class DocumentController implements AutoCloseable {
             diagnostics = List.copyOf(diagnostics);
             features = List.copyOf(features);
             construction = Map.copyOf(construction);
-            constructionInputs = List.copyOf(constructionInputs);
+            constructionInputs = java.util.Collections.unmodifiableMap(new LinkedHashMap<>(constructionInputs));
             projections = Map.copyOf(projections);
             bodyIds = Map.copyOf(bodyIds);
         }
@@ -359,19 +359,25 @@ public final class DocumentController implements AutoCloseable {
     }
 
     private static Build build(Evaluation evaluation, List<Body> bodies) {
-        var inputs = new ArrayList<ConstructionFeature.Input>();
+        var inputs = new LinkedHashMap<ConstructionFeature.Input, Integer>();
         var zero = new dev.voxelbrew.api.model.construction.ConstructionGeometry.Vector(0, 0, 0);
         for (var body : evaluation.bodies()) {
             for (int kind = 0; kind < 3; kind++) {
-                int count = (int) body.solid().constructionInput(kind, -1, .5)[0];
+                int[] types = body.solid().constructionInputTypes(kind);
                 var selection = switch (kind) {
                     case 0 -> ConstructionFeature.Selection.FACE;
                     case 1 -> ConstructionFeature.Selection.EDGE;
                     default -> ConstructionFeature.Selection.VERTEX;
                 };
-                for (int index = 0; index < count; index++) {
-                    inputs.add(new ConstructionFeature.Input(
-                            selection, body.output().featureId(), body.output().outputName(), index, zero));
+                for (int index = 0; index < types.length; index++) {
+                    inputs.put(
+                            new ConstructionFeature.Input(
+                                    selection,
+                                    body.output().featureId(),
+                                    body.output().outputName(),
+                                    index,
+                                    zero),
+                            types[index]);
                 }
             }
         }
@@ -1252,15 +1258,15 @@ public final class DocumentController implements AutoCloseable {
     }
 
     public CompletableFuture<dev.voxelbrew.api.model.construction.ConstructionGeometry.Datum> previewConstruction(
-            ConstructionFeature feature) {
+            ConstructionFeature feature, dev.voxelbrew.api.model.parameters.ParameterSet parameters) {
         var captured = session.document();
         return CompletableFuture.supplyAsync(
                 () -> {
                     var temporary = new ModelSession(captured);
                     if (captured.features().stream().anyMatch(f -> f.id().equals(feature.id()))) {
-                        temporary.replace(feature);
+                        temporary.replace(feature, parameters);
                     } else {
-                        temporary.add(feature);
+                        temporary.add(feature, parameters);
                     }
                     try (var evaluation = Evaluator.evaluate(temporary.document(), pluginDirectory)) {
                         if (!evaluation.valid()) {

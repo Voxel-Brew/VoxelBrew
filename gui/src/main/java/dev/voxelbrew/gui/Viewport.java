@@ -6,6 +6,7 @@ import dev.voxelbrew.api.model.Transform;
 import dev.voxelbrew.api.model.geometry.Bounds;
 import dev.voxelbrew.api.model.mesh.MeshData;
 import dev.voxelbrew.engine.model.BodyExtrusion;
+import dev.voxelbrew.engine.sketch.Sketches;
 import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -16,6 +17,8 @@ import java.util.Set;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.DoubleConsumer;
+import java.util.function.IntConsumer;
+import java.util.function.IntPredicate;
 import javafx.beans.property.ReadOnlyLongProperty;
 import javafx.beans.property.ReadOnlyLongWrapper;
 import javafx.beans.property.ReadOnlyObjectProperty;
@@ -81,7 +84,7 @@ public final class Viewport extends StackPane {
     private final javafx.scene.layout.Pane planeLabels = new javafx.scene.layout.Pane();
     private final Map<GridAxis, Text> axisLabels = new LinkedHashMap<>();
 
-    private final Map<javafx.scene.control.Label, Feature.Plane> originLabels = new LinkedHashMap<>();
+    private final Map<javafx.scene.control.Label, Point3D> originLabels = new LinkedHashMap<>();
 
     private final java.util.ArrayList<SketchPick> sketchPicks = new java.util.ArrayList<>();
     private final Map<SketchDisplay, SketchOverlay> constrainedOverlays = new LinkedHashMap<>();
@@ -195,6 +198,16 @@ public final class Viewport extends StackPane {
         return line;
     }
 
+    private static void pickOriginTarget(Node target, Runnable choose) {
+        target.setCursor(Cursor.HAND);
+        target.setOnMouseClicked(e -> {
+            if (e.getButton() == MouseButton.PRIMARY && e.isStillSincePress()) {
+                choose.run();
+                e.consume();
+            }
+        });
+    }
+
     private static MeshView meshView(MeshData data) {
         var mesh = new TriangleMesh();
         float[] points = new float[data.vertexCount() * 3];
@@ -292,6 +305,8 @@ public final class Viewport extends StackPane {
         faceHighlight.setDepthTest(DepthTest.DISABLE);
         selectedEdges.setMouseTransparent(true);
         selectedEdges.setDepthTest(DepthTest.DISABLE);
+        constructionPreview.setDepthTest(DepthTest.DISABLE);
+        constructionPreview.setId("construction-draft");
         world.getTransforms().addAll(pan, tilt, orbit, center);
         scene = new SubScene(
                 new Group(world, new AmbientLight(Color.WHITE)), 800, 600, true, SceneAntialiasing.BALANCED);
@@ -517,6 +532,50 @@ public final class Viewport extends StackPane {
         constructionPreview.preview(value);
     }
 
+    void showConstructionTargets(IntPredicate planes, IntPredicate axis, IntConsumer pickPlane, IntConsumer pickAxis) {
+        stopPlaneSelection();
+        var planeNames = List.of("YZ", "XZ", "XY");
+        showOriginPlaneTargets(
+                name -> planes.test(planeNames.indexOf(name)),
+                plane -> {
+                    var name = plane.id().substring("origin-".length()).toUpperCase(java.util.Locale.ROOT);
+                    pickPlane.accept(planeNames.indexOf(name));
+                },
+                "construction.select");
+        for (int i = 0; i < axes.size(); i++) {
+            int index = i;
+            if (!axis.test(index)) continue;
+            var gridAxis = axes.get(index);
+            var name = gridAxis.getAccessibleText();
+            var color = ((PhongMaterial) gridAxis.getMaterial()).getDiffuseColor();
+            var end = new Point3D(i == 0 ? 34 : 0, i == 1 ? 34 : 0, i == 2 ? 34 : 0);
+            var target = line(Point3D.ZERO, toView(end.getX(), end.getY(), end.getZ()), .55, color);
+            target.setId("construction-axis-" + name.toLowerCase(java.util.Locale.ROOT));
+            pickOriginTarget(target, () -> pickAxis.accept(index));
+            planeTargets.getChildren().add(target);
+            originLabel(
+                    name,
+                    target.getId() + "-label",
+                    "#" + color.toString().substring(2, 8),
+                    end,
+                    () -> pickAxis.accept(index));
+        }
+        requestLayout();
+    }
+
+    private javafx.scene.control.Label originLabel(
+            String name, String id, String color, Point3D anchor, Runnable choose) {
+        var label = new javafx.scene.control.Label(name);
+        label.setId(id);
+        label.getStyleClass().add("sketch-plane-label");
+        label.setStyle("-fx-border-color: " + color + ";");
+        label.setManaged(false);
+        pickOriginTarget(label, choose);
+        originLabels.put(label, anchor);
+        planeLabels.getChildren().add(label);
+        return label;
+    }
+
     public void drawOnPlane(double z, Consumer<Point3D> listener) {
         planeZ = z;
         planeClick = listener;
@@ -531,7 +590,7 @@ public final class Viewport extends StackPane {
         planeHover = hover;
         sketches.setMouseTransparent(true);
         home();
-        showOriginPlaneTargets(name -> true, choose);
+        showOriginPlaneTargets(name -> true, choose, "help.choose-plane");
     }
 
     void pickExtrusionStartPlane(
@@ -548,11 +607,11 @@ public final class Viewport extends StackPane {
         planeHover = hover;
         pressedSketch = null;
         bodyViews.forEach((id, view) -> view.setMouseTransparent(!sourceBodies.contains(id)));
-        showOriginPlaneTargets(originAvailable, origin);
+        showOriginPlaneTargets(originAvailable, origin, "help.choose-plane");
     }
 
     private void showOriginPlaneTargets(
-            java.util.function.Predicate<String> originAvailable, Consumer<Feature.Plane> choose) {
+            java.util.function.Predicate<String> originAvailable, Consumer<Feature.Plane> choose, String helpKey) {
         String[] names = {"XY", "XZ", "YZ"};
         String[] colors = {"#df9e35", "#5297d8", "#42a783"};
         for (int i = 0; i < names.length; i++) {
@@ -577,30 +636,17 @@ public final class Viewport extends StackPane {
                 edge.setMouseTransparent(true);
                 group.getChildren().add(edge);
             }
-            var label = new javafx.scene.control.Label(names[i]);
-            label.setId("sketch-plane-label-" + names[i].toLowerCase(java.util.Locale.ROOT));
-            label.getStyleClass().add("sketch-plane-label");
-            label.setStyle("-fx-border-color: " + colors[i] + ";");
-            label.setManaged(false);
-            label.setCursor(Cursor.HAND);
-            UiHelp.describe(label, translations.translate("help.choose-plane"));
-            label.setOnMouseClicked(e -> {
-                if (e.getButton() == MouseButton.PRIMARY && e.isStillSincePress()) {
-                    choose.accept(plane);
-                    e.consume();
-                }
-            });
-            originLabels.put(label, plane);
-            planeLabels.getChildren().add(label);
+            var p = plane.frame().apply(16, 16, 0);
+            var label = originLabel(
+                    names[i],
+                    "sketch-plane-label-" + names[i].toLowerCase(java.util.Locale.ROOT),
+                    colors[i],
+                    new Point3D(p[0], p[1], p[2]),
+                    () -> choose.accept(plane));
+            UiHelp.describe(label, translations.translate(helpKey));
             face.setOnMouseEntered(e -> face.setMaterial(new PhongMaterial(color.deriveColor(0, 1, 1, .70))));
             face.setOnMouseExited(e -> face.setMaterial(new PhongMaterial(color.deriveColor(0, 1, 1, .32))));
-            face.setCursor(Cursor.HAND);
-            face.setOnMouseClicked(e -> {
-                if (e.getButton() == MouseButton.PRIMARY && e.isStillSincePress()) {
-                    choose.accept(plane);
-                    e.consume();
-                }
-            });
+            pickOriginTarget(face, () -> choose.accept(plane));
             planeTargets.getChildren().add(group);
         }
         requestLayout();
@@ -685,9 +731,8 @@ public final class Viewport extends StackPane {
     }
 
     private void positionPlaneLabels() {
-        originLabels.forEach((label, plane) -> {
-            var p = plane.frame().apply(16, 16, 0);
-            var screen = modelToScreen(new Point3D(p[0], p[1], p[2]));
+        originLabels.forEach((label, pointInModel) -> {
+            var screen = modelToScreen(pointInModel);
             if (screen == null) {
                 label.setVisible(false);
                 return;
@@ -895,6 +940,7 @@ public final class Viewport extends StackPane {
         group.getTransforms().add(viewTransform(sketch.plane().frame()));
         if (chosen) addProfileHighlight(group, geometry, sketch.plane().offsetZ());
         for (var entity : geometry.entities()) {
+            if (Sketches.projected(entity.id())) continue;
             java.util.List<dev.voxelbrew.api.model.sketch.SketchGeometry.Entity> curves;
             try {
                 curves = geometry.curves(entity);

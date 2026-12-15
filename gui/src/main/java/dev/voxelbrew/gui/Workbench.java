@@ -3,6 +3,7 @@ package dev.voxelbrew.gui;
 import dev.voxelbrew.api.exporter.ExporterProviderRegistry;
 import dev.voxelbrew.api.i18n.TranslationService;
 import dev.voxelbrew.api.model.*;
+import dev.voxelbrew.api.model.construction.ConstructionTools;
 import dev.voxelbrew.api.model.mesh.MeshData;
 import dev.voxelbrew.api.model.parameters.*;
 import dev.voxelbrew.api.model.sketch.SketchGeometry.Entity;
@@ -87,6 +88,7 @@ public final class Workbench extends BorderPane implements AutoCloseable {
     private final TreeView<Entry> tree = new TreeView<>();
     private final TreeItem<Entry> operationRows = new TreeItem<>();
     private final TreeItem<Entry> sketchRows = new TreeItem<>();
+    private final TreeItem<Entry> planeRows = new TreeItem<>();
     private final TreeItem<Entry> bodyRows = new TreeItem<>();
 
     private final VBox inspector = new VBox(12), form = new VBox(9);
@@ -639,6 +641,12 @@ public final class Workbench extends BorderPane implements AutoCloseable {
         return format.format(value);
     }
 
+    private static String percentageText(double fraction) {
+        var format = java.text.NumberFormat.getPercentInstance();
+        format.setMaximumFractionDigits(15);
+        return format.format(java.math.BigDecimal.valueOf(fraction));
+    }
+
     static int parseNotificationDuration(String value) {
         int millis = Integer.parseInt(value.strip());
         if (millis <= 0) throw new IllegalArgumentException("Notification duration must be positive");
@@ -658,6 +666,20 @@ public final class Workbench extends BorderPane implements AutoCloseable {
 
     static Path exportSuggestion(Path saveFolder, Path projectPath) {
         return projectPath == null ? saveFolder.resolve("Untitled.vxb") : projectPath;
+    }
+
+    private static boolean isPlaneTool(ConstructionTools.Tool tool) {
+        return switch (tool) {
+            case OFFSET_PLANE,
+                    ANGLED_PLANE,
+                    TANGENT_PLANE,
+                    MIDPLANE,
+                    PERPENDICULAR_PLANE,
+                    PLANE_TWO_EDGES,
+                    PLANE_THREE_POINTS,
+                    PLANE_ALONG_PATH -> true;
+            default -> false;
+        };
     }
 
     private static boolean canCut(Feature.Sketch sketch) {
@@ -1346,9 +1368,10 @@ public final class Workbench extends BorderPane implements AutoCloseable {
     private void rebuildTree(CadDocument document) {
         tree.edit(null);
         var selectedRow = tree.getSelectionModel().getSelectedItem();
-        boolean keepSketchRow = selectedRow != null && selectedRow.getParent() == sketchRows;
+        var selectedGroup = selectedRow == null ? null : selectedRow.getParent();
         var operations = new ArrayList<TreeItem<Entry>>();
         var sketches = new ArrayList<TreeItem<Entry>>();
+        var planes = new ArrayList<TreeItem<Entry>>();
         var bodies = new ArrayList<TreeItem<Entry>>();
         var diagnostics = new HashMap<String, String>();
         for (var result : controller.build().diagnostics()) {
@@ -1369,6 +1392,10 @@ public final class Workbench extends BorderPane implements AutoCloseable {
                         FeatureTimeline.featureIcon(feature));
                 sketches.add(sketchRow);
             }
+            if (feature instanceof ConstructionFeature construction && isPlaneTool(construction.tool())) {
+                planes.add(new TreeItem<>(
+                        new Entry(feature.id(), label + diagnostic, false), FeatureTimeline.featureIcon(feature)));
+            }
         }
         for (var body : controller.build().bodies()) {
             bodies.add(new TreeItem<>(
@@ -1383,9 +1410,16 @@ public final class Workbench extends BorderPane implements AutoCloseable {
         }
         operationRows.getChildren().setAll(operations);
         sketchRows.getChildren().setAll(sketches);
+        planeRows.getChildren().setAll(planes);
         bodyRows.getChildren().setAll(bodies);
-        if (keepSketchRow && sketchRows.isExpanded()) {
-            sketches.stream()
+        var groups = tree.getRoot().getChildren();
+        if (planes.isEmpty()) {
+            groups.remove(planeRows);
+        } else if (!groups.contains(planeRows)) {
+            groups.add(planeRows);
+        }
+        if ((selectedGroup == sketchRows || selectedGroup == planeRows) && selectedGroup.isExpanded()) {
+            selectedGroup.getChildren().stream()
                     .filter(row -> row.getValue().id().equals(selectedFeature))
                     .findFirst()
                     .ifPresent(tree.getSelectionModel()::select);
@@ -1542,7 +1576,12 @@ public final class Workbench extends BorderPane implements AutoCloseable {
                         ConstructionEditor.inputLabel(input, controller, translations));
             }
             var valueKey = ConstructionEditor.valueKey(construction.tool());
-            if (valueKey != null) details.row(translations.translate(valueKey), numericText(construction.value()));
+            if (valueKey != null) {
+                var displayed = ConstructionEditor.usesPercentage(construction.tool())
+                        ? percentageText(construction.value())
+                        : numericText(construction.value());
+                details.row(translations.translate(valueKey), displayed);
+            }
             form.getChildren().add(details);
             var edit = new Button(translations.translate("construction.edit"));
             edit.setId("construction-edit");
@@ -2244,10 +2283,18 @@ public final class Workbench extends BorderPane implements AutoCloseable {
     private List<SketchEditor.ProjectionSource> projectionSources(
             Feature.Sketch current, Feature.Plane plane, CadDocument document, List<Feature> features) {
         var sources = new ArrayList<SketchEditor.ProjectionSource>();
+        var earlier = new HashSet<String>();
+        for (int i = 0; i < document.cursor(); i++) {
+            var feature = features.get(i);
+            if (current != null && feature.id().equals(current.id())) break;
+            earlier.add(feature.id());
+        }
         for (var body : controller.build().bodies()) {
+            if (!earlier.contains(body.output().featureId())) continue;
             sources.add(new SketchEditor.ProjectionSource(
                     bodyLabel(body.id()),
-                    (existing, ids) -> BodyProjection.edges(plane.frame(), body.edgeSamples(), existing, ids)));
+                    (existing, ids) ->
+                            BodyProjection.edges(body.output(), plane.frame(), body.edgeSamples(), existing)));
         }
         var rebuilt = new HashSet<String>();
         for (var diagnostic : controller.build().diagnostics()) {
@@ -3180,7 +3227,6 @@ public final class Workbench extends BorderPane implements AutoCloseable {
         cancelTool();
         tool = Tool.CONSTRUCTION;
         selectionLabel.setText(translations.translate("construction." + command.name()));
-        viewport.pickEdges(true);
         constructionEditor = new ConstructionEditor(
                 command, original, controller, viewport, translations, toolActions, this::cancelTool);
         form.getChildren().setAll(constructionEditor);
@@ -3882,12 +3928,15 @@ public final class Workbench extends BorderPane implements AutoCloseable {
         operationRows.setGraphic(OperationIcons.icon("features"));
         sketchRows.setValue(new Entry(null, translations.translate("gui.sketches"), false));
         sketchRows.setGraphic(OperationIcons.icon("constrained-sketch"));
+        planeRows.setValue(new Entry(null, translations.translate("gui.planes"), false));
+        planeRows.setGraphic(ConstructionIcons.icon(ConstructionTools.Tool.OFFSET_PLANE));
         bodyRows.setValue(new Entry(null, translations.translate("gui.bodies"), true));
         bodyRows.setGraphic(OperationIcons.icon("bodies"));
         for (var group : List.of(operationRows, bodyRows, sketchRows)) {
             group.setExpanded(true);
             root.getChildren().add(group);
         }
+        planeRows.setExpanded(true);
         tree.setRoot(root);
         tree.setShowRoot(false);
         tree.setEditable(true);
@@ -4138,6 +4187,12 @@ public final class Workbench extends BorderPane implements AutoCloseable {
             planeSnapshot = null;
             planeRepair = null;
             viewport.stopPlaneSelection();
+            inspect();
+        }
+        if (constructionEditor != null && constructionEditor.stale()) {
+            constructionEditor.close();
+            constructionEditor = null;
+            tool = Tool.NONE;
             inspect();
         }
         printer.documentChanged(document, controller.path());

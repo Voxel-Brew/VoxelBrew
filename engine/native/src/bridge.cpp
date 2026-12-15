@@ -783,6 +783,60 @@ Java_dev_voxelbrew_engine_geometry_NativeKernel_planarFaces(JNIEnv* env, jclass,
     });
 }
 
+static int constructionSurfaceType(const BRepAdaptor_Surface& surface) {
+    switch (surface.GetType()) {
+        case GeomAbs_Plane:
+            return 1;
+        case GeomAbs_Cylinder:
+            return 2;
+        case GeomAbs_Cone:
+            return 3;
+        case GeomAbs_Sphere:
+            return 4;
+        case GeomAbs_Torus:
+            return 5;
+        default:
+            return 0;
+    }
+}
+
+static int constructionEdgeType(const BRepAdaptor_Curve& curve) {
+    switch (curve.GetType()) {
+        case GeomAbs_Line:
+            return 6;
+        case GeomAbs_Circle:
+            return 7;
+        default:
+            return 8;
+    }
+}
+
+JNIEXPORT jintArray JNICALL Java_dev_voxelbrew_engine_geometry_NativeKernel_constructionInputTypes(
+    JNIEnv* env, jclass, jlong id, jint topology) {
+    return guarded<jintArray>(env, "construction reference types", nullptr, [&]() -> jintArray {
+        if (topology < 0 || topology > 2) throw std::invalid_argument("invalid topology selection");
+        const auto shape = lookup(id);
+        const auto kind = topology == 0 ? TopAbs_FACE : topology == 1 ? TopAbs_EDGE : TopAbs_VERTEX;
+        std::vector<jint> types;
+        for (TopExp_Explorer it(*shape, kind); it.More(); it.Next()) {
+            if (topology == 0)
+                types.push_back(
+                    constructionSurfaceType(BRepAdaptor_Surface(TopoDS::Face(it.Current()))));
+            else if (topology == 1) {
+                const auto edge = TopoDS::Edge(it.Current());
+                types.push_back(BRep_Tool::Degenerated(edge)
+                                    ? 0
+                                    : constructionEdgeType(BRepAdaptor_Curve(edge)));
+            } else
+                types.push_back(9);
+        }
+        auto result = env->NewIntArray(static_cast<jsize>(types.size()));
+        if (result && !types.empty())
+            env->SetIntArrayRegion(result, 0, static_cast<jsize>(types.size()), types.data());
+        return result;
+    });
+}
+
 JNIEXPORT jdoubleArray JNICALL Java_dev_voxelbrew_engine_geometry_NativeKernel_constructionInput(
     JNIEnv* env, jclass, jlong id, jint topology, jint selected, jdouble fraction) {
     return guarded<jdoubleArray>(env, "construction reference", nullptr, [&]() -> jdoubleArray {
@@ -825,11 +879,9 @@ JNIEXPORT jdoubleArray JNICALL Java_dev_voxelbrew_engine_geometry_NativeKernel_c
                 normal = gp_Dir(tangent);
                 center = sample;
                 axis = normal;
-                type = 8;
-                if (curve.GetType() == GeomAbs_Line) type = 6;
-                if (curve.GetType() == GeomAbs_Circle) {
+                type = constructionEdgeType(curve);
+                if (type == 7) {
                     const auto circle = curve.Circle();
-                    type = 7;
                     center = circle.Location();
                     axis = circle.Axis().Direction();
                     x = circle.XAxis().Direction();
@@ -845,29 +897,25 @@ JNIEXPORT jdoubleArray JNICALL Java_dev_voxelbrew_engine_geometry_NativeKernel_c
                 normal = gp_Dir(du.Crossed(dv));
                 if (face.Orientation() == TopAbs_REVERSED) normal.Reverse();
                 gp_Ax3 frame;
-                switch (surface.GetType()) {
-                    case GeomAbs_Plane:
-                        type = 1;
+                type = constructionSurfaceType(surface);
+                switch (type) {
+                    case 1:
                         frame = surface.Plane().Position();
                         break;
-                    case GeomAbs_Cylinder:
-                        type = 2;
+                    case 2:
                         frame = surface.Cylinder().Position();
                         radius = surface.Cylinder().Radius();
                         break;
-                    case GeomAbs_Cone:
-                        type = 3;
+                    case 3:
                         frame = surface.Cone().Position();
                         radius = surface.Cone().RefRadius();
                         secondary = surface.Cone().SemiAngle();
                         break;
-                    case GeomAbs_Sphere:
-                        type = 4;
+                    case 4:
                         frame = surface.Sphere().Position();
                         radius = surface.Sphere().Radius();
                         break;
-                    case GeomAbs_Torus:
-                        type = 5;
+                    case 5:
                         frame = surface.Torus().Position();
                         radius = surface.Torus().MajorRadius();
                         secondary = surface.Torus().MinorRadius();

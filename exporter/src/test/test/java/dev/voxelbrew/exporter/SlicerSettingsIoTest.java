@@ -8,8 +8,10 @@ import dev.voxelbrew.api.model.*;
 import dev.voxelbrew.api.model.mesh.*;
 import dev.voxelbrew.api.model.printing.*;
 import dev.voxelbrew.engine.model.*;
+import dev.voxelbrew.engine.persistence.DocumentCodec;
 import dev.voxelbrew.engine.persistence.proto.DocumentProto;
 import dev.voxelbrew.engine.printing.*;
+import dev.voxelbrew.exporter.printing.PrusaConfiguration;
 import dev.voxelbrew.importer.*;
 import java.nio.file.*;
 import java.util.*;
@@ -49,8 +51,12 @@ class SlicerSettingsIoTest {
 
     @Test
     void bothDocumentProviderPairsPreserveAllAppliedSettingsAndDraftsWithoutModifyingInput() throws Exception {
-        var expected = setup();
+        var defaults = setup();
+        var options = new SliceProcessOptions(SliceProcessOptions.InfillPattern.GYROID, 6, 0);
+        var expected = defaults.withWorkspaceSettings(options.applyTo(defaults.workspaceSettings()));
         var document = new CadDocument("settings", List.of(), 0, expected);
+        assertThat(DocumentCodec.fingerprint(document))
+                .isNotEqualTo(DocumentCodec.fingerprint(new CadDocument("settings", List.of(), 0, defaults)));
         try (var exporters = new dev.voxelbrew.api.exporter.ServiceLoaderExporterProviderRegistry(directory);
                 var importers = new ServiceLoaderImporterProviderRegistry(directory)) {
             for (String format : List.of("vxb", "json")) {
@@ -75,6 +81,65 @@ class SlicerSettingsIoTest {
                 assertThat(DocumentReader.load(copy).printSetup()).isEqualTo(expected);
             }
         }
+    }
+
+    @Test
+    void prusaUsesDocumentOverridesAndKeepsPinnedDefaultsForOlderDocuments() throws Exception {
+        var defaults = PrintSetup.empty();
+        var baseline =
+                new ManufacturingModel("settings", "revision", defaults, PrintProfile.resolve(defaults), Map.of());
+        assertThat(PrusaConfiguration.settings(baseline))
+                .containsEntry("fill_pattern", "rectilinear")
+                .containsEntry("top_solid_layers", "4")
+                .containsEntry("bottom_solid_layers", "4");
+
+        var options = new SliceProcessOptions(SliceProcessOptions.InfillPattern.GYROID, 6, 0);
+        var setup = defaults.withWorkspaceSettings(options.applyTo(defaults.workspaceSettings()));
+        var model = new ManufacturingModel("settings", "revision", setup, PrintProfile.resolve(setup), Map.of());
+        assertThat(PrusaConfiguration.settings(model))
+                .containsEntry("fill_pattern", "gyroid")
+                .containsEntry("top_solid_layers", "6")
+                .containsEntry("bottom_solid_layers", "0");
+    }
+
+    @Test
+    void prusaUsesAllItsSparseInfillIdsAndResolvesFullDensityPatterns() throws Exception {
+        var defaults = PrintSetup.empty();
+        var profile = PrintProfile.resolve(defaults);
+        var patterns = SliceProcessOptions.InfillPattern.availableFor(defaults.backendId());
+        assertThat(patterns.stream().map(SliceProcessOptions.InfillPattern::prusaId))
+                .containsExactly(
+                        "",
+                        "rectilinear",
+                        "alignedrectilinear",
+                        "grid",
+                        "triangles",
+                        "stars",
+                        "cubic",
+                        "line",
+                        "concentric",
+                        "honeycomb",
+                        "3dhoneycomb",
+                        "gyroid",
+                        "hilbertcurve",
+                        "archimedeanchords",
+                        "octagramspiral",
+                        "adaptivecubic",
+                        "supportcubic",
+                        "lightning");
+        for (var pattern : patterns) {
+            if (pattern == SliceProcessOptions.InfillPattern.DEFAULT) continue;
+            var options = new SliceProcessOptions(pattern, null, null);
+            var setup = defaults.withWorkspaceSettings(options.applyTo(defaults.workspaceSettings()));
+            var model = new ManufacturingModel("settings", "revision", setup, profile, Map.of());
+            assertThat(PrusaConfiguration.settings(model)).containsEntry("fill_pattern", pattern.prusaId());
+        }
+        assertThat(new SliceProcessOptions(SliceProcessOptions.InfillPattern.HONEYCOMB, 6, 0).patternAtDensity(100))
+                .isEqualTo(SliceProcessOptions.InfillPattern.LINES);
+        assertThat(new SliceProcessOptions(SliceProcessOptions.InfillPattern.HILBERT_CURVE, 6, 0).patternAtDensity(100))
+                .isEqualTo(SliceProcessOptions.InfillPattern.HILBERT_CURVE);
+        assertThat(SliceProcessOptions.InfillPattern.availableFor("cura"))
+                .doesNotContain(SliceProcessOptions.InfillPattern.HONEYCOMB);
     }
 
     @Test

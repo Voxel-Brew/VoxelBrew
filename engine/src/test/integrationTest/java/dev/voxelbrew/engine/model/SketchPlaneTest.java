@@ -9,6 +9,7 @@ import dev.voxelbrew.api.model.Transform;
 import dev.voxelbrew.api.model.mesh.MeshOptions;
 import dev.voxelbrew.api.model.sketch.SketchGeometry;
 import dev.voxelbrew.engine.geometry.Solid;
+import dev.voxelbrew.engine.sketch.BodyProjection;
 import dev.voxelbrew.engine.sketch.FaceProjection;
 import dev.voxelbrew.engine.sketch.SketchConstraints;
 import dev.voxelbrew.engine.sketch.Sketches;
@@ -193,6 +194,51 @@ class SketchPlaneTest {
             assertThat(resolved.entity(right.id()).at(.5).x()).isCloseTo(70, within(.001));
             assertThat(resolved.entity("circle").value(0)).isCloseTo(60, within(.001));
             assertThat(result.bodies().getLast().solid().volume()).isCloseTo(Math.PI * 27, within(.001));
+        }
+    }
+
+    @Test
+    void bodyProjectionAndItsConstraintsFollowSketchAndExtrusionEditsAfterReopen() throws Exception {
+        var session = plate(Feature.Plane.origin("XY"), 5);
+        var plane = Feature.Plane.origin("XZ");
+        SketchGeometry.Entity right;
+        try (var result = session.evaluate()) {
+            var body = result.bodies().getFirst();
+            right = BodyProjection.edges(
+                            body.output(), plane.frame(), body.solid().edgeSamples(), List.of())
+                    .stream()
+                    .filter(edge -> edge.at(0).x() > 59 && edge.at(1).x() > 59)
+                    .findFirst()
+                    .orElseThrow();
+        }
+        var point = Sketches.entity("point", SketchGeometry.Kind.POINT, true, 60, 5);
+        var geometry = new SketchGeometry(List.of(point, right), List.of(), List.of());
+        geometry = geometry.add(SketchConstraints.create(
+                geometry,
+                "attach",
+                SketchGeometry.Type.COINCIDENT,
+                List.of(point.ref(SketchGeometry.Part.POINT), right.ref(SketchGeometry.Part.END)),
+                0));
+        var measured = SketchConstraints.referenceDimension(
+                geometry, "edgeLength", SketchGeometry.Type.LENGTH, List.of(right.ref()));
+        geometry = geometry.add(SketchConstraints.positionLabel(measured, new SketchGeometry.Vec(56, 2)));
+        session.add(new Feature.Sketch("side", "sideProfile", plane, new Feature.Constrained(geometry)));
+        var file = directory.resolve("projected-body.vxb");
+        DocumentWriter.save(session.document(), file, false);
+        session = new ModelSession(DocumentReader.load(file));
+        session.bindExpression("plate", "width", "=70 mm");
+        session.editDimension("thickness", "distance", 8);
+        try (var result = session.evaluate()) {
+            assertThat(result.valid()).as(result.diagnostics().toString()).isTrue();
+            var sketch = (Feature.Sketch) result.resolvedFeatures().get(2);
+            var resolved = ((Feature.Constrained) sketch.profile()).geometry();
+            assertThat(resolved.entity(right.id()).at(1).x()).isCloseTo(70, within(.001));
+            assertThat(resolved.entity(right.id()).at(1).y()).isCloseTo(8, within(.001));
+            assertThat(resolved.entity(point.id()).value(0)).isCloseTo(70, within(.001));
+            assertThat(resolved.entity(point.id()).value(1)).isCloseTo(8, within(.001));
+            var dimension = resolved.constraints().getLast();
+            assertThat(SketchConstraints.labelPosition(dimension)).isEmpty();
+            assertThat(SketchConstraints.measuredValue(resolved, dimension)).isCloseTo(8, within(.001));
         }
     }
 

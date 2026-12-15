@@ -35,7 +35,7 @@ class SketchLabelPersistenceTest {
     }
 
     @Test
-    void placedLabelSurvivesSavingAndEditingTheDrivingValue() {
+    void placedLabelSurvivesSavingAndResetsWhenTheDrivingValueChanges() {
         var g = Sketches.rectangle("r", 0, 0, 10, 5, true);
         var position = new Vec(-12, 23);
         g = g.withConstraints(g.constraints().stream()
@@ -55,6 +55,7 @@ class SketchLabelPersistenceTest {
                 .filter(c -> c.id().equals("width"))
                 .findFirst()
                 .orElseThrow();
-        assertThat(SketchConstraints.labelPosition(width)).contains(position);
+        assertThat(width.values()).containsExactly(15.0);
+        assertThat(SketchConstraints.labelPosition(width)).isEmpty();
     }
 }

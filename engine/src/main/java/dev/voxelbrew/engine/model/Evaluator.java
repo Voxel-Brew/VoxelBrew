@@ -12,7 +12,9 @@ import dev.voxelbrew.api.model.sketch.SketchGeometry.Entity;
 import dev.voxelbrew.engine.feature.FeatureRegistry;
 import dev.voxelbrew.engine.geometry.GeometryException;
 import dev.voxelbrew.engine.geometry.Solid;
+import dev.voxelbrew.engine.sketch.BodyProjection;
 import dev.voxelbrew.engine.sketch.FaceProjection;
+import dev.voxelbrew.engine.sketch.SketchConstraints;
 import dev.voxelbrew.engine.sketch.SketchSolver;
 import java.io.IOException;
 import java.nio.file.Path;
@@ -37,11 +39,10 @@ public final class Evaluator {
         private final Map<String, dev.voxelbrew.api.model.construction.ConstructionGeometry.Datum> construction =
                 new LinkedHashMap<>();
 
-        private void rebuild(
-                Feature feature, int index, List<Feature> resolved, Function<Feature.Custom, Solid> customEvaluator) {
+        private void rebuild(Feature feature, Function<Feature.Custom, Solid> customEvaluator) {
             switch (feature) {
                 case ConstructionFeature definition -> rebuildConstructionFeature(definition);
-                case Feature.Sketch s -> rebuildSketch(s, index, resolved);
+                case Feature.Sketch s -> rebuildSketch(s);
                 case Feature.Custom custom
                 when BodyExtrusion.matches(custom) -> rebuildExtrude(BodyExtrusion.from(custom));
                 case Feature.Custom custom
@@ -69,25 +70,59 @@ public final class Evaluator {
         }
 
         private Feature resolve(Feature feature, CadDocument document, Map<String, javax.measure.Quantity<?>> values) {
-            var projected = projectSupport(feature);
+            var projected = feature instanceof Feature.Sketch sketch ? projectSketch(sketch) : feature;
             var resolved = dev.voxelbrew.engine.parameters.FeatureDimensions.resolve(
                     projected, document.features(), document.parameters(), values);
             if (feature instanceof Feature.Sketch old
+                    && old.profile() instanceof Feature.Constrained original
                     && projected instanceof Feature.Sketch next
-                    && old.profile() != next.profile()
                     && resolved instanceof Feature.Sketch sketch
                     && sketch.profile() instanceof Feature.Constrained c) {
-                return new Feature.Sketch(
-                        sketch.id(),
-                        sketch.profileId(),
-                        sketch.plane(),
-                        new Feature.Constrained(SketchSolver.solve(c.geometry()).requireSolved()));
+                var geometry = old.profile() != next.profile()
+                        ? SketchSolver.solve(c.geometry()).requireSolved()
+                        : c.geometry();
+                geometry = SketchConstraints.resetMovedLabels(original.geometry(), geometry);
+                if (geometry != c.geometry()) {
+                    return new Feature.Sketch(
+                            sketch.id(), sketch.profileId(), sketch.plane(), new Feature.Constrained(geometry));
+                }
             }
             return resolved;
         }
 
-        private Feature projectSupport(Feature feature) {
-            if (!(feature instanceof Feature.Sketch s) || s.plane().support() == null) return feature;
+        private Feature.Sketch projectSketch(Feature.Sketch sketch) {
+            var s = resolveSketchPlane(sketch);
+            if (s.profile() instanceof Feature.Constrained c) {
+                var geometry = BodyProjection.refresh(
+                        c.geometry(),
+                        s.plane().frame(),
+                        outputs.keySet(),
+                        ref -> outputs.get(ref).solid().edgeSamples());
+                if (geometry != c.geometry()) {
+                    return new Feature.Sketch(s.id(), s.profileId(), s.plane(), new Feature.Constrained(geometry));
+                }
+            }
+            return s;
+        }
+
+        private Feature.Sketch resolveSketchPlane(Feature.Sketch s) {
+            if (!s.plane().constructionSupport().isEmpty()) {
+                var datum = construction.get(s.plane().constructionSupport());
+                if (!(datum instanceof ConstructionGeometry.Plane plane)) {
+                    throw new ModelException(s.id(), "Supporting construction output is not a plane");
+                }
+                return new Feature.Sketch(
+                        s.id(),
+                        s.profileId(),
+                        new Feature.Plane(
+                                s.plane().id(),
+                                s.plane().offsetZ(),
+                                plane.frame(),
+                                null,
+                                s.plane().constructionSupport()),
+                        s.profile());
+            }
+            if (s.plane().support() == null) return s;
             var support = s.plane().support();
             var source = outputs.get(support.body());
             if (source == null) throw new ModelException(s.id(), "Missing supporting body output " + support.body());
@@ -111,24 +146,7 @@ public final class Evaluator {
             return new Feature.Sketch(s.id(), s.profileId(), plane, profile);
         }
 
-        private void rebuildSketch(Feature.Sketch s, int index, List<Feature> resolved) {
-            if (!s.plane().constructionSupport().isEmpty()) {
-                var datum = construction.get(s.plane().constructionSupport());
-                if (!(datum instanceof dev.voxelbrew.api.model.construction.ConstructionGeometry.Plane plane)) {
-                    throw new ModelException(s.id(), "Supporting construction output is not a plane");
-                }
-                s = new Feature.Sketch(
-                        s.id(),
-                        s.profileId(),
-                        new Feature.Plane(
-                                s.plane().id(),
-                                s.plane().offsetZ(),
-                                plane.frame(),
-                                null,
-                                s.plane().constructionSupport()),
-                        s.profile());
-                resolved.set(index, s);
-            }
+        private void rebuildSketch(Feature.Sketch s) {
             var earlier = planes.get(s.plane().id());
             if (earlier != null && !earlier.equals(s.plane())) {
                 throw new ModelException(
@@ -492,7 +510,7 @@ public final class Evaluator {
                     feature = geometry.resolve(feature, document, parameterValues);
                     resolved.set(index, feature);
                     FeatureValidation.validate(feature);
-                    geometry.rebuild(feature, index, resolved, customEvaluator);
+                    geometry.rebuild(feature, customEvaluator);
                     states.put(feature.id(), OK);
                     diagnostics.add(new Evaluation.Diagnostic(feature.id(), OK, "rebuilt"));
                 } catch (Blocked failure) {

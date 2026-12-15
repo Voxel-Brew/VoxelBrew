@@ -1756,6 +1756,84 @@ class WorkbenchUiTest {
     }
 
     @Test
+    void slicerProcessSavesPatternAndIndependentSolidLayers() throws Exception {
+        Path input = PreparedDocuments.copy("plate-5mm.vxb", directory);
+        fx(() -> workbench.controller().open(input)).get(20, TimeUnit.SECONDS);
+        ready();
+        click("workspace-print");
+        ready();
+        click("print-tab-process");
+        fx(() -> {
+            var pattern = (ComboBox<?>) node("#print-infill-pattern");
+            assertThat(pattern.getValue()).isEqualTo(SliceProcessOptions.InfillPattern.DEFAULT);
+            pattern.getSelectionModel().select(pattern.getItems().indexOf(SliceProcessOptions.InfillPattern.HONEYCOMB));
+            assertThat(pattern.getButtonCell().getGraphic()).isNotNull();
+            pattern.setVisibleRowCount(pattern.getItems().size());
+            pattern.show();
+            return null;
+        });
+        fx(() -> {
+            var pattern = (ComboBox<?>) node("#print-infill-pattern");
+            var skin = (javafx.scene.control.skin.ComboBoxListViewSkin<?>) pattern.getSkin();
+            var popup = skin.getPopupContent().getScene();
+            popup.getRoot().applyCss();
+            popup.getRoot().layout();
+            var options = skin.getPopupContent().lookupAll(".list-cell").stream()
+                    .map(row -> (ListCell<?>) row)
+                    .filter(cell -> !cell.isEmpty())
+                    .sorted(Comparator.comparingInt(ListCell::getIndex))
+                    .toList();
+            assertThat(options)
+                    .extracting(ListCell::getText)
+                    .containsExactly(
+                            "Slicer default",
+                            "3D Honeycomb",
+                            "Adaptive Cubic",
+                            "Aligned Rectilinear",
+                            "Archimedean Chords",
+                            "Concentric",
+                            "Cubic",
+                            "Grid",
+                            "Gyroid",
+                            "Hilbert Curve",
+                            "Honeycomb",
+                            "Lightning",
+                            "Line",
+                            "Octagram Spiral",
+                            "Rectilinear",
+                            "Stars",
+                            "Support Cubic",
+                            "Triangles");
+            assertThat(options).allSatisfy(cell -> {
+                assertThat(cell.getGraphic()).isNotNull();
+            });
+            Screenshot.save(popup, Path.of(System.getProperty("voxelbrew.ui.artifacts"), "slicer-infill-patterns.png"));
+            pattern.hide();
+            return null;
+        });
+        text("print-top-layers", "=2+4");
+        key(KeyCode.TAB);
+        text("print-bottom-layers", "=3/2");
+        fx(() -> {
+            var field = (FormulaField) node("#print-bottom-layers");
+            assertThatThrownBy(field::integer).isInstanceOf(IllegalArgumentException.class);
+            return null;
+        });
+        text("print-bottom-layers", "0");
+        key(KeyCode.TAB);
+        fx(() -> {
+            workbench.controller().captureSlicerWorkspace();
+            Screenshot.save(
+                    node("#print-process-options"),
+                    Path.of(System.getProperty("voxelbrew.ui.artifacts"), "slicer-process-options.png"));
+            return null;
+        });
+        assertThat(SliceProcessOptions.read(document().printSetup()))
+                .isEqualTo(new SliceProcessOptions(SliceProcessOptions.InfillPattern.HONEYCOMB, 6, 0));
+        assertThat(document().printSetup().workspaceSettings()).containsEntry("print-top-layers", "=2+4");
+    }
+
+    @Test
     void polishSlicingFailureLinksToJobDiagnostics() throws Exception {
         Path input = PreparedDocuments.copy("plate-5mm.vxb", directory);
         fx(() -> workbench.controller().open(input)).get(20, TimeUnit.SECONDS);
@@ -3919,6 +3997,7 @@ class WorkbenchUiTest {
     @Test
     void constructionMenuCreatesEditablePlaneAndCancelsDraftWithoutHistory() throws Exception {
         ready();
+        assertThat(modelPlaneLabels()).as("Planes group before creation").isNull();
         click("construction-menu");
         assertThat(fx(() -> ((MenuButton) node("#construction-menu")).isShowing()))
                 .as("Construct menu stays open after mouse click")
@@ -3930,15 +4009,31 @@ class WorkbenchUiTest {
                         .intValue())
                 .isEqualTo(20);
         click("construct-offset-plane");
-        choice("construction-input-0", 4);
+        assertThat(fx(() -> constructionChoices(0).getItems().stream()
+                        .map(ConstructionFeature.Input::selection)
+                        .toList()))
+                .containsExactly(
+                        ConstructionFeature.Selection.ORIGIN_PLANE,
+                        ConstructionFeature.Selection.ORIGIN_PLANE,
+                        ConstructionFeature.Selection.ORIGIN_PLANE);
+        choice("construction-input-0", 2);
+        assertThat(fx(() -> constructionChoices(0).getValue())).isEqualTo(ConstructionFeature.Input.originPlane(2));
         text("construction-value", "12");
-        click("construction-preview");
-        Thread.sleep(500);
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+        while (fx(() -> constructionDraft().getChildren().isEmpty()) && System.nanoTime() < deadline) Thread.sleep(40);
+        assertThat(fx(() -> constructionDraft().getChildren().size())).isEqualTo(1);
+        assertThat(fx(() -> constructionDraft()
+                        .getChildren()
+                        .getFirst()
+                        .getLocalToParentTransform()
+                        .getTy()))
+                .isEqualTo(-12);
         assertThat(document().features().isEmpty())
                 .as("Preview does not create a history entry")
                 .isTrue();
+        assertThat(modelPlaneLabels()).as("Planes group during preview").isNull();
         click("construction-apply");
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+        deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
         while (document().features().isEmpty() && System.nanoTime() < deadline) Thread.sleep(40);
         ready();
         assertThat(document().features().size()).isEqualTo(1);
@@ -3949,10 +4044,20 @@ class WorkbenchUiTest {
                         .origin()
                         .z()))
                 .isEqualTo(12);
-        click("history-0");
+        assertThat(modelPlaneLabels()).containsExactly("Offset plane");
+        bodyTreeClick("Offset plane", MouseButton.PRIMARY, 1);
+        fx(() -> {
+            Screenshot.save(
+                    stage.getScene(), Path.of(System.getProperty("voxelbrew.ui.artifacts"), "model-tree-planes.png"));
+            return null;
+        });
         click("construction-edit");
         text("construction-value", "20");
-        click("construction-cancel");
+        fx(() -> {
+            ((Button) node("#construction-cancel")).fire();
+            return null;
+        });
+        assertThat(fx(() -> constructionDraft().getChildren().isEmpty())).isTrue();
         assertThat(document().features().getFirst()).isEqualTo(feature);
         click("construction-menu");
         click("construct-point-vertex");
@@ -3961,9 +4066,11 @@ class WorkbenchUiTest {
         shortcut(KeyCode.Z, false);
         ready();
         assertThat(document().features().isEmpty()).isTrue();
+        assertThat(modelPlaneLabels()).as("Planes group after undo").isNull();
         shortcut(KeyCode.Z, true);
         ready();
         assertThat(document().features().getFirst()).isEqualTo(feature);
+        assertThat(modelPlaneLabels()).containsExactly("Offset plane");
         fx(() -> {
             workbench
                     .controller()
@@ -3982,9 +4089,10 @@ class WorkbenchUiTest {
         });
         ready();
         assertThat(fx(() -> workbench.controller().build().valid())).isFalse();
-        click("history-0");
+        assertThat(modelPlaneLabels()).singleElement().asString().startsWith("Offset plane  [");
+        bodyTreeClick(modelPlaneLabels().getFirst(), MouseButton.PRIMARY, 1);
         click("construction-edit");
-        choice("construction-input-0", 4);
+        choice("construction-input-0", 2);
         click("construction-apply");
         deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
         while (!fx(() -> workbench.controller().build().valid()) && System.nanoTime() < deadline) Thread.sleep(40);
@@ -3993,6 +4101,185 @@ class WorkbenchUiTest {
                 .as("Broken construction can be repaired in its editor")
                 .isTrue();
         assertThat(document().features().getFirst()).isEqualTo(feature);
+    }
+
+    private List<String> modelPlaneLabels() throws Exception {
+        return fx(() -> {
+            var root = stage.getScene().getRoot();
+            root.applyCss();
+            root.layout();
+            var view = (TreeView<?>) node("#model-tree");
+            return view.getRoot().getChildren().stream()
+                    .filter(row -> row.getValue().toString().equals("Planes"))
+                    .findFirst()
+                    .map(group -> group.getChildren().stream()
+                            .map(row -> row.getValue().toString())
+                            .toList())
+                    .orElse(null);
+        });
+    }
+
+    @Test
+    void angledPlanePicksAnOriginPlaneAndAxisAndPreviewsBeforeApply() throws Exception {
+        ready();
+        click("construction-menu");
+        click("construct-angled-plane");
+        assertThat(fx(() -> constructionChoices(1).getItems().stream()
+                        .map(ConstructionFeature.Input::selection)
+                        .toList()))
+                .containsExactly(
+                        ConstructionFeature.Selection.ORIGIN_AXIS,
+                        ConstructionFeature.Selection.ORIGIN_AXIS,
+                        ConstructionFeature.Selection.ORIGIN_AXIS);
+        click("sketch-plane-label-xy");
+        assertThat(fx(() -> workbench.lookup("#sketch-plane-label-xy"))).isNull();
+        modelClick(17, 0, 0);
+        assertThat(fx(() -> constructionChoices(1).getValue()))
+                .extracting(ConstructionFeature.Input::selection, ConstructionFeature.Input::index)
+                .containsExactly(ConstructionFeature.Selection.ORIGIN_AXIS, 0);
+        assertThat(fx(() -> node("#construction-value"))).isInstanceOf(FormulaField.class);
+        assertThat(fx(() -> ((FormulaField) node("#construction-value")).bounds()))
+                .isEqualTo(new NumericFieldBounds(-180, true, 180, true));
+        text("construction-value", "=180 + 1");
+        click("construction-apply");
+        assertThat(fx(() -> ((Label) node("#construction-error")).getText())).contains("180");
+        assertThat(document().features()).isEmpty();
+        text("construction-value", "=20 + 15");
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+        while (fx(() -> constructionDraft().getChildren().isEmpty()) && System.nanoTime() < deadline) Thread.sleep(40);
+        assertThat(fx(() -> constructionDraft().getChildren().size())).isEqualTo(1);
+        assertThat(fx(() -> constructionDraft()
+                        .getChildren()
+                        .getFirst()
+                        .getLocalToParentTransform()
+                        .getMyz()))
+                .isCloseTo(-Math.sin(Math.toRadians(35)), within(1e-9));
+        assertThat(document().features()).isEmpty();
+        fx(() -> {
+            Screenshot.save(
+                    stage.getScene(),
+                    Path.of(System.getProperty("voxelbrew.ui.artifacts"), "construction-plane-preview.png"));
+            return null;
+        });
+        click("construction-apply");
+        deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+        while (document().features().isEmpty() && System.nanoTime() < deadline) Thread.sleep(40);
+        ready();
+        assertThat(fx(() -> constructionDraft().getChildren().isEmpty())).isTrue();
+        assertThat(fx(() -> workbench.lookup("#construction-axis-x-label"))).isNull();
+        var feature = (ConstructionFeature) document().features().getFirst();
+        var target = new ParameterSet.Target(feature.id(), "value");
+        assertThat(feature.value()).isEqualTo(35);
+        assertThat(document().parameters().binding(target)).isEqualTo("=20 + 15");
+        click("history-0");
+        click("construction-edit");
+        assertThat(fx(() -> ((FormulaField) node("#construction-value")).expression()))
+                .isEqualTo("=20 + 15");
+        text("construction-value", "45");
+        click("construction-apply");
+        deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+        while (!document().parameters().binding(target).isEmpty() && System.nanoTime() < deadline) Thread.sleep(40);
+        ready();
+        assertThat(document().parameters().binding(target)).isEmpty();
+        assertThat(((ConstructionFeature) document().features().getFirst()).value())
+                .isEqualTo(45);
+    }
+
+    @Test
+    void constructionPathDisplaysPercentagesAndKeepsFractionBindings() throws Exception {
+        var session = new ModelSession(CadDocument.empty());
+        session.add(
+                new Feature.Sketch("base", "profile", Feature.Plane.origin("XY"), new Feature.Rectangle(0, 0, 20, 10)));
+        session.add(new Feature.Extrude("block", new Feature.ProfileRef("base", "profile"), 15));
+        var edge = new ConstructionFeature.Input(
+                ConstructionFeature.Selection.EDGE,
+                "block",
+                "body",
+                0,
+                new dev.voxelbrew.api.model.construction.ConstructionGeometry.Vector(0, 0, 0));
+        var feature = new ConstructionFeature(
+                "path-plane",
+                dev.voxelbrew.api.model.construction.ConstructionTools.Tool.PLANE_ALONG_PATH,
+                List.of(edge),
+                .25,
+                false);
+        var target = new ParameterSet.Target(feature.id(), "value");
+        session.add(feature, session.document().parameters().bind(target, "=1/4"));
+        var file = directory.resolve("construction-path.vxb");
+        DocumentWriter.save(session.document(), file, false);
+        fx(() -> workbench.controller().open(file)).get(20, TimeUnit.SECONDS);
+        ready();
+        click("history-2");
+        click("construction-edit");
+        assertThat(fx(() -> ((FormulaField) node("#construction-value")).bounds()))
+                .isEqualTo(new NumericFieldBounds(0, true, 100, true));
+        assertThat(fx(() -> ((FormulaField) node("#construction-value")).value()))
+                .isEqualTo(25);
+        text("construction-value", "101%");
+        click("construction-apply");
+        assertThat(fx(() -> ((Label) node("#construction-error")).getText())).contains("100");
+        assertThat(document().parameters().binding(target)).isEqualTo("=1/4");
+        text("construction-value", "=20 + 30");
+        click("construction-apply");
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+        while (document().parameters().binding(target).equals("=1/4") && System.nanoTime() < deadline) Thread.sleep(40);
+        ready();
+        assertThat(document().parameters().binding(target)).isEqualTo("=(20 + 30)/100");
+        assertThat(((ConstructionFeature) document().features().getLast()).value())
+                .isEqualTo(.5);
+        click("construction-edit");
+        assertThat(fx(() -> ((FormulaField) node("#construction-value")).expression()))
+                .isEqualTo("=20 + 30");
+        text("construction-value", "100%");
+        click("construction-apply");
+        deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+        while (!document().parameters().binding(target).isEmpty() && System.nanoTime() < deadline) Thread.sleep(40);
+        ready();
+        assertThat(document().parameters().binding(target)).isEmpty();
+        assertThat(((ConstructionFeature) document().features().getLast()).value())
+                .isEqualTo(1);
+    }
+
+    @Test
+    void constructionPlaneChoicesExcludeAxesAndCurvedFaces() throws Exception {
+        var session = new ModelSession(CadDocument.empty());
+        session.add(new Feature.Sketch("round", "profile", Feature.Plane.origin("XY"), new Feature.Circle(0, 0, 20)));
+        session.add(new Feature.Extrude("cylinder", new Feature.ProfileRef("round", "profile"), 15));
+        session.add(new ConstructionFeature(
+                "datum-axis",
+                dev.voxelbrew.api.model.construction.ConstructionTools.Tool.AXIS_EDGE,
+                List.of(new ConstructionFeature.Input(
+                        ConstructionFeature.Selection.ORIGIN_AXIS,
+                        "",
+                        "",
+                        0,
+                        new dev.voxelbrew.api.model.construction.ConstructionGeometry.Vector(0, 0, 0))),
+                0,
+                false));
+        var file = directory.resolve("construction-references.vxb");
+        DocumentWriter.save(session.document(), file, false);
+        fx(() -> workbench.controller().open(file)).get(20, TimeUnit.SECONDS);
+        ready();
+        click("construction-menu");
+        click("construct-offset-plane");
+        var choices = fx(() -> List.copyOf(constructionChoices(0).getItems()));
+        assertThat(choices)
+                .filteredOn(input -> input.selection() != ConstructionFeature.Selection.ORIGIN_PLANE)
+                .hasSize(2)
+                .allSatisfy(input -> {
+                    assertThat(input.selection()).isEqualTo(ConstructionFeature.Selection.FACE);
+                    assertThat(input.source()).isEqualTo("cylinder");
+                });
+    }
+
+    @SuppressWarnings("unchecked")
+    private ComboBox<ConstructionFeature.Input> constructionChoices(int slot) {
+        return (ComboBox<ConstructionFeature.Input>) node("#construction-input-" + slot);
+    }
+
+    private javafx.scene.Group constructionDraft() {
+        return (javafx.scene.Group)
+                ((SubScene) node("#viewport-scene")).getRoot().lookup("#construction-draft");
     }
 
     @Test
@@ -5807,9 +6094,24 @@ class WorkbenchUiTest {
                     stage.getScene(), Path.of(System.getProperty("voxelbrew.ui.artifacts"), "sketch-projection.png"));
             return null;
         });
+        sketchType(SketchTools.Tool.CIRCLE_CENTER);
+        sketchNumericPoint(35, 25);
+        sketchNumericPoint(42, 25);
         click("constraint-finish");
         ready();
-        assertThat(document().features()).hasSize(3);
+        var features = document().features();
+        assertThat(features).hasSize(3);
+        fx(() -> {
+            var viewportRoot = ((SubScene) node("#viewport-scene")).getRoot();
+            var overlay =
+                    viewportRoot.lookup("#sketch-overlay-" + features.getLast().id());
+            assertThat(overlay).isNotNull();
+            assertThat(overlay.lookupAll(".sketch-curves")).hasSize(1);
+            Screenshot.save(
+                    stage.getScene(),
+                    Path.of(System.getProperty("voxelbrew.ui.artifacts"), "designer-sketch-with-projections.png"));
+            return null;
+        });
     }
 
     @Test
@@ -8268,7 +8570,7 @@ class WorkbenchUiTest {
         var entered = new StringBuilder();
         for (char c : value.toCharArray()) {
             fx(() -> {
-                boolean shift = Character.isUpperCase(c) || ":_~+$\"()*^".indexOf(c) >= 0;
+                boolean shift = Character.isUpperCase(c) || ":_~+$%\"()*^".indexOf(c) >= 0;
                 KeyCode code;
                 if (Character.isLetter(c)) code = KeyCode.valueOf(Character.toString(Character.toUpperCase(c)));
                 else if (Character.isDigit(c)) {
@@ -8284,6 +8586,7 @@ class WorkbenchUiTest {
                         case ' ' -> KeyCode.SPACE;
                         case '=', '+' -> KeyCode.EQUALS;
                         case '$' -> KeyCode.DIGIT4;
+                        case '%' -> KeyCode.DIGIT5;
                         case '"' -> KeyCode.QUOTE;
                         case '(' -> KeyCode.DIGIT9;
                         case ')' -> KeyCode.DIGIT0;

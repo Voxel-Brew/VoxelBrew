@@ -144,6 +144,18 @@ public final class ConstructionEvaluator {
         };
     }
 
+    /** Whether the topology type can serve as this input, before evaluating geometric constraints. */
+    public static boolean acceptsTopology(Tool tool, InputRole role, int type) {
+        return switch (role) {
+            case PLANE -> type == 1;
+            case AXIS -> type == 6;
+            case POINT -> type == 9;
+            case PATH -> type >= 6 && type <= 8;
+            case CENTER -> type == 4 || type == 5 || type == 7;
+            case SURFACE -> tool == Tool.AXIS_SURFACE ? type == 2 || type == 3 || type == 5 : type >= 1 && type <= 5;
+        };
+    }
+
     private static void requirePath(Operand operand) {
         if (operand.type() < 6 || operand.type() > 8) throw new IllegalArgumentException("Select a path edge");
     }

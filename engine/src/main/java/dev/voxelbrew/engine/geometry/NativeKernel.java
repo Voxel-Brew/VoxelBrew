@@ -101,6 +101,8 @@ final class NativeKernel {
 
     static native double[] constructionInput(long body, int topology, int index, double fraction);
 
+    static native int[] constructionInputTypes(long body, int topology);
+
     static native double volume(long body);
 
     static native double[] bounds(long body);

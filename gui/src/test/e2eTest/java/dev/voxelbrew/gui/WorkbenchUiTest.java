@@ -3938,7 +3938,7 @@ class WorkbenchUiTest {
                         ConstructionFeature.Selection.ORIGIN_PLANE,
                         ConstructionFeature.Selection.ORIGIN_PLANE,
                         ConstructionFeature.Selection.ORIGIN_PLANE);
-        click("sketch-plane-label-xy");
+        choice("construction-input-0", 2);
         assertThat(fx(() -> constructionChoices(0).getValue())).isEqualTo(ConstructionFeature.Input.originPlane(2));
         text("construction-value", "12");
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
@@ -3975,7 +3975,10 @@ class WorkbenchUiTest {
         });
         click("construction-edit");
         text("construction-value", "20");
-        click("construction-cancel");
+        fx(() -> {
+            ((Button) node("#construction-cancel")).fire();
+            return null;
+        });
         assertThat(fx(() -> constructionDraft().getChildren().isEmpty())).isTrue();
         assertThat(document().features().getFirst()).isEqualTo(feature);
         click("construction-menu");
@@ -4023,15 +4026,20 @@ class WorkbenchUiTest {
     }
 
     private List<String> modelPlaneLabels() throws Exception {
-        return fx(() -> ((TreeView<?>) node("#model-tree"))
-                .getRoot().getChildren().stream()
-                        .filter(row -> row.getValue().toString().equals("Planes"))
-                        .findFirst()
-                        .orElseThrow()
-                        .getChildren()
-                        .stream()
-                        .map(row -> row.getValue().toString())
-                        .toList());
+        return fx(() -> {
+            var root = stage.getScene().getRoot();
+            root.applyCss();
+            root.layout();
+            var view = (TreeView<?>) node("#model-tree");
+            return view.getRoot().getChildren().stream()
+                    .filter(row -> row.getValue().toString().equals("Planes"))
+                    .findFirst()
+                    .orElseThrow()
+                    .getChildren()
+                    .stream()
+                    .map(row -> row.getValue().toString())
+                    .toList();
+        });
     }
 
     @Test

@@ -337,11 +337,12 @@ final class FormulaField extends TextField {
                 requestLayout();
             }
             String result = getText().isBlank() ? "" : evaluatedText();
-            String suffix = displayUnit != null
-                    ? " " + displayUnit
-                    : unit == null || unit.get() == ParameterUnit.NUMBER
-                            ? ""
-                            : " " + unit.get().canonicalUnit();
+            String suffix = "";
+            if (displayUnit != null) {
+                suffix = " " + displayUnit;
+            } else if (unit != null && unit.get() != ParameterUnit.NUMBER) {
+                suffix = " " + unit.get().canonicalUnit();
+            }
             preview.setText(expressionType.mark
                     + "  "
                     + (formula

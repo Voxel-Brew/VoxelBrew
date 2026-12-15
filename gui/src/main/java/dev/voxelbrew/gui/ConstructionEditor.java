@@ -308,9 +308,12 @@ final class ConstructionEditor extends VBox {
             }
             inputs.add(input);
         }
-        double numericValue = valueKey(tool) == null ? (original == null ? 0 : original.value()) : value.value();
-        if (percentage) numericValue /= 100;
-        if (valueKey(tool) != null) parameters = bind(parameters, "value", value);
+        double numericValue = original == null ? 0 : original.value();
+        if (valueKey(tool) != null) {
+            numericValue = value.value();
+            if (percentage) numericValue /= 100;
+            parameters = bind(parameters, "value", value);
+        }
         return new Draft(new ConstructionFeature(id, tool, inputs, numericValue, alternate.isSelected()), parameters);
     }
 
@@ -466,9 +469,10 @@ final class ConstructionEditor extends VBox {
                 if (focused && active != slot) activate(slot);
             });
             var stored = original == null ? null : original.inputs().get(slot);
-            var xyz = role == InputRole.POINT || stored != null && stored.selection() == Selection.POSITION
-                    ? coordinateFields(slot, stored == null ? ORIGIN : stored.position())
-                    : List.<FormulaField>of();
+            List<FormulaField> xyz = List.of();
+            if (role == InputRole.POINT || stored != null && stored.selection() == Selection.POSITION) {
+                xyz = coordinateFields(slot, stored == null ? ORIGIN : stored.position());
+            }
             var row = new VBox(4);
             for (int axis = 0; axis < xyz.size(); axis++) {
                 row.getChildren()

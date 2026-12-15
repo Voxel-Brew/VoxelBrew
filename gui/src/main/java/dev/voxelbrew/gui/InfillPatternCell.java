@@ -20,6 +20,13 @@ final class InfillPatternCell extends ListCell<InfillPattern> {
     private final TranslationService translations;
     private final boolean prusa;
 
+    static String displayName(TranslationService translations, boolean prusa, InfillPattern pattern) {
+        String label = prusa && pattern == InfillPattern.LINES
+                ? "rectilinear"
+                : pattern.name().toLowerCase(Locale.ROOT);
+        return translations.translate("print.infillPattern." + label);
+    }
+
     private static Path patternPath(InfillPattern pattern) {
         return switch (pattern) {
             case DEFAULT ->
@@ -115,10 +122,7 @@ final class InfillPatternCell extends ListCell<InfillPattern> {
             setGraphic(null);
             return;
         }
-        String label = prusa && pattern == InfillPattern.LINES
-                ? "rectilinear"
-                : pattern.name().toLowerCase(Locale.ROOT);
-        setText(translations.translate("print.infillPattern." + label));
+        setText(displayName(translations, prusa, pattern));
         var border = new Rectangle(1, 1, 18, 18);
         border.setArcWidth(3);
         border.setArcHeight(3);

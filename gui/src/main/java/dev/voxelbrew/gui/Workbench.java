@@ -2266,10 +2266,18 @@ public final class Workbench extends BorderPane implements AutoCloseable {
     private List<SketchEditor.ProjectionSource> projectionSources(
             Feature.Sketch current, Feature.Plane plane, CadDocument document, List<Feature> features) {
         var sources = new ArrayList<SketchEditor.ProjectionSource>();
+        var earlier = new HashSet<String>();
+        for (int i = 0; i < document.cursor(); i++) {
+            var feature = features.get(i);
+            if (current != null && feature.id().equals(current.id())) break;
+            earlier.add(feature.id());
+        }
         for (var body : controller.build().bodies()) {
+            if (!earlier.contains(body.output().featureId())) continue;
             sources.add(new SketchEditor.ProjectionSource(
                     bodyLabel(body.id()),
-                    (existing, ids) -> BodyProjection.edges(plane.frame(), body.edgeSamples(), existing, ids)));
+                    (existing, ids) ->
+                            BodyProjection.edges(body.output(), plane.frame(), body.edgeSamples(), existing)));
         }
         var rebuilt = new HashSet<String>();
         for (var diagnostic : controller.build().diagnostics()) {

@@ -4009,16 +4009,31 @@ class WorkbenchUiTest {
                         .intValue())
                 .isEqualTo(20);
         click("construct-offset-plane");
-        choice("construction-input-0", 4);
+        assertThat(fx(() -> constructionChoices(0).getItems().stream()
+                        .map(ConstructionFeature.Input::selection)
+                        .toList()))
+                .containsExactly(
+                        ConstructionFeature.Selection.ORIGIN_PLANE,
+                        ConstructionFeature.Selection.ORIGIN_PLANE,
+                        ConstructionFeature.Selection.ORIGIN_PLANE);
+        click("sketch-plane-label-xy");
+        assertThat(fx(() -> constructionChoices(0).getValue())).isEqualTo(ConstructionFeature.Input.originPlane(2));
         text("construction-value", "12");
-        click("construction-preview");
-        Thread.sleep(500);
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+        while (fx(() -> constructionDraft().getChildren().isEmpty()) && System.nanoTime() < deadline) Thread.sleep(40);
+        assertThat(fx(() -> constructionDraft().getChildren().size())).isEqualTo(1);
+        assertThat(fx(() -> constructionDraft()
+                        .getChildren()
+                        .getFirst()
+                        .getLocalToParentTransform()
+                        .getTy()))
+                .isEqualTo(-12);
         assertThat(document().features().isEmpty())
                 .as("Preview does not create a history entry")
                 .isTrue();
         assertThat(modelPlaneLabels()).isEmpty();
         click("construction-apply");
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+        deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
         while (document().features().isEmpty() && System.nanoTime() < deadline) Thread.sleep(40);
         ready();
         assertThat(document().features().size()).isEqualTo(1);
@@ -4039,6 +4054,7 @@ class WorkbenchUiTest {
         click("construction-edit");
         text("construction-value", "20");
         click("construction-cancel");
+        assertThat(fx(() -> constructionDraft().getChildren().isEmpty())).isTrue();
         assertThat(document().features().getFirst()).isEqualTo(feature);
         click("construction-menu");
         click("construct-point-vertex");
@@ -4073,7 +4089,7 @@ class WorkbenchUiTest {
         assertThat(modelPlaneLabels()).singleElement().asString().startsWith("Offset plane  [");
         bodyTreeClick(modelPlaneLabels().getFirst(), MouseButton.PRIMARY, 1);
         click("construction-edit");
-        choice("construction-input-0", 4);
+        choice("construction-input-0", 2);
         click("construction-apply");
         deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
         while (!fx(() -> workbench.controller().build().valid()) && System.nanoTime() < deadline) Thread.sleep(40);
@@ -4094,6 +4110,82 @@ class WorkbenchUiTest {
                         .stream()
                         .map(row -> row.getValue().toString())
                         .toList());
+    }
+
+    @Test
+    void angledPlanePicksAnOriginPlaneAndAxisAndPreviewsBeforeApply() throws Exception {
+        ready();
+        click("construction-menu");
+        click("construct-angled-plane");
+        assertThat(fx(() -> constructionChoices(1).getItems().stream()
+                        .map(ConstructionFeature.Input::selection)
+                        .toList()))
+                .containsExactly(
+                        ConstructionFeature.Selection.ORIGIN_AXIS,
+                        ConstructionFeature.Selection.ORIGIN_AXIS,
+                        ConstructionFeature.Selection.ORIGIN_AXIS);
+        click("sketch-plane-label-xy");
+        assertThat(fx(() -> workbench.lookup("#sketch-plane-label-xy"))).isNull();
+        modelClick(17, 0, 0);
+        assertThat(fx(() -> constructionChoices(1).getValue()))
+                .extracting(ConstructionFeature.Input::selection, ConstructionFeature.Input::index)
+                .containsExactly(ConstructionFeature.Selection.ORIGIN_AXIS, 0);
+        text("construction-value", "35");
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+        while (fx(() -> constructionDraft().getChildren().isEmpty()) && System.nanoTime() < deadline) Thread.sleep(40);
+        assertThat(fx(() -> constructionDraft().getChildren().size())).isEqualTo(1);
+        assertThat(document().features()).isEmpty();
+        fx(() -> {
+            Screenshot.save(
+                    stage.getScene(),
+                    Path.of(System.getProperty("voxelbrew.ui.artifacts"), "construction-plane-preview.png"));
+            return null;
+        });
+        key(KeyCode.ESCAPE);
+        assertThat(fx(() -> constructionDraft().getChildren().isEmpty())).isTrue();
+        assertThat(fx(() -> workbench.lookup("#construction-axis-x-label"))).isNull();
+        assertThat(document().features()).isEmpty();
+    }
+
+    @Test
+    void constructionPlaneChoicesExcludeAxesAndCurvedFaces() throws Exception {
+        var session = new ModelSession(CadDocument.empty());
+        session.add(new Feature.Sketch("round", "profile", Feature.Plane.origin("XY"), new Feature.Circle(0, 0, 20)));
+        session.add(new Feature.Extrude("cylinder", new Feature.ProfileRef("round", "profile"), 15));
+        session.add(new ConstructionFeature(
+                "datum-axis",
+                dev.voxelbrew.api.model.construction.ConstructionTools.Tool.AXIS_EDGE,
+                List.of(new ConstructionFeature.Input(
+                        ConstructionFeature.Selection.ORIGIN_AXIS,
+                        "",
+                        "",
+                        0,
+                        new dev.voxelbrew.api.model.construction.ConstructionGeometry.Vector(0, 0, 0))),
+                0,
+                false));
+        var file = directory.resolve("construction-references.vxb");
+        DocumentWriter.save(session.document(), file, false);
+        open(file);
+        click("construction-menu");
+        click("construct-offset-plane");
+        var choices = fx(() -> List.copyOf(constructionChoices(0).getItems()));
+        assertThat(choices)
+                .filteredOn(input -> input.selection() != ConstructionFeature.Selection.ORIGIN_PLANE)
+                .hasSize(2)
+                .allSatisfy(input -> {
+                    assertThat(input.selection()).isEqualTo(ConstructionFeature.Selection.FACE);
+                    assertThat(input.source()).isEqualTo("cylinder");
+                });
+    }
+
+    @SuppressWarnings("unchecked")
+    private ComboBox<ConstructionFeature.Input> constructionChoices(int slot) {
+        return (ComboBox<ConstructionFeature.Input>) node("#construction-input-" + slot);
+    }
+
+    private javafx.scene.Group constructionDraft() {
+        return (javafx.scene.Group)
+                ((SubScene) node("#viewport-scene")).getRoot().lookup("#construction-draft");
     }
 
     @Test

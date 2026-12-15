@@ -3210,7 +3210,6 @@ public final class Workbench extends BorderPane implements AutoCloseable {
         cancelTool();
         tool = Tool.CONSTRUCTION;
         selectionLabel.setText(translations.translate("construction." + command.name()));
-        viewport.pickEdges(true);
         constructionEditor = new ConstructionEditor(
                 command, original, controller, viewport, translations, toolActions, this::cancelTool);
         form.getChildren().setAll(constructionEditor);
@@ -4170,6 +4169,12 @@ public final class Workbench extends BorderPane implements AutoCloseable {
             planeSnapshot = null;
             planeRepair = null;
             viewport.stopPlaneSelection();
+            inspect();
+        }
+        if (constructionEditor != null && constructionEditor.stale()) {
+            constructionEditor.close();
+            constructionEditor = null;
+            tool = Tool.NONE;
             inspect();
         }
         printer.documentChanged(document, controller.path());

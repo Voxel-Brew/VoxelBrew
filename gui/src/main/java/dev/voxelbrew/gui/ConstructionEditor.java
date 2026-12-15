@@ -4,16 +4,24 @@ import dev.voxelbrew.api.i18n.TranslationService;
 import dev.voxelbrew.api.model.ConstructionFeature;
 import dev.voxelbrew.api.model.ConstructionFeature.Input;
 import dev.voxelbrew.api.model.ConstructionFeature.Selection;
-import dev.voxelbrew.api.model.construction.ConstructionGeometry.Vector;
+import dev.voxelbrew.api.model.construction.ConstructionGeometry.*;
+import dev.voxelbrew.api.model.construction.ConstructionTools.InputRole;
 import dev.voxelbrew.api.model.construction.ConstructionTools.Tool;
+import dev.voxelbrew.engine.construction.ConstructionEvaluator;
+import dev.voxelbrew.engine.model.ModelSession;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import javafx.animation.PauseTransition;
 import javafx.application.Platform;
 import javafx.scene.control.*;
 import javafx.scene.layout.*;
+import javafx.util.Duration;
 
 /** Window-local draft: preview never changes the document or its undo stack. */
 final class ConstructionEditor extends VBox {
+    private static final Vector ORIGIN = new Vector(0, 0, 0);
+
     private final List<ComboBox<Input>> selectors = new ArrayList<>();
 
     private final List<List<TextField>> coordinates = new ArrayList<>();
@@ -30,6 +38,12 @@ final class ConstructionEditor extends VBox {
 
     private final Tool tool;
 
+    private final Runnable finished;
+
+    private final ModelSession.Snapshot snapshot;
+
+    private final PauseTransition previewDelay = new PauseTransition(Duration.millis(150));
+
     private final TextField value = new TextField("0");
 
     private final CheckBox alternate = new CheckBox();
@@ -41,6 +55,12 @@ final class ConstructionEditor extends VBox {
     private long generation;
 
     private boolean closed;
+
+    private boolean evaluating;
+
+    private boolean applyRequested;
+
+    private boolean previewRequested;
 
     private static double number(TextField field) {
         return DecimalInput.parse(field.getText());
@@ -60,9 +80,7 @@ final class ConstructionEditor extends VBox {
         if (input.selection() == Selection.ORIGIN_AXIS) return "XYZ".substring(input.index(), input.index() + 1);
         if (input.selection() == Selection.DATUM) {
             return controller.snapshot().document().featureName(input.source(), input.source())
-                    + (controller.build().construction().get(input.source())
-                                    instanceof
-                                    dev.voxelbrew.api.model.construction.ConstructionGeometry.CoordinateSystem
+                    + (controller.build().construction().get(input.source()) instanceof CoordinateSystem
                             ? " · " + new String[] {"O", "X", "Y", "Z", "YZ", "XZ", "XY"}[input.index()]
                             : "");
         }
@@ -86,6 +104,8 @@ final class ConstructionEditor extends VBox {
         this.controller = controller;
         this.viewport = viewport;
         this.translations = translations;
+        this.finished = finished;
+        snapshot = controller.snapshot();
         id = original == null
                 ? "construction-"
                         + controller.snapshot().document().uuidGenerator().next()
@@ -104,14 +124,15 @@ final class ConstructionEditor extends VBox {
         alternate.setText(translations.translate("construction.alternate"));
         if (original != null) alternate.setSelected(original.alternate());
         if (tool == Tool.MIDPLANE) getChildren().add(alternate);
-        var preview = new Button(translations.translate("construction.preview"));
-        preview.setId("construction-preview");
         var apply = new Button(translations.translate("dialog.apply"));
         apply.setId("construction-apply");
         var cancel = new Button(translations.translate("action.cancel"));
         cancel.setId("construction-cancel");
-        preview.setOnAction(event -> evaluate(false, finished));
-        apply.setOnAction(event -> evaluate(true, finished));
+        apply.setOnAction(event -> {
+            previewDelay.stop();
+            applyRequested = true;
+            evaluate();
+        });
         cancel.setOnAction(event -> {
             close();
             finished.run();
@@ -120,56 +141,71 @@ final class ConstructionEditor extends VBox {
         error.getStyleClass().add("error");
         error.setId("construction-error");
         apply.getStyleClass().add("primary");
-        actions.getChildren().setAll(preview, apply, cancel);
+        actions.getChildren().setAll(apply, cancel);
         getChildren().add(error);
-        Runnable invalidate = () -> {
-            generation++;
-            viewport.previewConstruction(null);
-        };
-        selectors.forEach(selector -> selector.valueProperty().addListener((o, before, after) -> invalidate.run()));
+        previewDelay.setOnFinished(event -> {
+            previewRequested = true;
+            evaluate();
+        });
+        selectors.forEach(selector -> selector.valueProperty().addListener((o, before, after) -> updatePreview()));
         coordinates.forEach(
-                row -> row.forEach(field -> field.textProperty().addListener((o, before, after) -> invalidate.run())));
-        value.textProperty().addListener((o, before, after) -> invalidate.run());
-        alternate.selectedProperty().addListener((o, before, after) -> invalidate.run());
+                row -> row.forEach(field -> field.textProperty().addListener((o, before, after) -> updatePreview())));
+        value.textProperty().addListener((o, before, after) -> updatePreview());
+        alternate.selectedProperty().addListener((o, before, after) -> updatePreview());
+        activate(0);
+        updatePreview();
     }
 
     void pick(String bodyId, int face) {
-        controller.build().bodies().stream()
-                .filter(b -> b.id().equals(bodyId))
-                .findFirst()
-                .ifPresent(body -> {
-                    var input = new Input(
-                            Selection.FACE,
-                            body.output().featureId(),
-                            body.output().outputName(),
-                            face,
-                            new Vector(0, 0, 0));
-                    selectors.get(active).setValue(input);
-                });
+        pickTopology(bodyId, face, Selection.FACE);
     }
 
     void pickEdge(String bodyId, int edge) {
+        pickTopology(bodyId, edge - 1, Selection.EDGE);
+    }
+
+    private void pickTopology(String bodyId, int index, Selection selection) {
+        if (index < 0) return;
         controller.build().bodies().stream()
                 .filter(b -> b.id().equals(bodyId))
                 .findFirst()
-                .ifPresent(body -> {
-                    if (edge < 1) return;
-                    selectors
-                            .get(active)
-                            .setValue(new Input(
-                                    Selection.EDGE,
-                                    body.output().featureId(),
-                                    body.output().outputName(),
-                                    edge - 1,
-                                    new Vector(0, 0, 0)));
-                });
+                .ifPresent(body -> pickInput(new Input(
+                        selection, body.output().featureId(), body.output().outputName(), index, ORIGIN)));
     }
 
     void pickDatum(String id) {
-        var input = selectors.get(active).getItems().stream()
+        var matches = selectors.get(active).getItems().stream()
                 .filter(i -> i.selection() == Selection.DATUM && i.source().equals(id))
-                .findFirst();
-        input.ifPresent(i -> selectors.get(active).setValue(i));
+                .toList();
+        if (matches.size() == 1) pickInput(matches.getFirst());
+    }
+
+    private void pickOrigin(Selection selection, int index) {
+        pickInput(new Input(selection, "", "", index, ORIGIN));
+    }
+
+    private void pickInput(Input input) {
+        var selector = selectors.get(active);
+        if (!selector.getItems().contains(input)) return;
+        selector.setValue(input);
+        for (int i = active + 1; i < selectors.size(); i++) {
+            if (selectors.get(i).getValue() == null) {
+                activate(i);
+                selectors.get(i).requestFocus();
+                break;
+            }
+        }
+    }
+
+    private void activate(int slot) {
+        active = slot;
+        var choices = selectors.get(slot).getItems();
+        viewport.showConstructionTargets(
+                index -> choices.contains(Input.originPlane(index)),
+                index -> choices.contains(new Input(Selection.ORIGIN_AXIS, "", "", index, ORIGIN)),
+                index -> pickOrigin(Selection.ORIGIN_PLANE, index),
+                index -> pickOrigin(Selection.ORIGIN_AXIS, index));
+        viewport.pickEdges(choices.stream().anyMatch(input -> input.selection() == Selection.EDGE));
     }
 
     private ConstructionFeature definition() {
@@ -193,17 +229,42 @@ final class ConstructionEditor extends VBox {
         return new ConstructionFeature(id, tool, inputs, number(value), alternate.isSelected());
     }
 
-    private void evaluate(boolean commit, Runnable finished) {
+    private void updatePreview() {
+        generation++;
+        applyRequested = false;
+        previewRequested = false;
+        error.setText("");
+        viewport.previewConstruction(null);
+        previewDelay.stop();
+        if (selectors.stream().allMatch(selector -> selector.getValue() != null)) previewDelay.playFromStart();
+    }
+
+    private void evaluate() {
+        if (closed || evaluating || (!applyRequested && !previewRequested)) return;
+        boolean commit = applyRequested;
+        applyRequested = false;
+        previewRequested = false;
+        if (!controller.snapshot().equals(snapshot)) {
+            viewport.previewConstruction(null);
+            error.setText(translations.translate("construction.changed"));
+            return;
+        }
         try {
             var feature = definition();
-            var snapshot = controller.snapshot();
-            long request = ++generation;
+            long request = generation;
             error.setText("");
+            evaluating = true;
             controller
                     .previewConstruction(feature)
                     .whenComplete((datum, failure) -> Platform.runLater(() -> {
-                        if (closed || request != generation) return;
+                        evaluating = false;
+                        if (closed) return;
+                        if (request != generation) {
+                            evaluate();
+                            return;
+                        }
                         if (!controller.snapshot().equals(snapshot)) {
+                            viewport.previewConstruction(null);
                             error.setText(translations.translate("construction.changed"));
                             return;
                         }
@@ -212,9 +273,7 @@ final class ConstructionEditor extends VBox {
                                     failure.getCause() == null
                                             ? failure.getMessage()
                                             : failure.getCause().getMessage());
-                            return;
-                        }
-                        if (commit) {
+                        } else if (commit) {
                             close();
                             if (original == null) controller.add(feature);
                             else {
@@ -224,44 +283,80 @@ final class ConstructionEditor extends VBox {
                         } else {
                             viewport.previewConstruction(datum);
                         }
+                        evaluate();
                     }));
         } catch (RuntimeException failure) {
+            evaluating = false;
             error.setText(failure.getMessage());
         }
     }
 
     void close() {
+        if (closed) return;
         closed = true;
         generation++;
+        previewDelay.stop();
         viewport.previewConstruction(null);
+        viewport.stopPlaneSelection();
+        viewport.pickEdges(false);
+    }
+
+    boolean stale() {
+        return !closed && !snapshot.equals(controller.snapshot());
     }
 
     private List<Input> inputChoices() {
         var choices = new ArrayList<Input>();
-        var zero = new Vector(0, 0, 0);
         for (int i = 0; i < 3; i++) {
             choices.add(Input.originPlane(i));
-            choices.add(new Input(Selection.ORIGIN_AXIS, "", "", i, zero));
+            choices.add(new Input(Selection.ORIGIN_AXIS, "", "", i, ORIGIN));
         }
-        choices.add(new Input(Selection.ORIGIN_POINT, "", "", 0, zero));
-        choices.add(new Input(Selection.POSITION, "", "", 0, zero));
-        var document = controller.snapshot().document();
-        for (var feature : document.features()) {
+        choices.add(new Input(Selection.ORIGIN_POINT, "", "", 0, ORIGIN));
+        choices.add(new Input(Selection.POSITION, "", "", 0, ORIGIN));
+        var upstream = new HashSet<String>();
+        var datums = controller.build().construction();
+        var document = snapshot.document();
+        for (var feature : document.features().subList(0, document.cursor())) {
             if (feature.id().equals(id)) break;
-            if (controller.build().construction().containsKey(feature.id())) {
-                int parts = controller.build().construction().get(feature.id())
-                                instanceof dev.voxelbrew.api.model.construction.ConstructionGeometry.CoordinateSystem
-                        ? 7
-                        : 1;
+            upstream.add(feature.id());
+            if (datums.containsKey(feature.id())) {
+                int parts = datums.get(feature.id()) instanceof CoordinateSystem ? 7 : 1;
                 for (int part = 0; part < parts; part++) {
-                    choices.add(new Input(Selection.DATUM, feature.id(), "", part, zero));
+                    choices.add(new Input(Selection.DATUM, feature.id(), "", part, ORIGIN));
                 }
             }
         }
-        choices.addAll(controller.build().constructionInputs().stream()
-                .filter(i -> !i.source().equals(id))
+        choices.addAll(controller.build().constructionInputs().keySet().stream()
+                .filter(i -> upstream.contains(i.source()))
                 .toList());
         return choices;
+    }
+
+    private boolean accepts(Input input, InputRole role) {
+        return switch (input.selection()) {
+            case ORIGIN_PLANE -> acceptsPlane(role);
+            case ORIGIN_AXIS -> role == InputRole.AXIS;
+            case ORIGIN_POINT, POSITION -> role == InputRole.POINT;
+            case FACE, EDGE, VERTEX ->
+                ConstructionEvaluator.acceptsTopology(
+                        tool, role, controller.build().constructionInputs().get(input));
+            case DATUM ->
+                switch (controller.build().construction().get(input.source())) {
+                    case Plane ignored -> acceptsPlane(role);
+                    case Axis ignored -> role == InputRole.AXIS;
+                    case Point ignored -> role == InputRole.POINT;
+                    case CoordinateSystem ignored ->
+                        switch (input.index()) {
+                            case 0 -> role == InputRole.POINT;
+                            case 1, 2, 3 -> role == InputRole.AXIS;
+                            default -> acceptsPlane(role);
+                        };
+                };
+        };
+    }
+
+    private boolean acceptsPlane(InputRole role) {
+        return role == InputRole.PLANE || (role == InputRole.SURFACE && tool == Tool.AXIS_NORMAL);
     }
 
     private void addInputSelectors(List<Input> choices) {
@@ -273,11 +368,17 @@ final class ConstructionEditor extends VBox {
             selector.setMaxWidth(Double.MAX_VALUE);
             selector.setMinWidth(0);
             selector.setPrefWidth(220);
-            selector.getItems().setAll(choices);
+            var role = tool.inputs().get(slot);
+            selector.getItems()
+                    .setAll(choices.stream()
+                            .filter(input -> accepts(input, role))
+                            .toList());
             UiText.choices(selector, input -> inputLabel(input, controller, translations));
-            selector.setOnMousePressed(event -> active = slot);
+            selector.setOnMousePressed(event -> {
+                if (active != slot) activate(slot);
+            });
             selector.focusedProperty().addListener((o, a, focused) -> {
-                if (focused) active = slot;
+                if (focused && active != slot) activate(slot);
             });
             var xyz = List.of(new TextField("0"), new TextField("0"), new TextField("0"));
             for (int axis = 0; axis < 3; axis++) {
@@ -299,8 +400,10 @@ final class ConstructionEditor extends VBox {
                             row);
             if (original != null) {
                 var input = original.inputs().get(i);
-                if (!selector.getItems().contains(input)) selector.getItems().add(input);
-                selector.setValue(input);
+                selector.setValue(
+                        input.selection() == Selection.POSITION
+                                ? new Input(Selection.POSITION, "", "", 0, ORIGIN)
+                                : input);
                 xyz.get(0).setText(Double.toString(input.position().x()));
                 xyz.get(1).setText(Double.toString(input.position().y()));
                 xyz.get(2).setText(Double.toString(input.position().z()));

@@ -40,7 +40,7 @@ public sealed interface ExtrusionStart {
                     .filter(face ->
                             Math.abs(face.nx() - nx) + Math.abs(face.ny() - ny) + Math.abs(face.nz() - nz) < 1e-8)
                     .findFirst()
-                    .orElseThrow(() -> new IllegalArgumentException("The extrusion start face is unavailable"))
+                    .orElseThrow(() -> new IllegalArgumentException("The extrusion face is unavailable"))
                     .frame();
             var support = new FaceSupport(PLANE_GEOMETRY, nx, ny, nz, rank, count);
             return new Feature.Plane("extrusion-start-face", 0, support.resolve(faces, frame), null);
@@ -69,7 +69,7 @@ public sealed interface ExtrusionStart {
 
     static double planeOffset(Feature.Plane sketch, Feature.Plane target) {
         if (!parallel(sketch, target)) {
-            throw new IllegalArgumentException("The start plane must be parallel to the sketch plane");
+            throw new IllegalArgumentException("The reference plane must be parallel to the sketch plane");
         }
         var a = sketch.frame().matrix();
         var b = target.placement().matrix();

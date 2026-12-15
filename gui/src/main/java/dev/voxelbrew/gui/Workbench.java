@@ -317,7 +317,8 @@ public final class Workbench extends BorderPane implements AutoCloseable {
             visibility.setTooltip(visibilityHint);
             visibility.setOnAction(event -> {
                 var entry = getItem();
-                if (entry != null) viewport.toggleVisibility(entry.body(), entry.id());
+                var kind = visibilityKind();
+                if (entry != null && kind != null) viewport.toggleVisibility(kind, entry.id());
             });
             visibility.setOnMouseClicked(MouseEvent::consume);
             viewport.visibilityRevisionProperty().addListener(new WeakInvalidationListener(visibilityListener));
@@ -434,8 +435,9 @@ public final class Workbench extends BorderPane implements AutoCloseable {
                 setGraphic(null);
                 return;
             }
-            if (row == bodyRows || row == sketchRows || row.getParent() == bodyRows || row.getParent() == sketchRows) {
-                visibility.setId((entry.body() ? "body" : "sketch")
+            var kind = visibilityKind();
+            if (kind != null) {
+                visibility.setId(kind.name().toLowerCase(Locale.ROOT)
                         + "-visibility"
                         + (entry.id() == null ? "" : "-" + entry.id()));
                 updateVisibility();
@@ -446,11 +448,21 @@ public final class Workbench extends BorderPane implements AutoCloseable {
             }
         }
 
+        private Viewport.VisibilityKind visibilityKind() {
+            var row = getTreeItem();
+            if (row == null) return null;
+            if (row == bodyRows || row.getParent() == bodyRows) return Viewport.VisibilityKind.BODY;
+            if (row == sketchRows || row.getParent() == sketchRows) return Viewport.VisibilityKind.SKETCH;
+            if (row == planeRows || row.getParent() == planeRows) return Viewport.VisibilityKind.PLANE;
+            return null;
+        }
+
         private void updateVisibility() {
             var entry = getItem();
-            if (entry == null || isEmpty()) return;
-            visibility.setDisable(!viewport.canToggleVisibility(entry.body(), entry.id()));
-            boolean visible = viewport.modelItemVisible(entry.body(), entry.id());
+            var kind = visibilityKind();
+            if (entry == null || isEmpty() || kind == null) return;
+            visibility.setDisable(!viewport.canToggleVisibility(kind, entry.id()));
+            boolean visible = viewport.modelItemVisible(kind, entry.id());
             eye.setContent(visible ? EYE_PATH : HIDDEN_EYE_PATH);
             String label =
                     translations.translate(visible ? "gui.visibility.hide" : "gui.visibility.show", entry.label());
@@ -1591,7 +1603,9 @@ public final class Workbench extends BorderPane implements AutoCloseable {
             inspectSketch(s);
         } else if (BodyExtrusion.matches(feature)) {
             var definition = BodyExtrusion.from(feature);
-            dimension(feature, "distance", definition.extrusion().distance());
+            if (definition.end() == null) {
+                dimension(feature, "distance", definition.extrusion().distance());
+            }
             referenceEditor(feature, definition.extrusion().profile(), definition.target());
             inspectExtrusionStart(definition);
         } else if (feature instanceof Feature.EdgeFinish f) {
@@ -2067,7 +2081,8 @@ public final class Workbench extends BorderPane implements AutoCloseable {
                             operation,
                             target,
                             additional,
-                            extrusion.start())
+                            extrusion.start(),
+                            extrusion.end())
                     .feature();
             controller.replaceFeature(replacement);
         }
@@ -2135,11 +2150,10 @@ public final class Workbench extends BorderPane implements AutoCloseable {
         }
         form.getChildren().add(origins);
         controller.build().construction().forEach((id, datum) -> {
-            if (datum instanceof dev.voxelbrew.api.model.construction.ConstructionGeometry.Plane plane) {
+            if (datum instanceof dev.voxelbrew.api.model.construction.ConstructionGeometry.Plane) {
                 var choose = new Button(controller.snapshot().document().featureName(id, featureBaseName(id)));
                 choose.setId("choose-construction-" + id);
-                choose.setOnAction(
-                        event -> choosePlane(new Feature.Plane("support-" + id, 0, plane.frame(), null, id)));
+                choose.setOnAction(event -> chooseConstructionPlane(id));
                 form.getChildren().add(choose);
             }
         });
@@ -2164,6 +2178,13 @@ public final class Workbench extends BorderPane implements AutoCloseable {
                 && !controller.ioBusy()
                 && current.revision() == planeSnapshot.revision()
                 && current.document().id().equals(planeSnapshot.document().id());
+    }
+
+    private void chooseConstructionPlane(String id) {
+        if (controller.build().construction().get(id)
+                instanceof dev.voxelbrew.api.model.construction.ConstructionGeometry.Plane plane) {
+            choosePlane(new Feature.Plane("support-" + id, 0, plane.frame(), null, id));
+        }
     }
 
     private void chooseBodyPlane(String id, int face) {
@@ -2518,7 +2539,8 @@ public final class Workbench extends BorderPane implements AutoCloseable {
                         extrusion.operation(),
                         extrusion.target(),
                         extrusion.additionalTargets(),
-                        extrusion.start())
+                        extrusion.start(),
+                        extrusion.end())
                 .feature());
     }
 
@@ -2597,7 +2619,7 @@ public final class Workbench extends BorderPane implements AutoCloseable {
         var history = controller
                 .effectiveFeatures()
                 .subList(0, controller.snapshot().document().cursor());
-        var start = extrusionStartFields(sketch, history, ExtrusionStart.Sketch.PLANE, "");
+        var start = extrusionStartFields(sketch, history, ExtrusionStart.Sketch.PLANE, "", null);
         form.getChildren().add(start);
         var operation = extrusionOperation(BodyExtrusion.Operation.NEW_BODY);
         var target = extrusionTarget(sketch);
@@ -2633,6 +2655,11 @@ public final class Workbench extends BorderPane implements AutoCloseable {
                         targetField,
                         additional);
         var distance = field("extrude-distance", translations.translate("gui.signed_distance_mm"), 5);
+        var distanceField = form.getChildren().getLast();
+        var toPlane = start.toPlane();
+        distanceField.visibleProperty().bind(toPlane.not());
+        distanceField.managedProperty().bind(distanceField.visibleProperty());
+        toPlane.addListener((o, a, b) -> viewport.showExtrusionHandle(!b));
         finish = button(translations.translate("gui.commit"), "commit-extrusion", this::commitExtrusion);
         finish.getStyleClass().add("primary");
         toolActions
@@ -2641,6 +2668,8 @@ public final class Workbench extends BorderPane implements AutoCloseable {
         var hint = new Label(
                 translations.translate("gui.drag_the_gold_handle_or_type_a_distance_enter_commits_escape_cancels"));
         hint.setWrapText(true);
+        hint.visibleProperty().bind(toPlane.not());
+        hint.managedProperty().bind(hint.visibleProperty());
         form.getChildren().add(hint);
         Runnable updatePreview = () -> updateExtrusionPreview(
                 sketch,
@@ -2696,11 +2725,8 @@ public final class Workbench extends BorderPane implements AutoCloseable {
             DocumentController.Body automaticTarget,
             ExtrusionBooleanTargets bodyTargets) {
         try {
-            double value = distance.value();
             var start = startFields.value();
-            if (automaticTarget != null) {
-                operation.setValue(value < 0 ? BodyExtrusion.Operation.CUT : BodyExtrusion.Operation.NEW_BODY);
-            }
+            var end = startFields.end();
             if (!regions.whole().isSelected() && regions.selectedIds().isEmpty()) {
                 bodyTargets.invalidate();
                 controller.cancelPreview();
@@ -2708,12 +2734,21 @@ public final class Workbench extends BorderPane implements AutoCloseable {
                 error.setText(translations.translate("gui.select_a_closed_sketch_profile"));
                 return;
             }
+            double value =
+                    end == null ? distance.value() : startFields.endDistance(sketch, regions.selectedIds(), start, end);
+            if (end != null && Math.abs(value) < 1e-8) {
+                throw new IllegalArgumentException(translations.translate("extrude.coincident"));
+            }
+            if (automaticTarget != null) {
+                operation.setValue(value < 0 ? BodyExtrusion.Operation.CUT : BodyExtrusion.Operation.NEW_BODY);
+            }
             String profileId = regions.profileId(sketch);
             if (!extrusionTargetReady(
                     bodyTargets,
                     new Feature.ProfileRef(sketch.id(), profileId),
                     value,
                     start,
+                    end,
                     operation.getValue(),
                     automaticTarget)) {
                 return;
@@ -2721,14 +2756,15 @@ public final class Workbench extends BorderPane implements AutoCloseable {
             controller.previewExtrusion(
                     sketch,
                     profileId,
-                    distance.expression().strip(),
+                    end == null ? distance.expression().strip() : Double.toString(value),
                     operation.getValue(),
                     operation.getValue() == BodyExtrusion.Operation.NEW_BODY || target.getValue() == null
                             ? null
                             : target.getValue().output(),
                     operation.getValue() == BodyExtrusion.Operation.CUT ? additional.selected() : List.of(),
                     start,
-                    startFields.offsetExpression());
+                    startFields.offsetExpression(),
+                    end);
             viewport.updateExtrusionHandle(startFields.displacement(sketch.plane(), start), value);
             error.setText("");
             finish.setDisable(!controller.canCommitExtrusion());
@@ -2745,13 +2781,14 @@ public final class Workbench extends BorderPane implements AutoCloseable {
             Feature.ProfileRef profile,
             double distance,
             ExtrusionStart start,
+            ExtrusionStart.Reference end,
             BodyExtrusion.Operation operation,
             DocumentController.Body requiredTarget) {
         if (operation == BodyExtrusion.Operation.NEW_BODY) {
             targets.restore();
             return true;
         }
-        boolean ready = targets.check(profile, distance, start, operation, requiredTarget);
+        boolean ready = targets.check(profile, distance, start, end, operation, requiredTarget);
         if (ready && targets.hasTarget()) return true;
         error.setText(ready ? translations.translate(ExtrusionBooleanTargets.emptyMessage(operation)) : "");
         controller.cancelPreview();
@@ -2762,7 +2799,7 @@ public final class Workbench extends BorderPane implements AutoCloseable {
     private void beginExtrusionPlanePick(ExtrusionStartFields start) {
         var sources = new LinkedHashMap<String, DocumentController.Body>();
         controller.build().bodies().forEach(body -> sources.put(body.id(), body));
-        viewport.pickExtrusionStartPlane(
+        Runnable pick = () -> viewport.pickExtrusionStartPlane(
                 name -> start.offers(new ExtrusionStart.Plane(ExtrusionStart.Plane.Source.ORIGIN, name)),
                 plane -> start.selectPickedPlane(new ExtrusionStart.Plane(
                         ExtrusionStart.Plane.Source.ORIGIN,
@@ -2789,6 +2826,8 @@ public final class Workbench extends BorderPane implements AutoCloseable {
                     viewport.highlightFace(id, eligible ? index : -1);
                 },
                 sources.keySet());
+        pick.run();
+        start.toPlane().addListener((o, a, b) -> pick.run());
     }
 
     private ExtrusionStart.BodyFace extrusionStartFace(
@@ -2814,7 +2853,11 @@ public final class Workbench extends BorderPane implements AutoCloseable {
     }
 
     private ExtrusionStartFields extrusionStartFields(
-            Feature.Sketch sketch, List<Feature> history, ExtrusionStart initial, String offsetExpression) {
+            Feature.Sketch sketch,
+            List<Feature> history,
+            ExtrusionStart initial,
+            String offsetExpression,
+            ExtrusionStart.Reference end) {
         var planes = new LinkedHashMap<ExtrusionStart.Reference, Feature.Plane>();
         var faceLabels = new LinkedHashMap<ExtrusionStart.Reference, String>();
         if (sketch != null) {
@@ -2836,18 +2879,22 @@ public final class Workbench extends BorderPane implements AutoCloseable {
                     planes.put(new ExtrusionStart.Plane(ExtrusionStart.Plane.Source.SKETCH, other.id()), other.plane());
                 }
             }
-            planes.values().removeIf(plane -> !ExtrusionStart.parallel(sketch.plane(), plane));
+            planes.values().removeIf(plane -> !ExtrusionEnd.reachable(sketch.plane(), plane));
             addExtrusionFacePlanes(sketch, history, planes, faceLabels);
         }
+        var starts = new LinkedHashMap<>(planes);
+        starts.values().removeIf(plane -> !ExtrusionStart.parallel(sketch.plane(), plane));
         return new ExtrusionStartFields(
                 translations,
                 this::formulaParameters,
+                starts,
                 planes,
                 reference -> reference instanceof ExtrusionStart.Plane plane
                         ? extrusionPlaneName(plane)
                         : faceLabels.getOrDefault(reference, targetLabel(((ExtrusionStart.BodyFace) reference).body())),
                 initial,
-                offsetExpression);
+                offsetExpression,
+                end);
     }
 
     private void addExtrusionFacePlanes(
@@ -2860,7 +2907,7 @@ public final class Workbench extends BorderPane implements AutoCloseable {
             if (!earlier.containsKey(body.output())) continue;
             for (var face : body.planarFaces()) {
                 var plane = new Feature.Plane("extrusion-start-face", 0, face.frame(), null);
-                if (!ExtrusionStart.parallel(sketch.plane(), plane)) continue;
+                if (!ExtrusionEnd.reachable(sketch.plane(), plane)) continue;
                 var reference = ExtrusionStart.BodyFace.attach(body.output(), body.planarFaces(), face.faceIndex());
                 if (planes.putIfAbsent(reference, plane) == null) {
                     labels.put(
@@ -2893,15 +2940,25 @@ public final class Workbench extends BorderPane implements AutoCloseable {
                 .orElse(null);
         var parameter = new ParameterSet.Target(extrusion.id(), "startOffset");
         var start = extrusionStartFields(
-                sketch, history, definition.start(), formulaParameters().binding(parameter));
-        form.getChildren()
-                .addAll(start, button(translations.translate("extrude.applyStart"), "apply-extrude-start", () -> {
-                    var replacement = start.value();
-                    String expression = start.offsetExpression();
-                    var parameters = formulaParameters()
-                            .bind(parameter, DocumentController.numericLiteral(expression) ? "" : expression);
-                    controller.replaceFeature(definition.withStart(replacement), parameters);
-                }));
+                sketch, history, definition.start(), formulaParameters().binding(parameter), definition.end());
+        form.getChildren().addAll(start, button(translations.translate("gui.apply"), "apply-extrude-start", () -> {
+            var replacement = start.value();
+            String expression = start.offsetExpression();
+            var parameters = formulaParameters()
+                    .bind(parameter, DocumentController.numericLiteral(expression) ? "" : expression);
+            var end = start.end();
+            if (end != null) parameters = parameters.bind(new ParameterSet.Target(extrusion.id(), "distance"), "");
+            controller.replaceFeature(
+                    new BodyExtrusion(
+                                    extrusion,
+                                    definition.operation(),
+                                    definition.target(),
+                                    definition.additionalTargets(),
+                                    replacement,
+                                    end)
+                            .feature(),
+                    parameters);
+        }));
     }
 
     private void commitExtrusion() {
@@ -4223,8 +4280,11 @@ public final class Workbench extends BorderPane implements AutoCloseable {
         if (lastBuild != controller.build()) {
             viewport.showBodies(controller.build().bodies());
             viewport.showConstruction(controller.build().construction(), id -> {
-                if (constructionEditor != null) constructionEditor.pickDatum(id);
-                else {
+                if (tool == Tool.PLANE) {
+                    chooseConstructionPlane(id);
+                } else if (constructionEditor != null) {
+                    constructionEditor.pickDatum(id);
+                } else {
                     selectFeature(id);
                 }
             });

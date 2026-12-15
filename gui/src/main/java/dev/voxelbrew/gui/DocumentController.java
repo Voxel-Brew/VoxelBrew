@@ -720,7 +720,11 @@ public final class DocumentController implements AutoCloseable {
     }
 
     CompletableFuture<List<Feature.BodyRef>> extrusionTargets(
-            Feature.ProfileRef profile, double distance, ExtrusionStart start, BodyExtrusion.Operation operation) {
+            Feature.ProfileRef profile,
+            double distance,
+            ExtrusionStart start,
+            ExtrusionStart.Reference end,
+            BodyExtrusion.Operation operation) {
         var document = session.document();
         String id = "extrusion-probe-" + java.util.UUID.randomUUID();
         var temporary = new ModelSession(document);
@@ -729,7 +733,8 @@ public final class DocumentController implements AutoCloseable {
                         BodyExtrusion.Operation.NEW_BODY,
                         null,
                         List.of(),
-                        start)
+                        start,
+                        end)
                 .feature());
         var candidate = temporary.document();
         return CompletableFuture.supplyAsync(
@@ -754,6 +759,7 @@ public final class DocumentController implements AutoCloseable {
                 null,
                 List.of(),
                 dev.voxelbrew.engine.model.ExtrusionStart.Sketch.PLANE,
+                null,
                 Map.of());
     }
 
@@ -765,6 +771,7 @@ public final class DocumentController implements AutoCloseable {
             Feature.BodyRef target,
             List<Feature.BodyRef> additionalTargets,
             dev.voxelbrew.engine.model.ExtrusionStart start,
+            ExtrusionStart.Reference end,
             Map<String, String> expressions) {
         String id = preview == null
                 ? "extrude-" + session.document().uuidGenerator().next()
@@ -774,7 +781,8 @@ public final class DocumentController implements AutoCloseable {
                         operation,
                         target,
                         additionalTargets,
-                        start)
+                        start,
+                        end)
                 .feature();
         var temporary = new ModelSession(session.document());
         temporary.add(candidate);
@@ -796,7 +804,8 @@ public final class DocumentController implements AutoCloseable {
                 null,
                 List.of(),
                 dev.voxelbrew.engine.model.ExtrusionStart.Sketch.PLANE,
-                "");
+                "",
+                null);
     }
 
     void previewExtrusion(
@@ -807,15 +816,16 @@ public final class DocumentController implements AutoCloseable {
             Feature.BodyRef target,
             List<Feature.BodyRef> additionalTargets,
             dev.voxelbrew.engine.model.ExtrusionStart start,
-            String offsetExpression) {
+            String offsetExpression,
+            ExtrusionStart.Reference end) {
         double value =
                 session.document().parameters().value(expression, dev.voxelbrew.api.model.parameters.ParameterUnit.MM);
         var expressions = new LinkedHashMap<String, String>();
-        if (!numericLiteral(expression)) expressions.put("distance", expression);
+        if (end == null && !numericLiteral(expression)) expressions.put("distance", expression);
         if (!offsetExpression.isEmpty() && !numericLiteral(offsetExpression)) {
             expressions.put("startOffset", offsetExpression);
         }
-        previewExtrusion(sketch, profileId, value, operation, target, additionalTargets, start, expressions);
+        previewExtrusion(sketch, profileId, value, operation, target, additionalTargets, start, end, expressions);
     }
 
     public void commitPreview() {

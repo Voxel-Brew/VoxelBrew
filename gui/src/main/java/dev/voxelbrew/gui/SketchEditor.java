@@ -196,7 +196,8 @@ final class SketchEditor extends BorderPane implements AutoCloseable {
             double ax,
             double ay,
             double bx,
-            double by) {}
+            double by,
+            SketchDimensions.AngleArc arc) {}
 
     static Vec dimensionBaseline(double dx, double dy) {
         double length = Math.hypot(dx, dy);
@@ -2370,6 +2371,10 @@ final class SketchEditor extends BorderPane implements AutoCloseable {
 
     private DimensionHit hitDimensionLine(double x, double y) {
         for (var hit : dimensionHits.reversed()) {
+            if (hit.arc() != null) {
+                if (hit.arc().hit(model(x, y), 6 / scale)) return hit;
+                continue;
+            }
             double dx = hit.bx() - hit.ax(), dy = hit.by() - hit.ay();
             double length = dx * dx + dy * dy;
             if (length < 1) continue;
@@ -2422,6 +2427,16 @@ final class SketchEditor extends BorderPane implements AutoCloseable {
         }
     }
 
+    private Vec dimensionPosition(Constraint c, SketchDimensions.Endpoints endpoints, boolean linear, Vec axis) {
+        var normal = linear && axis.length() > 1e-10 ? axis.unit().normal() : new Vec(0, 1);
+        if (normal.y() < -1e-10 || (Math.abs(normal.y()) <= 1e-10 && normal.x() > 0)) normal = normal.times(-1);
+        return draggedDimension != null
+                        && draggedDimension.constraint().id().equals(c.id())
+                        && dragLabelPosition != null
+                ? dragLabelPosition
+                : SketchConstraints.labelPosition(c).orElse(endpoints.midpoint().plus(normal.times(20 / scale)));
+    }
+
     private void drawDimension(Constraint c, SketchGeometry g) {
         var graphics = canvas.getGraphicsContext2D();
         var endpoints = SketchDimensions.endpoints(c, g);
@@ -2436,13 +2451,7 @@ final class SketchEditor extends BorderPane implements AutoCloseable {
             case DISTANCE_Y -> new Vec(0, 1);
             default -> b.minus(a);
         };
-        var normal = linear && axis.length() > 1e-10 ? axis.unit().normal() : new Vec(0, 1);
-        if (normal.y() < -1e-10 || (Math.abs(normal.y()) <= 1e-10 && normal.x() > 0)) normal = normal.times(-1);
-        var label = draggedDimension != null
-                        && draggedDimension.constraint().id().equals(c.id())
-                        && dragLabelPosition != null
-                ? dragLabelPosition
-                : SketchConstraints.labelPosition(c).orElse(endpoints.midpoint().plus(normal.times(20 / scale)));
+        var label = dimensionPosition(c, endpoints, linear, axis);
         double x = px(label), y = py(label);
         String text = dimensionLabel(c, g);
         double width = Math.max(40, text.length() * 8);
@@ -2450,7 +2459,17 @@ final class SketchEditor extends BorderPane implements AutoCloseable {
         graphics.setStroke(Color.web(dark ? "#bacbdd" : "#263746"));
         graphics.setLineWidth(1);
         graphics.setLineDashes();
-        if (linear) {
+        SketchDimensions.AngleArc arc = null;
+        if (c.type() == Type.ANGLE && c.refs().size() == 2) {
+            arc = SketchDimensions.angleArc(
+                    g.entity(c.refs().getFirst().entityId()),
+                    g.entity(c.refs().getLast().entityId()),
+                    label,
+                    24 / scale);
+        }
+        if (arc != null) {
+            drawAngleArc(graphics, arc);
+        } else if (linear) {
             if (axis.length() > 1e-10) {
                 var u = axis.unit();
                 var start = label.plus(u.times(a.minus(label).dot(u)));
@@ -2468,11 +2487,33 @@ final class SketchEditor extends BorderPane implements AutoCloseable {
         } else {
             graphics.strokeLine(px(a), py(a), x, y);
         }
-        var baseline = dimensionBaseline(lineBx - lineAx, lineBy - lineAy);
+        var baseline = arc == null ? dimensionBaseline(lineBx - lineAx, lineBy - lineAy) : new Vec(1, 0);
         paintDimensionLabel(c, text, x, y, width, baseline);
         if (!c.id().equals("dimension-preview")) {
-            dimensionHits.add(new DimensionHit(c, label, x, y, width, baseline, lineAx, lineAy, lineBx, lineBy));
+            dimensionHits.add(new DimensionHit(c, label, x, y, width, baseline, lineAx, lineAy, lineBx, lineBy, arc));
         }
+    }
+
+    private void drawAngleArc(GraphicsContext graphics, SketchDimensions.AngleArc arc) {
+        double radius = arc.radius() * scale;
+        var start = viewBasis.project(arc.start());
+        graphics.strokeArc(
+                px(arc.center()) - radius,
+                py(arc.center()) - radius,
+                2 * radius,
+                2 * radius,
+                Math.toDegrees(Math.atan2(start.y(), start.x())),
+                Math.toDegrees(arc.sweep()),
+                javafx.scene.shape.ArcType.OPEN);
+        double sign = Math.signum(arc.sweep());
+        angleArrow(arc, arc.start(), sign);
+        angleArrow(arc, arc.end(), -sign);
+    }
+
+    private void angleArrow(SketchDimensions.AngleArc arc, Vec direction, double sign) {
+        var tip = arc.center().plus(direction.times(arc.radius()));
+        var tangent = tip.plus(direction.normal().times(sign));
+        dimensionArrow(px(tip), py(tip), px(tangent), py(tangent));
     }
 
     private void paintDimensionLabel(Constraint c, String text, double x, double y, double width, Vec baseline) {

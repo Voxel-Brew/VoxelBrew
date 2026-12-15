@@ -37,6 +37,46 @@ class SketchSolverTest {
     }
 
     @Test
+    void circleDistanceRequiresConcentricRimsAndTracksTheirCommonCenter() {
+        var a = circle("a", 0, 0, 4);
+        var b = circle("b", 0, 0, 10);
+        var g = geometry(a, b);
+        var refs = List.of(a.ref(), b.ref());
+        var reference = SketchConstraints.referenceDimension(g, "gap", Type.DISTANCE, refs);
+        assertThat(SketchConstraints.measuredValue(g, reference)).isEqualTo(6);
+        var moved = g.replace(circle("a", 1, 2, 4));
+        assertThatThrownBy(() -> SketchConstraints.create(moved, "gap", Type.DISTANCE, refs, 6))
+                .isInstanceOf(IllegalArgumentException.class);
+        var gap = SketchConstraints.create(g, "gap", Type.DISTANCE, refs, 6);
+        var solved = solve(moved.add(gap));
+        assertThat(solved.entity("a")
+                        .point(Part.CENTER)
+                        .distance(solved.entity("b").point(Part.CENTER)))
+                .isLessThan(TOLERANCE);
+    }
+
+    @Test
+    void concentricGapDrivesBothFreeAndProjectedCirclePairs() {
+        var inner = circle("inner", 4, 5, 6);
+        var outer = circle("outer", 4, 5, 10);
+        var pair = solve(add(geometry(inner, outer), "gap", Type.DISTANCE, 6, outer.ref(), inner.ref()));
+        assertThat(pair.entity("outer").value(2) - pair.entity("inner").value(2))
+                .isCloseTo(6, within(1e-6));
+
+        for (double radius : List.of(3., 12.)) {
+            var projection = Sketches.entity("sketch-projection-source", Kind.CIRCLE, true, 4, 5, radius);
+            var g = add(geometry(inner, projection), "gap", Type.DISTANCE, 2, inner.ref(), projection.ref());
+            var solved = solve(g);
+            assertThat(solved.entity(projection.id())).isEqualTo(projection);
+            assertThat(solved.entity("inner").value(2)).isCloseTo(radius < 6 ? 5 : 10, within(1e-6));
+            var edited = solve(solved.withConstraints(
+                    List.of(SketchConstraints.drivingValue(solved.constraints().getFirst(), 4))));
+            assertThat(edited.entity(projection.id())).isEqualTo(projection);
+            assertThat(edited.entity("inner").value(2)).isCloseTo(radius < 6 ? 7 : 8, within(1e-6));
+        }
+    }
+
+    @Test
     void axisAlignmentChoosesTheCloserAxisAndKeepsItThroughSolves() {
         var a = line("a", 0, 0, -12, 4);
         var b = line("b", 20, 20, 24, 8);

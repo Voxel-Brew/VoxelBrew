@@ -720,7 +720,11 @@ public final class DocumentController implements AutoCloseable {
     }
 
     CompletableFuture<List<Feature.BodyRef>> extrusionTargets(
-            Feature.ProfileRef profile, double distance, ExtrusionStart start, BodyExtrusion.Operation operation) {
+            Feature.ProfileRef profile,
+            double distance,
+            ExtrusionStart start,
+            ExtrusionStart.Reference end,
+            BodyExtrusion.Operation operation) {
         var document = session.document();
         String id = "extrusion-probe-" + java.util.UUID.randomUUID();
         var temporary = new ModelSession(document);
@@ -729,7 +733,8 @@ public final class DocumentController implements AutoCloseable {
                         BodyExtrusion.Operation.NEW_BODY,
                         null,
                         List.of(),
-                        start)
+                        start,
+                        end)
                 .feature());
         var candidate = temporary.document();
         return CompletableFuture.supplyAsync(

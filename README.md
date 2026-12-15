@@ -42,7 +42,7 @@ For a CLI-only installation, extract the separate `VoxelBrewCLI` ZIP for your pl
 ### Features
 
 - **Parametric modeling:** create dimensioned sketches, extrude by distance or up to
-  a parallel plane or flat body face, and cut holes. Extrusions follow their
+  a plane or flat body face, including angled ones, and cut holes. Extrusions follow their
   reference planes and faces as you edit the model.
 - **Editable history:** revisit earlier modeling steps, roll back the timeline,
   and undo or redo changes.

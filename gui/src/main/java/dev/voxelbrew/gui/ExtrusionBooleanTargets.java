@@ -28,6 +28,7 @@ final class ExtrusionBooleanTargets {
             Feature.ProfileRef profile,
             double distance,
             ExtrusionStart start,
+            ExtrusionStart.Reference end,
             Operation operation,
             DocumentController.Body requiredTarget) {}
 
@@ -57,9 +58,10 @@ final class ExtrusionBooleanTargets {
             Feature.ProfileRef profile,
             double distance,
             ExtrusionStart start,
+            ExtrusionStart.Reference end,
             Operation operation,
             DocumentController.Body requiredTarget) {
-        var next = new Shape(profile, distance, start, operation, requiredTarget);
+        var next = new Shape(profile, distance, start, end, operation, requiredTarget);
         if (next.equals(shape)) {
             if (failure != null) throw failure;
             return request == null;
@@ -68,7 +70,7 @@ final class ExtrusionBooleanTargets {
         invalidate();
         shape = next;
         target.setPromptText(translations.translate("gui.rebuilding"));
-        var pending = controller.extrusionTargets(profile, distance, start, operation);
+        var pending = controller.extrusionTargets(profile, distance, start, end, operation);
         request = pending;
         pending.whenComplete((matches, error) -> Platform.runLater(() -> complete(pending, matches, error)));
         return false;

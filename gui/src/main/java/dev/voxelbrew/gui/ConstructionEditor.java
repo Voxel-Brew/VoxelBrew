@@ -13,6 +13,7 @@ import dev.voxelbrew.api.model.parameters.ParameterUnit;
 import dev.voxelbrew.engine.construction.ConstructionEvaluator;
 import dev.voxelbrew.engine.model.ModelSession;
 import dev.voxelbrew.engine.parameters.FeatureDimensions;
+import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -41,6 +42,8 @@ final class ConstructionEditor extends VBox {
     private final String id;
 
     private final Tool tool;
+
+    private final boolean percentage;
 
     private final Runnable finished;
 
@@ -77,6 +80,13 @@ final class ConstructionEditor extends VBox {
         };
     }
 
+    static boolean usesPercentage(Tool tool) {
+        return switch (tool) {
+            case TANGENT_PLANE, PLANE_ALONG_PATH, POINT_ALONG_PATH -> true;
+            default -> false;
+        };
+    }
+
     static String inputLabel(Input input, DocumentController controller, TranslationService translations) {
         if (input.selection() == Selection.ORIGIN_PLANE) return new String[] {"YZ", "XZ", "XY"}[input.index()];
         if (input.selection() == Selection.ORIGIN_AXIS) return "XYZ".substring(input.index(), input.index() + 1);
@@ -92,6 +102,19 @@ final class ConstructionEditor extends VBox {
                 : name + " " + (input.index() + 1) + " · " + input.source() + "/" + input.output();
     }
 
+    private static String formulaBody(String expression) {
+        return Expressions.isFormula(expression) ? expression.stripLeading().substring(1) : expression;
+    }
+
+    /** The model stores fractions, including expressions authored before the percentage field. */
+    private static String showPercentage(String fraction) {
+        if (fraction.isEmpty()) return "";
+        if (fraction.startsWith("=(") && fraction.endsWith(")/100")) {
+            return "=" + fraction.substring(2, fraction.length() - 5);
+        }
+        return "=(" + formulaBody(fraction) + ")*100";
+    }
+
     ConstructionEditor(
             Tool tool,
             ConstructionFeature original,
@@ -102,6 +125,7 @@ final class ConstructionEditor extends VBox {
             Runnable finished) {
         super(8);
         this.tool = tool;
+        percentage = usesPercentage(tool);
         this.original = original;
         this.controller = controller;
         this.viewport = viewport;
@@ -118,10 +142,8 @@ final class ConstructionEditor extends VBox {
         var choices = inputChoices();
         addInputSelectors(choices);
         String key = valueKey(tool);
-        var unit = FeatureDimensions.constructionValueUnit(tool);
-        value = formulaField("value", original == null ? 0 : original.value(), unit);
+        value = valueField();
         if (key != null) {
-            if (unit == ParameterUnit.NUMBER) value.bounds(0, true, 1, true);
             getChildren().add(InspectorDetails.field(new Label(translations.translate(key)), value));
             value.textProperty().addListener((o, before, after) -> updatePreview());
         }
@@ -220,11 +242,40 @@ final class ConstructionEditor extends VBox {
         return input;
     }
 
+    private FormulaField valueField() {
+        double initial = original == null ? 0 : original.value();
+        if (percentage) {
+            var parameters = snapshot.document().parameters();
+            var input = FormulaField.number(
+                            BigDecimal.valueOf(initial)
+                                    .movePointRight(2)
+                                    .stripTrailingZeros()
+                                    .toPlainString(),
+                            () -> parameters,
+                            ParameterUnit.NUMBER,
+                            translations)
+                    .displayUnit("%")
+                    .bounds(0, true, 100, true);
+            input.setId("construction-value");
+            var binding = showPercentage(parameters.binding(new ParameterSet.Target(id, "value")));
+            if (!binding.isEmpty()) input.setExpression(binding);
+            return input;
+        }
+        var input = formulaField("value", initial, FeatureDimensions.constructionValueUnit(tool));
+        if (tool == Tool.ANGLED_PLANE) input.bounds(-180, true, 180, true);
+        return input;
+    }
+
     private ParameterSet bind(ParameterSet parameters, String field, FormulaField input) {
         var target = new ParameterSet.Target(id, field);
         var expression = input == null ? "" : input.expression().strip();
         if (Expressions.isNumber(expression)) expression = "";
-        return parameters.binding(target).equals(expression) ? parameters : parameters.bind(target, expression);
+        var previous = parameters.binding(target);
+        if (percentage && input == value && !expression.isEmpty()) {
+            if (showPercentage(previous).equals(expression)) return parameters;
+            expression = "=(" + formulaBody(expression) + ")/100";
+        }
+        return previous.equals(expression) ? parameters : parameters.bind(target, expression);
     }
 
     private Draft definition() {
@@ -258,6 +309,7 @@ final class ConstructionEditor extends VBox {
             inputs.add(input);
         }
         double numericValue = valueKey(tool) == null ? (original == null ? 0 : original.value()) : value.value();
+        if (percentage) numericValue /= 100;
         if (valueKey(tool) != null) parameters = bind(parameters, "value", value);
         return new Draft(new ConstructionFeature(id, tool, inputs, numericValue, alternate.isSelected()), parameters);
     }

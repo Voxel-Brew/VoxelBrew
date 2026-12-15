@@ -367,6 +367,22 @@
 .view-cube-menu-icon {
   -fx-stroke-width: 2.6;
 }
+.viewport-pane-controls {
+  -fx-padding: 3;
+  -fx-background-radius: 10;
+  -fx-border-radius: 10;
+}
+.light .viewport-pane-controls {
+  -fx-background-color: rgba(255, 255, 255, 0.88);
+  -fx-border-color: #e0e4eb;
+}
+.dark .viewport-pane-controls {
+  -fx-background-color: rgba(43, 45, 50, 0.94);
+  -fx-border-color: #424853;
+}
+.viewport-pane-control:selected {
+  -fx-background-color: -fx-selection-bar;
+}
 .side-panel {
   -fx-padding: 12 10;
   -fx-background-color: -fx-control-inner-background;

@@ -265,30 +265,53 @@ class WorkbenchUiTest {
     }
 
     @Test
-    void designerModelPaneCanCollapseAndReopen() throws Exception {
+    void designerSidePanesResizeMinimizeAndReopen() throws Exception {
         ready();
         fx(() -> {
             var design = (javafx.scene.layout.BorderPane) node("#design-workspace");
             var split = (SplitPane) design.getCenter();
             var model = (javafx.scene.layout.Region) split.getItems().getFirst();
-            double initialPosition = split.getDividerPositions()[0];
-            double initialWidth = model.getWidth();
-            assertThat(initialWidth).isGreaterThanOrEqualTo(model.prefWidth(-1));
+            var properties = (javafx.scene.layout.Region) split.getItems().getLast();
+            var modelToggle = (ToggleButton) node("#toggle-model-pane");
+            var propertiesToggle = (ToggleButton) node("#toggle-properties-pane");
+            for (var toggle : List.of(modelToggle, propertiesToggle)) {
+                assertThat(toggle.getParent().getParent()).isSameAs(workbench.viewport());
+                assertThat(toggle.getGraphic()).isNotNull();
+                assertThat(toggle.getTooltip().getText()).contains(toggle.getAccessibleText(), "Show or minimize");
+            }
+            var initialPositions = split.getDividerPositions();
+            double modelWidth = model.getWidth();
+            double propertiesWidth = properties.getWidth();
+            assertThat(modelWidth).isGreaterThanOrEqualTo(model.prefWidth(-1));
+            assertThat(propertiesWidth).isGreaterThanOrEqualTo(238);
 
-            split.setDividerPosition(0, 0.08);
+            split.setDividerPositions(0, 1);
             split.layout();
-            assertThat(model.getWidth()).isBetween(1.0, initialWidth);
+            assertThat(model.getWidth()).isPositive().isLessThan(modelWidth);
+            assertThat(properties.getWidth()).isPositive().isLessThan(propertiesWidth);
+            split.setDividerPositions(initialPositions);
+            split.layout();
+
+            modelToggle.fire();
+            split.layout();
+            assertThat(model.isVisible()).isFalse();
+            assertThat(model.getWidth()).isZero();
+            assertThat(properties.getWidth()).isCloseTo(propertiesWidth, within(1.0));
+            propertiesToggle.fire();
+            split.layout();
+            assertThat(properties.isVisible()).isFalse();
+            assertThat(properties.getWidth()).isZero();
             Screenshot.save(
                     stage.getScene(),
-                    Path.of(System.getProperty("voxelbrew.ui.artifacts"), "designer-narrow-model-pane.png"));
+                    Path.of(System.getProperty("voxelbrew.ui.artifacts"), "designer-side-panes-minimized.png"));
 
-            split.setDividerPosition(0, 0);
+            modelToggle.fire();
+            propertiesToggle.fire();
             split.layout();
-            assertThat(model.getWidth()).isZero();
-
-            split.setDividerPosition(0, initialPosition);
-            split.layout();
-            assertThat(model.getWidth()).isCloseTo(initialWidth, within(1.0));
+            assertThat(model.isVisible()).isTrue();
+            assertThat(properties.isVisible()).isTrue();
+            assertThat(model.getWidth()).isCloseTo(modelWidth, within(1.0));
+            assertThat(properties.getWidth()).isCloseTo(propertiesWidth, within(1.0));
             return null;
         });
     }

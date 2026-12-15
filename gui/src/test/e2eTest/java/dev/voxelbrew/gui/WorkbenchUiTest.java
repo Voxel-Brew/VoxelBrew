@@ -1766,8 +1766,10 @@ class WorkbenchUiTest {
         fx(() -> {
             var pattern = (ComboBox<?>) node("#print-infill-pattern");
             assertThat(pattern.getValue()).isEqualTo(SliceProcessOptions.InfillPattern.DEFAULT);
-            pattern.getSelectionModel().select(SliceProcessOptions.InfillPattern.GYROID.ordinal());
+            assertThat(pattern.getItems()).isEqualTo(SliceProcessOptions.InfillPattern.availableFor("prusa-slicer"));
+            pattern.getSelectionModel().select(pattern.getItems().indexOf(SliceProcessOptions.InfillPattern.HONEYCOMB));
             assertThat(pattern.getButtonCell().getGraphic()).isNotNull();
+            pattern.setVisibleRowCount(pattern.getItems().size());
             pattern.show();
             return null;
         });
@@ -1809,7 +1811,7 @@ class WorkbenchUiTest {
             return null;
         });
         assertThat(SliceProcessOptions.read(document().printSetup()))
-                .isEqualTo(new SliceProcessOptions(SliceProcessOptions.InfillPattern.GYROID, 6, 0));
+                .isEqualTo(new SliceProcessOptions(SliceProcessOptions.InfillPattern.HONEYCOMB, 6, 0));
         assertThat(document().printSetup().workspaceSettings()).containsEntry("print-top-layers", "=2+4");
     }
 

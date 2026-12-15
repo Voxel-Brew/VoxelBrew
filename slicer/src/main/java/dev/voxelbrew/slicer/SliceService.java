@@ -125,8 +125,12 @@ public class SliceService {
         }
         var setup = model.setup();
         var target = setup.workspaceSettings().get(PrintTarget.PRINTER_ID);
-        var settings =
-                SliceProcessOptions.read(setup).applyTo(PrinterProfileGcode.projectSettings(setup.workspaceSettings()));
+        var options = SliceProcessOptions.read(setup);
+        if (!options.pattern().supports(id)) {
+            throw new SlicerException.UnsupportedInput(
+                    "Infill pattern " + options.pattern() + " is unavailable in " + id);
+        }
+        var settings = options.applyTo(PrinterProfileGcode.projectSettings(setup.workspaceSettings()));
         settings.putAll(filaments.metadata());
         var input = new ManufacturingModel(
                 model.documentId(),

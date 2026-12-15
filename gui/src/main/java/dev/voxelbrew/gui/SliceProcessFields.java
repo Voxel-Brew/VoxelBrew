@@ -15,6 +15,7 @@ final class SliceProcessFields extends VBox {
     private final ComboBox<InfillPattern> pattern = new ComboBox<>();
     private final FormulaField top;
     private final FormulaField bottom;
+    private final TranslationService translations;
 
     private static FormulaField layerCount(
             String id, Supplier<ParameterSet> parameters, TranslationService translations) {
@@ -39,12 +40,10 @@ final class SliceProcessFields extends VBox {
     SliceProcessFields(
             TranslationService translations, Supplier<ParameterSet> parameters, Runnable save, Runnable invalidate) {
         super(7);
+        this.translations = translations;
         setId("print-process-options");
         pattern.setId("print-infill-pattern");
-        pattern.getItems().setAll(InfillPattern.values());
         pattern.setMaxWidth(Double.MAX_VALUE);
-        pattern.setCellFactory(list -> new InfillPatternCell(translations));
-        pattern.setButtonCell(new InfillPatternCell(translations));
         pattern.setValue(InfillPattern.DEFAULT);
         pattern.setOnAction(event -> save.run());
         pattern.valueProperty().addListener((o, before, after) -> invalidate.run());
@@ -74,8 +73,15 @@ final class SliceProcessFields extends VBox {
         }
     }
 
-    void load(SliceProcessOptions options) {
-        pattern.setValue(options.pattern());
+    void load(String backendId, SliceProcessOptions options) {
+        var choices = InfillPattern.availableFor(backendId);
+        if (!pattern.getItems().equals(choices)) {
+            boolean prusa = "prusa-slicer".equals(backendId);
+            pattern.setCellFactory(list -> new InfillPatternCell(translations, prusa));
+            pattern.setButtonCell(new InfillPatternCell(translations, prusa));
+            pattern.getItems().setAll(choices);
+        }
+        pattern.setValue(options.forBackend(backendId).pattern());
         top.setExpression(options.topLayers() == null ? "" : options.topLayers().toString());
         bottom.setExpression(
                 options.bottomLayers() == null ? "" : options.bottomLayers().toString());

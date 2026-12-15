@@ -103,6 +103,46 @@ class SlicerSettingsIoTest {
     }
 
     @Test
+    void prusaUsesAllItsSparseInfillIdsAndResolvesFullDensityPatterns() throws Exception {
+        var defaults = PrintSetup.empty();
+        var profile = PrintProfile.resolve(defaults);
+        var patterns = SliceProcessOptions.InfillPattern.availableFor(defaults.backendId());
+        assertThat(patterns.stream().map(SliceProcessOptions.InfillPattern::prusaId))
+                .containsExactly(
+                        "",
+                        "rectilinear",
+                        "alignedrectilinear",
+                        "grid",
+                        "triangles",
+                        "stars",
+                        "cubic",
+                        "line",
+                        "concentric",
+                        "honeycomb",
+                        "3dhoneycomb",
+                        "gyroid",
+                        "hilbertcurve",
+                        "archimedeanchords",
+                        "octagramspiral",
+                        "adaptivecubic",
+                        "supportcubic",
+                        "lightning");
+        for (var pattern : patterns) {
+            if (pattern == SliceProcessOptions.InfillPattern.DEFAULT) continue;
+            var options = new SliceProcessOptions(pattern, null, null);
+            var setup = defaults.withWorkspaceSettings(options.applyTo(defaults.workspaceSettings()));
+            var model = new ManufacturingModel("settings", "revision", setup, profile, Map.of());
+            assertThat(PrusaConfiguration.settings(model)).containsEntry("fill_pattern", pattern.prusaId());
+        }
+        assertThat(new SliceProcessOptions(SliceProcessOptions.InfillPattern.HONEYCOMB, 6, 0).patternAtDensity(100))
+                .isEqualTo(SliceProcessOptions.InfillPattern.LINES);
+        assertThat(new SliceProcessOptions(SliceProcessOptions.InfillPattern.HILBERT_CURVE, 6, 0).patternAtDensity(100))
+                .isEqualTo(SliceProcessOptions.InfillPattern.HILBERT_CURVE);
+        assertThat(SliceProcessOptions.InfillPattern.availableFor("cura"))
+                .doesNotContain(SliceProcessOptions.InfillPattern.HONEYCOMB);
+    }
+
+    @Test
     void directThreeMfFileWriterKeepsManufacturingMetadata() throws Exception {
         var setup = setup();
         var mesh = MeshGeometry.box(

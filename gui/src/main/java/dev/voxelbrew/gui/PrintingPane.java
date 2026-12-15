@@ -1026,7 +1026,7 @@ final class PrintingPane extends BorderPane implements AutoCloseable {
         materials.setValue(setup().materialId());
         backends.setValue(selectedSlicer());
         var p = setup().process();
-        sliceProcessFields.load(SliceProcessOptions.read(setup()));
+        sliceProcessFields.load(setup().backendId(), SliceProcessOptions.read(setup()));
         String[] names = {"layer-height", "walls", "infill", "threshold", "gap", "interfaces", "brim", "raft"};
         double[] values = {
             p.layerHeight(),
@@ -1985,7 +1985,8 @@ final class PrintingPane extends BorderPane implements AutoCloseable {
                         Objects.requireNonNull(materials.getValue(), translations.translate("gui.choose_a_material")),
                         process);
         if (backend != null) next = backend.select(next);
-        next = next.withWorkspaceSettings(sliceProcessFields.options().applyTo(next.workspaceSettings()));
+        next = next.withWorkspaceSettings(
+                sliceProcessFields.options().forBackend(next.backendId()).applyTo(next.workspaceSettings()));
         if (!next.equals(setup())) commit(next);
     }
 

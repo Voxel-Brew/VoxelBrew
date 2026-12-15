@@ -2135,11 +2135,10 @@ public final class Workbench extends BorderPane implements AutoCloseable {
         }
         form.getChildren().add(origins);
         controller.build().construction().forEach((id, datum) -> {
-            if (datum instanceof dev.voxelbrew.api.model.construction.ConstructionGeometry.Plane plane) {
+            if (datum instanceof dev.voxelbrew.api.model.construction.ConstructionGeometry.Plane) {
                 var choose = new Button(controller.snapshot().document().featureName(id, featureBaseName(id)));
                 choose.setId("choose-construction-" + id);
-                choose.setOnAction(
-                        event -> choosePlane(new Feature.Plane("support-" + id, 0, plane.frame(), null, id)));
+                choose.setOnAction(event -> chooseConstructionPlane(id));
                 form.getChildren().add(choose);
             }
         });
@@ -2164,6 +2163,13 @@ public final class Workbench extends BorderPane implements AutoCloseable {
                 && !controller.ioBusy()
                 && current.revision() == planeSnapshot.revision()
                 && current.document().id().equals(planeSnapshot.document().id());
+    }
+
+    private void chooseConstructionPlane(String id) {
+        if (controller.build().construction().get(id)
+                instanceof dev.voxelbrew.api.model.construction.ConstructionGeometry.Plane plane) {
+            choosePlane(new Feature.Plane("support-" + id, 0, plane.frame(), null, id));
+        }
     }
 
     private void chooseBodyPlane(String id, int face) {
@@ -4223,10 +4229,9 @@ public final class Workbench extends BorderPane implements AutoCloseable {
         if (lastBuild != controller.build()) {
             viewport.showBodies(controller.build().bodies());
             viewport.showConstruction(controller.build().construction(), id -> {
-                if (constructionEditor != null) constructionEditor.pickDatum(id);
-                else {
-                    selectFeature(id);
-                }
+                if (tool == Tool.PLANE) chooseConstructionPlane(id);
+                else if (constructionEditor != null) constructionEditor.pickDatum(id);
+                else selectFeature(id);
             });
             if (fitNext && !controller.build().bodies().isEmpty()) {
                 viewport.fit(meshes());

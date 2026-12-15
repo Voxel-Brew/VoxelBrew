@@ -5,6 +5,8 @@ import dev.voxelbrew.api.model.parameters.ParameterSet;
 import dev.voxelbrew.api.model.parameters.ParameterUnit;
 import dev.voxelbrew.engine.printing.SliceProcessOptions;
 import dev.voxelbrew.engine.printing.SliceProcessOptions.InfillPattern;
+import java.text.Collator;
+import java.util.Comparator;
 import java.util.List;
 import java.util.function.Supplier;
 import javafx.scene.control.ComboBox;
@@ -74,9 +76,13 @@ final class SliceProcessFields extends VBox {
     }
 
     void load(String backendId, SliceProcessOptions options) {
-        var choices = InfillPattern.availableFor(backendId);
+        boolean prusa = "prusa-slicer".equals(backendId);
+        var collator = Collator.getInstance(translations.currentLocale());
+        var order = Comparator.comparingInt((InfillPattern choice) -> choice == InfillPattern.DEFAULT ? 0 : 1)
+                .thenComparing(choice -> InfillPatternCell.displayName(translations, prusa, choice), collator);
+        var choices =
+                InfillPattern.availableFor(backendId).stream().sorted(order).toList();
         if (!pattern.getItems().equals(choices)) {
-            boolean prusa = "prusa-slicer".equals(backendId);
             pattern.setCellFactory(list -> new InfillPatternCell(translations, prusa));
             pattern.setButtonCell(new InfillPatternCell(translations, prusa));
             pattern.getItems().setAll(choices);

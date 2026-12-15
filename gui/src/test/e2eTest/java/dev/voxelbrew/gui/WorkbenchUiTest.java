@@ -1766,7 +1766,6 @@ class WorkbenchUiTest {
         fx(() -> {
             var pattern = (ComboBox<?>) node("#print-infill-pattern");
             assertThat(pattern.getValue()).isEqualTo(SliceProcessOptions.InfillPattern.DEFAULT);
-            assertThat(pattern.getItems()).isEqualTo(SliceProcessOptions.InfillPattern.availableFor("prusa-slicer"));
             pattern.getSelectionModel().select(pattern.getItems().indexOf(SliceProcessOptions.InfillPattern.HONEYCOMB));
             assertThat(pattern.getButtonCell().getGraphic()).isNotNull();
             pattern.setVisibleRowCount(pattern.getItems().size());
@@ -1782,13 +1781,32 @@ class WorkbenchUiTest {
             var options = skin.getPopupContent().lookupAll(".list-cell").stream()
                     .map(row -> (ListCell<?>) row)
                     .filter(cell -> !cell.isEmpty())
+                    .sorted(Comparator.comparingInt(ListCell::getIndex))
                     .toList();
             assertThat(options)
-                    .hasSize(SliceProcessOptions.InfillPattern.values().length)
-                    .allSatisfy(cell -> {
-                        assertThat(cell.getText()).isNotBlank();
-                        assertThat(cell.getGraphic()).isNotNull();
-                    });
+                    .extracting(ListCell::getText)
+                    .containsExactly(
+                            "Slicer default",
+                            "3D Honeycomb",
+                            "Adaptive Cubic",
+                            "Aligned Rectilinear",
+                            "Archimedean Chords",
+                            "Concentric",
+                            "Cubic",
+                            "Grid",
+                            "Gyroid",
+                            "Hilbert Curve",
+                            "Honeycomb",
+                            "Lightning",
+                            "Line",
+                            "Octagram Spiral",
+                            "Rectilinear",
+                            "Stars",
+                            "Support Cubic",
+                            "Triangles");
+            assertThat(options).allSatisfy(cell -> {
+                assertThat(cell.getGraphic()).isNotNull();
+            });
             Screenshot.save(popup, Path.of(System.getProperty("voxelbrew.ui.artifacts"), "slicer-infill-patterns.png"));
             pattern.hide();
             return null;

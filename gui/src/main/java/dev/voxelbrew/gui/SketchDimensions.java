@@ -106,6 +106,9 @@ final class SketchDimensions {
     }
 
     private static Measurement measureCurves(Entity a, Entity b) {
+        if (a.kind() == Kind.CIRCLE && b.kind() == Kind.CIRCLE) {
+            return new Measurement(Type.DISTANCE, SketchConstraints.concentricGap(a, b));
+        }
         var circle = a.kind() == Kind.CIRCLE ? a : b;
         var line = circle == a ? b : a;
         if (circle.kind() == Kind.CIRCLE && line.kind() == Kind.LINE) {
@@ -164,6 +167,12 @@ final class SketchDimensions {
 
     static Endpoints endpoints(Constraint c, SketchGeometry g) {
         if (c.type() == Type.DISTANCE) {
+            if (c.refs().stream().allMatch(r -> r.part() == Part.OBJECT)) {
+                return curveDistanceEndpoints(
+                        c,
+                        g.entity(c.refs().getFirst().entityId()),
+                        g.entity(c.refs().getLast().entityId()));
+            }
             var pointLine = SketchConstraints.pointLineDistance(g, c.refs());
             if (pointLine.isPresent()) {
                 var measurement = pointLine.get();
@@ -194,15 +203,25 @@ final class SketchDimensions {
             b = a.plus(new Vec(entity.value(2), 0));
             if (c.type() == Type.DIAMETER) a = a.minus(new Vec(entity.value(2), 0));
         }
-        if (c.type() == Type.DISTANCE && c.refs().stream().allMatch(r -> r.part() == Part.OBJECT)) {
-            var other = g.entity(c.refs().getLast().entityId());
-            var line = entity.kind() == Kind.LINE ? entity : other;
-            var target = line == entity ? other : entity;
-            var direction = line.at(1).minus(line.at(0)).unit();
-            if (target.kind() == Kind.CIRCLE) b = target.point(Part.CENTER);
-            a = line.at(0).plus(direction.times(b.minus(line.at(0)).dot(direction)));
-            if (target.kind() == Kind.CIRCLE) b = b.plus(a.minus(b).unit().times(target.value(2)));
+        return new Endpoints(a, b);
+    }
+
+    private static Endpoints curveDistanceEndpoints(Constraint c, Entity entity, Entity other) {
+        if (entity.kind() == Kind.CIRCLE && other.kind() == Kind.CIRCLE) {
+            var center = entity.point(Part.CENTER);
+            var radial = SketchConstraints.labelPosition(c)
+                    .map(label -> label.minus(center))
+                    .filter(offset -> offset.length() > TOLERANCE)
+                    .map(Vec::unit)
+                    .orElse(new Vec(1, 0));
+            return new Endpoints(center.plus(radial.times(entity.value(2))), center.plus(radial.times(other.value(2))));
         }
+        var line = entity.kind() == Kind.LINE ? entity : other;
+        var target = line == entity ? other : entity;
+        var direction = line.at(1).minus(line.at(0)).unit();
+        var b = target.kind() == Kind.CIRCLE ? target.point(Part.CENTER) : target.at(0.5);
+        var a = line.at(0).plus(direction.times(b.minus(line.at(0)).dot(direction)));
+        if (target.kind() == Kind.CIRCLE) b = b.plus(a.minus(b).unit().times(target.value(2)));
         return new Endpoints(a, b);
     }
 

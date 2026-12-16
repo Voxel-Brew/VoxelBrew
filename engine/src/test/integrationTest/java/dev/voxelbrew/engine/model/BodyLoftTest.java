@@ -13,6 +13,7 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class BodyLoftTest {
     private static BodyLoft.SketchSection addSection(ModelSession session, String id, double z, Feature.Profile body) {
@@ -110,5 +111,49 @@ class BodyLoftTest {
         var section = new BodyLoft.SketchSection(new Feature.ProfileRef("sketch", "profile"));
         assertThatThrownBy(() -> new BodyLoft(List.of(section, section), BodyLoft.Operation.NEW_BODY, List.of(), false))
                 .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void insertingLoftOrCutRewiresTheSecondTargetWithoutChangingOutputSlots(boolean insertLoft) throws Exception {
+        var session = new ModelSession(CadDocument.empty());
+        var leftStock = addSection(session, "left-stock", 0, new Feature.Rectangle(0, 0, 10, 10));
+        var rightStock = addSection(session, "right-stock", 0, new Feature.Rectangle(10, 0, 10, 10));
+        session.add(new Feature.Extrude("left", leftStock.profile(), 10));
+        session.add(new Feature.Extrude("right", rightStock.profile(), 10));
+        var left = new Feature.BodyRef("left", "body");
+        var right = new Feature.BodyRef("right", "body");
+        var lower = addSection(session, "lower", 3, new Feature.Rectangle(6, 3, 8, 4));
+        var upper = addSection(session, "upper", 7, new Feature.Rectangle(6, 3, 8, 4));
+        var drill = addSection(session, "drill", 0, new Feature.Circle(18, 5, 2));
+        var sections = List.<BodyLoft.Section>of(lower, upper);
+        var loft = new BodyLoft(sections, BodyLoft.Operation.CUT, List.of(left, right), true).feature("loft");
+        var cut = new Feature.ThroughCut("cut", drill.profile(), right);
+        int insertion = session.document().cursor();
+        session.add(insertLoft ? cut : loft);
+        session.setCursor(insertion);
+        session.add(insertLoft ? loft : cut);
+        session.setCursor(session.document().features().size());
+
+        var reopened = DocumentCodec.decode(DocumentCodec.encode(session.document()));
+        var firstLoftOutput = new Feature.BodyRef("loft", CutTargets.output(0));
+        var secondLoftOutput = new Feature.BodyRef("loft", CutTargets.output(1));
+        var cutOutput = new Feature.BodyRef("cut", CutTargets.output(0));
+        if (insertLoft) {
+            assertThat(CutTargets.throughTargets(reopened.features().getLast()).bodies())
+                    .containsExactly(secondLoftOutput);
+        } else {
+            var laterLoft = BodyLoft.from(reopened.features().getLast());
+            assertThat(laterLoft.targets()).containsExactly(left, cutOutput);
+            assertThat(laterLoft.sections()).containsExactlyElementsOf(sections);
+        }
+        try (var result = Evaluator.evaluate(reopened)) {
+            assertThat(result.valid()).as(result.diagnostics().toString()).isTrue();
+            assertThat(result.bodies())
+                    .extracting(Evaluation.Body::output)
+                    .containsExactly(firstLoftOutput, insertLoft ? cutOutput : secondLoftOutput);
+            assertThat(result.bodies().getFirst().solid().volume()).isCloseTo(936, offset(1e-4));
+            assertThat(result.bodies().getLast().solid().volume()).isCloseTo(936 - 10 * Math.PI, offset(1e-4));
+        }
     }
 }

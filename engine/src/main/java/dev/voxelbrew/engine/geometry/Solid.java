@@ -197,19 +197,19 @@ public final class Solid implements AutoCloseable {
         return contains(value(x, MILLIMETRE), value(y, MILLIMETRE), value(z, MILLIMETRE));
     }
 
-    public Solid intersect(Solid tool) {
-        long input = handles(List.of(tool))[0];
-        synchronized (lock) {
-            requireOpen();
-            return new Solid(NativeKernel.intersect(token, input));
-        }
-    }
-
     public Solid combine(java.util.List<Solid> tools, boolean subtract) {
         long[] handles = handles(tools);
         synchronized (lock) {
             requireOpen();
             return new Solid(NativeKernel.combine(token, handles, subtract));
+        }
+    }
+
+    public Solid intersect(java.util.List<Solid> tools) {
+        long[] handles = handles(tools);
+        synchronized (lock) {
+            requireOpen();
+            return new Solid(NativeKernel.intersect(token, handles));
         }
     }
 

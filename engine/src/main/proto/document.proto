@@ -274,6 +274,19 @@ message BodyJoin {
   bool keep_originals = 2;
 }
 
+message BodyLoft {
+  message Section {
+    oneof source {
+      ProfileRef profile = 1;
+      FaceSupport face = 2;
+    }
+  }
+  repeated Section sections = 1;
+  string operation = 2;
+  repeated BodyRef targets = 3;
+  bool merge_edges = 4;
+}
+
 message BodyPattern {
   BodyRef source = 1;
   string kind = 2;

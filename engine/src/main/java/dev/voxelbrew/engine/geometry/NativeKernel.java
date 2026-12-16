@@ -77,6 +77,18 @@ final class NativeKernel {
     static native long profilePrism(
             int[] types, int[] loops, int[] sizes, double[] parameters, double z, double distance);
 
+    static native long loft(
+            int[][] types,
+            int[][] loops,
+            int[][] sizes,
+            double[][] parameters,
+            double[][] placements,
+            long[] bodies,
+            int[] faceIndices,
+            boolean mergeEdges);
+
+    static native long intersect(long body, long tool);
+
     static native long cutThroughProfile(long body, int[] types, int[] loops, int[] sizes, double[] parameters);
 
     static native long cutThroughCircle(long body, double x, double y, double diameter);

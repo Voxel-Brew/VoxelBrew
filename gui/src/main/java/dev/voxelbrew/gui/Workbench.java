@@ -193,6 +193,7 @@ public final class Workbench extends BorderPane implements AutoCloseable {
     private String modificationBody;
 
     private BodyJoinEditor joinEditor;
+    private java.util.function.BiConsumer<String, Integer> loftPick;
 
     private Label modificationSelection;
 
@@ -1374,7 +1375,7 @@ public final class Workbench extends BorderPane implements AutoCloseable {
             return translations.translate("construction." + construction.tool().name());
         }
         if (feature instanceof Feature.Custom custom) {
-            return translations.translate("feature.custom", custom.type());
+            return customFeatureName(custom);
         }
         if (feature instanceof Feature.EdgeFinish finish) {
             return translations.translate(
@@ -1390,6 +1391,11 @@ public final class Workbench extends BorderPane implements AutoCloseable {
             return translations.translate(s.profile() instanceof Feature.Constrained ? "gui.sketch" : "gui.rectangle");
         }
         return translations.translate(feature instanceof Feature.SplitBody ? "gui.split" : "action.cut");
+    }
+
+    private String customFeatureName(Feature.Custom custom) {
+        if (BodyLoft.matches(custom)) return translations.translate("loft.name");
+        return translations.translate("feature.custom", custom.type());
     }
 
     private void rebuildTree(CadDocument document) {
@@ -1676,6 +1682,11 @@ public final class Workbench extends BorderPane implements AutoCloseable {
     }
 
     private void inspectPlugin(Feature.Custom custom) {
+        if (BodyLoft.matches(custom)) {
+            form.getChildren()
+                    .add(button(translations.translate("inspector.editInputs"), "loft-edit", () -> editLoft(custom)));
+            return;
+        }
         var metadata = new Label(custom.providerId() + "/" + custom.type() + " · payload v" + custom.payloadVersion());
         metadata.setWrapText(true);
         form.getChildren().add(metadata);
@@ -3224,6 +3235,131 @@ public final class Workbench extends BorderPane implements AutoCloseable {
         });
     }
 
+    private void editLoft(Feature existing) {
+        if (controller.ioBusy() || controller.rebuilding()) return;
+        if (existing == null) cancelTool();
+        var document = controller.snapshot().document();
+        var earlier = new ArrayList<Feature>();
+        for (var feature : document.features().subList(0, document.cursor())) {
+            if (existing != null && feature.id().equals(existing.id())) break;
+            earlier.add(feature);
+        }
+        if (existing != null && earlier.size() == document.cursor()) return;
+        var sections = new LinkedHashMap<BodyLoft.Section, String>();
+        var viewportSections = new LinkedHashMap<String, Map<Integer, BodyLoft.Section>>();
+        addLoftSketchSections(earlier, sections, viewportSections);
+        var bodies = existing == null ? new LinkedHashMap<Feature.BodyRef, String>() : historicalBodies(earlier);
+        addLoftFaceSections(existing == null, bodies, sections, viewportSections);
+        var initial = existing == null ? null : BodyLoft.from(existing);
+        var initialSections = loftInitialSections(initial, sections, bodies, viewportSections);
+        var editor = new LoftEditor(sections, bodies, initialSections, initial, translations);
+        var id = existing == null ? "loft-" + document.uuidGenerator().next() : existing.id();
+        var preview = button(
+                translations.translate("construction.preview"),
+                "loft-preview",
+                () -> controller.previewFeature(editor.definition().feature(id), existing != null));
+        form.getChildren().setAll(editor, preview);
+        var apply = operationPanel(translations.translate("loft.name"), "loft-apply", () -> {
+            var feature = editor.definition().feature(id);
+            if (existing == null) controller.add(feature);
+            else controller.replaceFeature(feature);
+            selectedFeature = id;
+            selectedBody = null;
+        });
+        loftPick = (source, face) -> editor.addSection(
+                viewportSections.getOrDefault(source, Map.of()).get(face));
+        editor.onChange(() -> {
+            controller.cancelPreview();
+            apply.setDisable(!editor.canApply());
+            preview.setDisable(!editor.canApply());
+        });
+    }
+
+    private void addLoftSketchSections(
+            List<Feature> earlier,
+            Map<BodyLoft.Section, String> sections,
+            Map<String, Map<Integer, BodyLoft.Section>> viewportSections) {
+        var resolved = controller.build().features().stream()
+                .collect(java.util.stream.Collectors.toMap(Feature::id, feature -> feature));
+        for (var feature : earlier) {
+            if (!(resolved.getOrDefault(feature.id(), feature) instanceof Feature.Sketch sketch)) continue;
+            String name = sketchReferenceName(sketch.id());
+            if (sketch.profile() instanceof Feature.Constrained constrained) {
+                try {
+                    var regions = SketchProfiles.selectableRegions(constrained.geometry());
+                    for (int i = 0; i < regions.size(); i++) {
+                        var ref = new Feature.ProfileRef(
+                                sketch.id(), SketchProfiles.regionProfileId(sketch.profileId(), regions.get(i)));
+                        sections.put(
+                                new BodyLoft.SketchSection(ref),
+                                name + " · " + translations.translate("gui.extrude_region") + " " + (i + 1));
+                    }
+                } catch (IllegalArgumentException ignored) {
+                    // This sketch does not contain a selectable closed region.
+                }
+            } else {
+                var ref = new Feature.ProfileRef(sketch.id(), sketch.profileId());
+                sections.put(new BodyLoft.SketchSection(ref), name);
+            }
+        }
+        var sketchSections = sections.keySet().stream()
+                .map(BodyLoft.SketchSection.class::cast)
+                .collect(java.util.stream.Collectors.groupingBy(
+                        section -> section.profile().sketchId()));
+        sketchSections.forEach((id, options) -> {
+            if (options.size() == 1) viewportSections.put(id, Map.of(-1, options.getFirst()));
+        });
+    }
+
+    private void addLoftFaceSections(
+            boolean creating,
+            Map<Feature.BodyRef, String> bodies,
+            Map<BodyLoft.Section, String> sections,
+            Map<String, Map<Integer, BodyLoft.Section>> viewportSections) {
+        for (var body : controller.build().bodies()) {
+            if (creating) bodies.put(body.output(), bodyLabel(body.id()));
+            if (!bodies.containsKey(body.output())) continue;
+            for (var face : body.planarFaces()) {
+                try {
+                    var section = BodyLoft.FaceSection.attach(body.output(), body.planarFaces(), face.faceIndex());
+                    sections.put(
+                            section,
+                            bodyLabel(body.id()) + " · "
+                                    + translations.translate("feature.face", face.faceIndex() + 1));
+                    viewportSections
+                            .computeIfAbsent(body.id(), ignored -> new LinkedHashMap<>())
+                            .put(face.faceIndex(), section);
+                } catch (IllegalArgumentException ignored) {
+                    // Coincident coplanar faces cannot be resolved uniquely during a rebuild.
+                }
+            }
+        }
+    }
+
+    private List<BodyLoft.Section> loftInitialSections(
+            BodyLoft initial,
+            Map<BodyLoft.Section, String> sections,
+            Map<Feature.BodyRef, String> bodies,
+            Map<String, Map<Integer, BodyLoft.Section>> viewportSections) {
+        if (initial != null) {
+            initial.targets().forEach(target -> bodies.putIfAbsent(target, targetLabel(target)));
+            for (var section : initial.sections()) {
+                sections.putIfAbsent(
+                        section,
+                        switch (section) {
+                            case BodyLoft.SketchSection s ->
+                                sketchReferenceName(s.profile().sketchId());
+                            case BodyLoft.FaceSection f ->
+                                targetLabel(f.face().body()) + " · " + translations.translate("loft.planar_face");
+                        });
+            }
+            return initial.sections();
+        }
+        var selectedSketch =
+                viewportSections.getOrDefault(selectedFeature, Map.of()).get(-1);
+        return selectedSketch == null ? List.of() : List.of(selectedSketch);
+    }
+
     private void beginJoin() {
         cancelTool();
         var bodies = controller.build().bodies();
@@ -3314,6 +3450,7 @@ public final class Workbench extends BorderPane implements AutoCloseable {
         if (timeline != null) timeline.stop();
         tool = Tool.NONE;
         closeJoinEditor();
+        loftPick = null;
         modificationFaces.clear();
         modificationEdges.clear();
         viewport.pickEdges(false);
@@ -3959,6 +4096,9 @@ public final class Workbench extends BorderPane implements AutoCloseable {
             item.disableProperty().bind(disabledProperty().or(command.disabledProperty()));
             solidCommands.getItems().add(item);
         }
+        var loft = menuItem(translations.translate("loft.name"), "loft", false, () -> editLoft(null));
+        loft.setGraphic(OperationIcons.icon("loft"));
+        solidCommands.getItems().add(1, loft);
         for (var kind : BodyPattern.Kind.values()) {
             var key = kind.name().toLowerCase(Locale.ROOT);
             var item = menuItem(patternName(kind), "body-" + key, false, () -> editBodyPattern(kind, null));
@@ -4147,6 +4287,10 @@ public final class Workbench extends BorderPane implements AutoCloseable {
             }
             if (joinEditor != null) {
                 joinEditor.toggle(id);
+                return;
+            }
+            if (loftPick != null) {
+                if (!controller.rebuilding() && !controller.hasPreview()) loftPick.accept(id, face);
                 return;
             }
             if (tool != Tool.NONE || controller.rebuilding()) return;
@@ -4444,6 +4588,7 @@ public final class Workbench extends BorderPane implements AutoCloseable {
         }
         if (!diagnostics.isBlank()) return diagnostics;
         if (controller.hasPreview()) {
+            if (tool == Tool.OPERATION) return translations.translate("loft.preview_status");
             return translations.translate("gui.preview_release_or_enter_to_commit_escape_to_cancel");
         }
         return translations.translate(

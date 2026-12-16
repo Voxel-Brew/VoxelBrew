@@ -28,6 +28,28 @@ class NativeKernelTest {
     }
 
     @Test
+    void loftPreservesHolesAndRejectsMismatchedSectionTopology() {
+        var exterior = List.of(new PlanarProfile.Segment(PlanarProfile.Kind.CIRCLE, List.of(0.0, 0.0, 10.0), false));
+        var interior = List.of(new PlanarProfile.Segment(PlanarProfile.Kind.CIRCLE, List.of(0.0, 0.0, 4.0), true));
+        var profile = new PlanarProfile(List.of(exterior, interior));
+        var from = new Solid.LoftSection.Sketch(profile, dev.voxelbrew.api.model.Transform.IDENTITY);
+        var to = new Solid.LoftSection.Sketch(profile, dev.voxelbrew.api.model.Transform.translation(0, 0, 20));
+        int before = NativeKernel.liveHandles();
+        try (Solid loft = Solid.loft(List.of(from, to), false)) {
+            assertThat(loft.volume())
+                    .isCloseTo(1680 * Math.PI, org.assertj.core.data.Offset.offset(VOLUME_TOLERANCE_MM3));
+            assertThat(loft.contains(0, 0, 10)).isFalse();
+            assertThat(loft.contains(7, 0, 10)).isTrue();
+        }
+        var withoutHole = new Solid.LoftSection.Sketch(
+                new PlanarProfile(List.of(exterior)), dev.voxelbrew.api.model.Transform.translation(0, 0, 20));
+        assertThatThrownBy(() -> Solid.loft(List.of(from, withoutHole), true))
+                .isInstanceOf(GeometryException.class)
+                .hasMessageContaining("same number of holes");
+        assertThat(NativeKernel.liveHandles()).isEqualTo(before);
+    }
+
+    @Test
     void bearingMountFilletsAndSubsequentCutsProducePrintableMeshes() {
         int before = NativeKernel.liveHandles();
         try (Solid box = Solid.rectanglePrism(0, 0, 0, 76, 52, 6);

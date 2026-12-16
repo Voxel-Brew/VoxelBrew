@@ -402,6 +402,56 @@ TopoDS_Shape loftLoop(const std::vector<std::vector<TopoDS_Wire>>& sections, siz
     return loft.Shape();
 }
 
+gp_Pnt wireCenter(const TopoDS_Wire& wire) {
+    GProp_GProps properties;
+    BRepGProp::LinearProperties(wire, properties);
+    return properties.CentreOfMass();
+}
+
+std::vector<gp_Pnt> holeCenters(const std::vector<TopoDS_Wire>& wires) {
+    const auto origin = wireCenter(wires.front());
+    std::vector<gp_Pnt> centers;
+    for (size_t i = 1; i < wires.size(); ++i)
+        centers.emplace_back(gp_Vec(origin, wireCenter(wires[i])).XYZ());
+    return centers;
+}
+
+size_t closestHole(const gp_Pnt& center, const std::vector<gp_Pnt>& candidates) {
+    size_t best = 0;
+    double nearest = std::numeric_limits<double>::infinity();
+    double runnerUp = nearest;
+    for (size_t i = 0; i < candidates.size(); ++i) {
+        const double distance = center.Distance(candidates[i]);
+        if (distance < nearest) {
+            runnerUp = nearest;
+            nearest = distance;
+            best = i;
+        } else if (distance < runnerUp) {
+            runnerUp = distance;
+        }
+    }
+    if (runnerUp - nearest <= Precision::Confusion())
+        throw std::invalid_argument("ambiguous loft hole correspondence between adjacent sections");
+    return best;
+}
+
+void matchLoftHoles(const std::vector<TopoDS_Wire>& previous, std::vector<TopoDS_Wire>& next) {
+    if (next.size() <= 2) return;
+    // Compare relative positions so translating the entire next section does not swap its holes.
+    // A match must be the unique nearest neighbor in both directions.
+    const auto from = holeCenters(previous);
+    const auto to = holeCenters(next);
+    std::vector<TopoDS_Wire> ordered{next.front()};
+    for (size_t i = 0; i < from.size(); ++i) {
+        const auto match = closestHole(from[i], to);
+        if (closestHole(to[match], from) != i)
+            throw std::invalid_argument(
+                "ambiguous loft hole correspondence between adjacent sections");
+        ordered.push_back(next[match + 1]);
+    }
+    next = std::move(ordered);
+}
+
 TopoDS_Shape solidLoft(const std::vector<TopoDS_Face>& faces, bool mergeEdges) {
     std::vector<std::vector<TopoDS_Wire>> sections;
     for (const auto& source : faces) {
@@ -412,8 +462,11 @@ TopoDS_Shape solidLoft(const std::vector<TopoDS_Face>& faces, bool mergeEdges) {
         for (TopExp_Explorer it(face, TopAbs_WIRE); it.More(); it.Next()) {
             if (!it.Current().IsSame(outer)) wires.push_back(TopoDS::Wire(it.Current()));
         }
-        if (!sections.empty() && sections.front().size() != wires.size())
-            throw std::invalid_argument("loft sections must have the same number of holes");
+        if (!sections.empty()) {
+            if (sections.back().size() != wires.size())
+                throw std::invalid_argument("loft sections must have the same number of holes");
+            matchLoftHoles(sections.back(), wires);
+        }
         sections.push_back(std::move(wires));
     }
     auto shape = loftLoop(sections, 0);
@@ -554,6 +607,16 @@ JNIEXPORT jlong JNICALL Java_dev_voxelbrew_engine_geometry_NativeKernel_join(JNI
     });
 }
 
+JNIEXPORT jlong JNICALL Java_dev_voxelbrew_engine_geometry_NativeKernel_intersect(JNIEnv* env,
+                                                                                  jclass, jlong id,
+                                                                                  jlongArray ids) {
+    return guarded<jlong>(env, "intersect bodies", 0, [&] {
+        const auto source = lookup(id);
+        BRepAlgoAPI_Common common;
+        return own(booleanShape(env, *source, ids, common, "boolean intersection failed"));
+    });
+}
+
 JNIEXPORT jlong JNICALL Java_dev_voxelbrew_engine_geometry_NativeKernel_cutThroughCircle(
     JNIEnv* env, jclass, jlong id, jdouble x, jdouble y, jdouble diameter) {
     return guarded<jlong>(env, "through-all circle cut", 0, [&] {
@@ -647,21 +710,6 @@ JNIEXPORT jlong JNICALL Java_dev_voxelbrew_engine_geometry_NativeKernel_loft(
             env->DeleteLocalRef(m);
         }
         return own(solidLoft(sections, mergeEdges));
-    });
-}
-
-JNIEXPORT jlong JNICALL Java_dev_voxelbrew_engine_geometry_NativeKernel_intersect(JNIEnv* env,
-                                                                                  jclass,
-                                                                                  jlong body,
-                                                                                  jlong tool) {
-    return guarded<jlong>(env, "intersect bodies", 0, [&] {
-        auto source = lookup(body);
-        auto other = lookup(tool);
-        BRepAlgoAPI_Common common(*source, *other);
-        if (!common.IsDone() || common.HasErrors() || common.Shape().IsNull() ||
-            !TopExp_Explorer(common.Shape(), TopAbs_SOLID).More())
-            throw std::runtime_error("intersection has no solid volume");
-        return own(common.Shape());
     });
 }
 

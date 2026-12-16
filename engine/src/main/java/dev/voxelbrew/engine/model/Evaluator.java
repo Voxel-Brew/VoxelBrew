@@ -272,7 +272,7 @@ public final class Evaluator {
             modifyTargets(id, loft.targets(), input -> switch (loft.operation()) {
                 case JOIN -> input.join(List.of(solid));
                 case CUT -> input.combine(List.of(solid), true);
-                case INTERSECT -> input.intersect(solid);
+                case INTERSECT -> input.intersect(List.of(solid));
                 case NEW_BODY -> throw new IllegalStateException("New loft body has no target");
             });
         }

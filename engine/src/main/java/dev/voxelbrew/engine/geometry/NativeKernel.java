@@ -87,13 +87,13 @@ final class NativeKernel {
             int[] faceIndices,
             boolean mergeEdges);
 
-    static native long intersect(long body, long tool);
-
     static native long cutThroughProfile(long body, int[] types, int[] loops, int[] sizes, double[] parameters);
 
     static native long cutThroughCircle(long body, double x, double y, double diameter);
 
     static native long combine(long body, long[] tools, boolean subtract);
+
+    static native long intersect(long body, long[] tools);
 
     static native long join(long body, long[] tools);
 

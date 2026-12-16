@@ -89,6 +89,7 @@ public final class ModelSession {
     }
 
     private static List<Feature.BodyRef> modifiedBodies(Feature feature) {
+        if (BodyLoft.matches(feature)) return BodyLoft.from(feature).targets();
         if (BodyExtrusion.modifiesBody(feature)) {
             return BodyExtrusion.from(feature).targets();
         }
@@ -101,6 +102,14 @@ public final class ModelSession {
     }
 
     private static Feature followBody(Feature feature, Feature.BodyRef previous, Feature.BodyRef replacement) {
+        if (BodyLoft.matches(feature)) {
+            var loft = BodyLoft.from(feature);
+            var targets = new ArrayList<>(loft.targets());
+            if (java.util.Collections.replaceAll(targets, previous, replacement)) {
+                return new BodyLoft(loft.sections(), loft.operation(), targets, loft.mergeEdges())
+                        .feature(feature.id());
+            }
+        }
         if (CutTargets.through(feature)) {
             var inputs = new ArrayList<>(modifiedBodies(feature));
             if (java.util.Collections.replaceAll(inputs, previous, replacement)) {

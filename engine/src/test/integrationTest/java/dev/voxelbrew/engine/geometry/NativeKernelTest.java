@@ -2,6 +2,7 @@ package dev.voxelbrew.engine.geometry;
 
 import static org.assertj.core.api.Assertions.*;
 
+import dev.voxelbrew.api.model.Transform;
 import dev.voxelbrew.api.model.geometry.Bounds;
 import dev.voxelbrew.api.model.geometry.PlanarProfile;
 import dev.voxelbrew.api.model.mesh.MeshOptions;
@@ -25,6 +26,31 @@ class NativeKernelTest {
                 .containsExactly(new double[] {
                     expected.minX(), expected.minY(), expected.minZ(), expected.maxX(), expected.maxY(), expected.maxZ()
                 });
+    }
+
+    private static List<PlanarProfile.Segment> circleLoop(double x, double y, double radius, boolean reversed) {
+        return List.of(new PlanarProfile.Segment(PlanarProfile.Kind.CIRCLE, List.of(x, y, radius), reversed));
+    }
+
+    @Test
+    void loftMatchesReorderedHolesAndRejectsAmbiguousPairings() {
+        var outer = circleLoop(0, 0, 10, false);
+        var left = circleLoop(-4, 0, 1, true);
+        var right = circleLoop(4, 0, 1, true);
+        var from = new Solid.LoftSection.Sketch(new PlanarProfile(List.of(outer, left, right)), Transform.IDENTITY);
+        var end = Transform.translation(0, 0, 20);
+        var to = new Solid.LoftSection.Sketch(new PlanarProfile(List.of(outer, right, left)), end);
+        try (Solid loft = Solid.loft(List.of(from, to), false)) {
+            assertThat(loft.volume()).isCloseTo(1960 * Math.PI, within(VOLUME_TOLERANCE_MM3));
+            assertThat(loft.contains(0, 0, 10)).isTrue();
+            assertThat(loft.contains(-4, 0, 10)).isFalse();
+            assertThat(loft.contains(4, 0, 10)).isFalse();
+        }
+        var ambiguous = new Solid.LoftSection.Sketch(
+                new PlanarProfile(List.of(outer, circleLoop(0, -4, 1, true), circleLoop(0, 4, 1, true))), end);
+        assertThatThrownBy(() -> Solid.loft(List.of(from, ambiguous), false))
+                .isInstanceOf(GeometryException.class)
+                .hasMessageContaining("ambiguous loft hole correspondence");
     }
 
     @Test

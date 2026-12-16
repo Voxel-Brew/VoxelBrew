@@ -111,6 +111,8 @@ public final class Workbench extends BorderPane implements AutoCloseable {
     private final MenuItem export;
 
     private final javafx.beans.property.BooleanProperty fileBusy = new javafx.beans.property.SimpleBooleanProperty();
+    private final javafx.beans.property.BooleanProperty loftUnavailable =
+            new javafx.beans.property.SimpleBooleanProperty(true);
 
     private final Label documentTitle = new Label();
 
@@ -194,6 +196,7 @@ public final class Workbench extends BorderPane implements AutoCloseable {
 
     private BodyJoinEditor joinEditor;
     private java.util.function.BiConsumer<String, Integer> loftPick;
+    private boolean loftSectionsAvailable;
 
     private Label modificationSelection;
 
@@ -1337,6 +1340,7 @@ public final class Workbench extends BorderPane implements AutoCloseable {
             lastDocument = document.id();
             refreshCommands(document, snapshot);
             refreshSolidCommands();
+            refreshLoftCommand(document, changed || buildStateChanged);
             refreshSketchCommands(document);
             refreshStatus();
         } finally {
@@ -4098,6 +4102,7 @@ public final class Workbench extends BorderPane implements AutoCloseable {
         }
         var loft = menuItem(translations.translate("loft.name"), "loft", false, () -> editLoft(null));
         loft.setGraphic(OperationIcons.icon("loft"));
+        loft.disableProperty().bind(disabledProperty().or(loftUnavailable));
         solidCommands.getItems().add(1, loft);
         for (var kind : BodyPattern.Kind.values()) {
             var key = kind.name().toLowerCase(Locale.ROOT);
@@ -4532,6 +4537,20 @@ public final class Workbench extends BorderPane implements AutoCloseable {
         if (printing != null) printing.documentChanged();
         customFeature.setDisable(controller.ioBusy() || tool != Tool.NONE || controller.rebuilding());
         constrainedSketch.setDisable(customFeature.isDisabled());
+    }
+
+    private void refreshLoftCommand(CadDocument document, boolean inputsChanged) {
+        boolean busy = controller.ioBusy() || controller.rebuilding();
+        if (inputsChanged && !busy) {
+            var sections = new LinkedHashMap<BodyLoft.Section, String>();
+            var viewportSections = new LinkedHashMap<String, Map<Integer, BodyLoft.Section>>();
+            addLoftSketchSections(document.features().subList(0, document.cursor()), sections, viewportSections);
+            if (sections.size() < 2) {
+                addLoftFaceSections(true, new LinkedHashMap<>(), sections, viewportSections);
+            }
+            loftSectionsAvailable = sections.size() >= 2;
+        }
+        loftUnavailable.set(busy || tool != Tool.NONE || !loftSectionsAvailable);
     }
 
     private void refreshSketchCommands(CadDocument document) {

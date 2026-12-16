@@ -10848,6 +10848,8 @@ class WorkbenchUiTest {
                         .findFirst()
                         .orElseThrow());
         assertThat(fx(loft::isDisable)).isTrue();
+        key(KeyCode.T);
+        assertThat(fx(() -> workbench.lookup("#loft-section"))).isNull();
         var features = List.<Feature>of(
                 new Feature.Sketch(
                         "bottom", "profile", Feature.Plane.origin("XY"), new Feature.Rectangle(-10, -10, 20, 20)),
@@ -10863,6 +10865,12 @@ class WorkbenchUiTest {
         fx(() -> workbench.controller().openOriginal(input)).get(20, TimeUnit.SECONDS);
         ready();
         assertThat(fx(loft::isDisable)).isFalse();
+        click("operations-menu");
+        assertLoftShortcutCaption("Loft", "t");
+        key(KeyCode.ESCAPE);
+        key(KeyCode.T);
+        assertThat(fx(() -> node("#loft-apply").isDisabled())).isTrue();
+        click("cancel-tool");
         click("loft");
         fx(() -> {
             assertThat(node("#loft-apply").isDisabled()).isTrue();
@@ -10893,6 +10901,32 @@ class WorkbenchUiTest {
             assertThat(saved).hasSize(3);
             assertThat(BodyLoft.matches(saved.getLast())).isTrue();
             assertThat(workbench.controller().build().bodies()).hasSize(1);
+            return null;
+        });
+    }
+
+    @Test
+    void polishLoftMenuUsesParenthesesWhenTheShortcutIsAbsentFromItsName() throws Exception {
+        ready();
+        click("operations-menu");
+        assertLoftShortcutCaption("Wyciągnięcie złożone (T)", "T");
+    }
+
+    private void assertLoftShortcutCaption(String expected, String letter) throws Exception {
+        fx(() -> {
+            var item = node("#loft");
+            var caption = (HBox) item.lookup(".shortcut-caption");
+            assertThat(caption).isNotNull();
+            var fragments = caption.getChildren().stream()
+                    .map(javafx.scene.text.Text.class::cast)
+                    .toList();
+            assertThat(fragments)
+                    .extracting(javafx.scene.text.Text::getText)
+                    .satisfies(parts -> assertThat(String.join("", parts)).isEqualTo(expected));
+            assertThat(fragments)
+                    .filteredOn(javafx.scene.text.Text::isUnderline)
+                    .extracting(javafx.scene.text.Text::getText)
+                    .containsExactly(letter);
             return null;
         });
     }

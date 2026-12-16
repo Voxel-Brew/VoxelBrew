@@ -113,6 +113,7 @@ public final class Workbench extends BorderPane implements AutoCloseable {
     private final javafx.beans.property.BooleanProperty fileBusy = new javafx.beans.property.SimpleBooleanProperty();
     private final javafx.beans.property.BooleanProperty loftUnavailable =
             new javafx.beans.property.SimpleBooleanProperty(true);
+    private final MenuItem loft;
 
     private final Label documentTitle = new Label();
 
@@ -978,6 +979,7 @@ public final class Workbench extends BorderPane implements AutoCloseable {
         operationsIcon.setMouseTransparent(true);
         solidCommands.setGraphic(operationsIcon);
         UiHelp.menu(solidCommands, translations);
+        loft = loftMenuItem();
         populateSolidCommands(solidCommands);
         sketchCommands.getStyleClass().add("command-group");
         var constructionMenu = constructionMenu();
@@ -1159,12 +1161,16 @@ public final class Workbench extends BorderPane implements AutoCloseable {
 
     private MenuItem menuItem(String text, String id, boolean shortcut, Runnable action) {
         var item = new MenuItem(text);
+        configureMenuItem(item, id, shortcut, action);
+        return item;
+    }
+
+    private void configureMenuItem(MenuItem item, String id, boolean shortcut, Runnable action) {
         item.setId(id);
         item.disableProperty().bind(disabledProperty());
         if (shortcut) KeyboardShortcuts.menuAccelerator(id).ifPresent(item::setAccelerator);
         UiHelp.menuItem(item, UiHelp.description(translations, id));
         item.setOnAction(e -> attempt(action));
-        return item;
     }
 
     private MenuItem mirror(Button button, boolean shortcut) {
@@ -4100,9 +4106,6 @@ public final class Workbench extends BorderPane implements AutoCloseable {
             item.disableProperty().bind(disabledProperty().or(command.disabledProperty()));
             solidCommands.getItems().add(item);
         }
-        var loft = menuItem(translations.translate("loft.name"), "loft", false, () -> editLoft(null));
-        loft.setGraphic(OperationIcons.icon("loft"));
-        loft.disableProperty().bind(disabledProperty().or(loftUnavailable));
         solidCommands.getItems().add(1, loft);
         for (var kind : BodyPattern.Kind.values()) {
             var key = kind.name().toLowerCase(Locale.ROOT);
@@ -4111,6 +4114,17 @@ public final class Workbench extends BorderPane implements AutoCloseable {
             item.disableProperty().bind(disabledProperty().or(splitBody.disabledProperty()));
             solidCommands.getItems().add(item);
         }
+    }
+
+    private MenuItem loftMenuItem() {
+        String name = translations.translate("loft.name");
+        var caption = new Label(name, OperationIcons.icon("loft"));
+        ShortcutLabels.install(caption, KeyboardShortcuts.letter("loft").orElseThrow());
+        var item = new CustomMenuItem(caption);
+        item.setText(name);
+        configureMenuItem(item, "loft", false, () -> editLoft(null));
+        item.disableProperty().bind(disabledProperty().or(loftUnavailable));
+        return item;
     }
 
     private MenuButton constructionMenu() {
@@ -4390,6 +4404,7 @@ public final class Workbench extends BorderPane implements AutoCloseable {
                     constructionMenu.show();
                 }
                 case "extrude" -> extrude.fire();
+                case "loft" -> fire(loft);
                 case "cut" -> cut.fire();
                 case "split-body" -> splitBody.fire();
                 case "fit" -> viewport.fit(meshes());

@@ -10842,14 +10842,27 @@ class WorkbenchUiTest {
 
     @Test
     void loftPreviewsOrderedSketchSectionsAndCommitsOnlyOnApply() throws Exception {
+        var loft = fx(() -> ((MenuButton) node("#operations-menu"))
+                .getItems().stream()
+                        .filter(item -> "loft".equals(item.getId()))
+                        .findFirst()
+                        .orElseThrow());
+        assertThat(fx(loft::isDisable)).isTrue();
         var features = List.<Feature>of(
                 new Feature.Sketch(
                         "bottom", "profile", Feature.Plane.origin("XY"), new Feature.Rectangle(-10, -10, 20, 20)),
                 new Feature.Sketch("top", "profile", new Feature.Plane("top-plane", 15), new Feature.Circle(0, 0, 12)));
         Path input = directory.resolve("loft.vxb");
+        fx(() -> {
+            workbench.controller().add(features.getFirst());
+            return null;
+        });
+        ready();
+        assertThat(fx(loft::isDisable)).isTrue();
         DocumentWriter.save(new CadDocument("loft-test", features, features.size()), input, false);
         fx(() -> workbench.controller().openOriginal(input)).get(20, TimeUnit.SECONDS);
         ready();
+        assertThat(fx(loft::isDisable)).isFalse();
         click("loft");
         fx(() -> {
             assertThat(node("#loft-apply").isDisabled()).isTrue();

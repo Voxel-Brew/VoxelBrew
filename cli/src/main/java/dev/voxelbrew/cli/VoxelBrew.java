@@ -30,6 +30,7 @@ import picocli.CommandLine.Spec;
             VoxelBrew.Rectangle.class,
             VoxelBrew.Circle.class,
             VoxelBrew.Extrude.class,
+            LoftCommand.class,
             VoxelBrew.Cut.class,
             VoxelBrew.Edit.class,
             VoxelBrew.Cursor.class,
@@ -793,6 +794,8 @@ public final class VoxelBrew implements Runnable {
                     if (diagnostic.state() == Evaluation.State.OK) {
                         if (BodyPattern.matches(feature)) {
                             definition = BodyPattern.from(feature);
+                        } else if (BodyLoft.matches(feature)) {
+                            definition = BodyLoft.from(feature);
                         } else if (feature instanceof Feature.Custom && BodyExtrusion.matches(feature)) {
                             definition = BodyExtrusion.from(feature);
                         } else if (feature instanceof Feature.Custom && CutTargets.through(feature)) {

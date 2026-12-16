@@ -828,6 +828,15 @@ public final class DocumentController implements AutoCloseable {
         previewExtrusion(sketch, profileId, value, operation, target, additionalTargets, start, end, expressions);
     }
 
+    void previewFeature(Feature feature, boolean replace) {
+        var temporary = new ModelSession(session.document());
+        if (replace) temporary.replace(feature);
+        else temporary.add(feature);
+        preview = feature;
+        previewExpressions = Map.of();
+        schedule(temporary.document(), true);
+    }
+
     public void commitPreview() {
         if (preview == null) return;
         var feature = preview;

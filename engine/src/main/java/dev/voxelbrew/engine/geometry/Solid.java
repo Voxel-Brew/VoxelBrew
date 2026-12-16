@@ -2,9 +2,11 @@ package dev.voxelbrew.engine.geometry;
 
 import static dev.voxelbrew.api.model.units.Measurements.*;
 
+import dev.voxelbrew.api.model.Transform;
 import dev.voxelbrew.api.model.geometry.Bounds;
 import dev.voxelbrew.api.model.geometry.PlanarFace;
 import dev.voxelbrew.api.model.geometry.PlanarProfile;
+import java.util.List;
 import javax.measure.Quantity;
 import javax.measure.quantity.Length;
 import javax.measure.quantity.Volume;
@@ -26,6 +28,12 @@ public final class Solid implements AutoCloseable {
         }
     }
 
+    public sealed interface LoftSection {
+        record Sketch(PlanarProfile profile, Transform placement) implements LoftSection {}
+
+        record Face(Solid source, int index) implements LoftSection {}
+    }
+
     public static String kernelVersion() {
         return NativeKernel.version();
     }
@@ -45,6 +53,31 @@ public final class Solid implements AutoCloseable {
             }
         }
         return NativeKernel.step(handles);
+    }
+
+    public static Solid loft(List<LoftSection> sections, boolean mergeEdges) {
+        int count = sections.size();
+        int[][] types = new int[count][], loops = new int[count][], sizes = new int[count][];
+        double[][] parameters = new double[count][], placements = new double[count][];
+        long[] bodies = new long[count];
+        int[] faces = new int[count];
+        for (int i = 0; i < count; i++) {
+            switch (sections.get(i)) {
+                case LoftSection.Sketch sketch -> {
+                    var profile = sketch.profile();
+                    types[i] = profile.types();
+                    loops[i] = profile.sizes();
+                    sizes[i] = profile.parameterSizes();
+                    parameters[i] = profile.parameters();
+                    placements[i] = sketch.placement().matrix();
+                }
+                case LoftSection.Face face -> {
+                    bodies[i] = handles(List.of(face.source()))[0];
+                    faces[i] = face.index();
+                }
+            }
+        }
+        return new Solid(NativeKernel.loft(types, loops, sizes, parameters, placements, bodies, faces, mergeEdges));
     }
 
     public static Solid profilePrism(PlanarProfile profile, Quantity<Length> z, Quantity<Length> distance) {
@@ -162,6 +195,14 @@ public final class Solid implements AutoCloseable {
 
     public boolean contains(Quantity<Length> x, Quantity<Length> y, Quantity<Length> z) {
         return contains(value(x, MILLIMETRE), value(y, MILLIMETRE), value(z, MILLIMETRE));
+    }
+
+    public Solid intersect(Solid tool) {
+        long input = handles(List.of(tool))[0];
+        synchronized (lock) {
+            requireOpen();
+            return new Solid(NativeKernel.intersect(token, input));
+        }
     }
 
     public Solid combine(java.util.List<Solid> tools, boolean subtract) {

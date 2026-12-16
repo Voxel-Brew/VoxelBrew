@@ -8470,6 +8470,7 @@ class WorkbenchUiTest {
         }
         String menu = switch (id) {
             case "extrude",
+                    "loft",
                     "cut",
                     "fillet",
                     "chamfer",
@@ -10837,6 +10838,50 @@ class WorkbenchUiTest {
         assertThat(cut.operation()).isEqualTo(BodyExtrusion.Operation.CUT);
         assertThat(cut.target()).isEqualTo(body.output());
         assertThat(volume()).isCloseTo(original - 8 * Math.PI, within(.001));
+    }
+
+    @Test
+    void loftPreviewsOrderedSketchSectionsAndCommitsOnlyOnApply() throws Exception {
+        var features = List.<Feature>of(
+                new Feature.Sketch(
+                        "bottom", "profile", Feature.Plane.origin("XY"), new Feature.Rectangle(-10, -10, 20, 20)),
+                new Feature.Sketch("top", "profile", new Feature.Plane("top-plane", 15), new Feature.Circle(0, 0, 12)));
+        Path input = directory.resolve("loft.vxb");
+        DocumentWriter.save(new CadDocument("loft-test", features, features.size()), input, false);
+        fx(() -> workbench.controller().openOriginal(input)).get(20, TimeUnit.SECONDS);
+        ready();
+        click("loft");
+        fx(() -> {
+            assertThat(node("#loft-apply").isDisabled()).isTrue();
+            var inputChoice = (ComboBox<?>) node("#loft-section");
+            var add = (Button) node("#loft-add-section");
+            inputChoice.getSelectionModel().selectFirst();
+            add.fire();
+            inputChoice.getSelectionModel().selectFirst();
+            add.fire();
+            assertThat(node("#loft-apply").isDisabled()).isFalse();
+            ((Button) node("#loft-move-up")).fire();
+            assertThat(((ListView<?>) node("#loft-sections")).getItems().getFirst())
+                    .isEqualTo(new BodyLoft.SketchSection(new Feature.ProfileRef("top", "profile")));
+            ((Button) node("#loft-preview")).fire();
+            return null;
+        });
+        ready();
+        fx(() -> {
+            assertThat(workbench.controller().snapshot().document().features()).hasSize(2);
+            assertThat(workbench.controller().build().bodies()).hasSize(1);
+            Screenshot.save(stage.getScene(), Path.of(System.getProperty("voxelbrew.ui.artifacts"), "loft.png"));
+            ((Button) node("#loft-apply")).fire();
+            return null;
+        });
+        ready();
+        fx(() -> {
+            var saved = workbench.controller().snapshot().document().features();
+            assertThat(saved).hasSize(3);
+            assertThat(BodyLoft.matches(saved.getLast())).isTrue();
+            assertThat(workbench.controller().build().bodies()).hasSize(1);
+            return null;
+        });
     }
 
     @Test

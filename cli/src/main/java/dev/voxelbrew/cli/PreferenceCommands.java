@@ -47,7 +47,7 @@ final class PreferenceCommands {
                         String.class,
                         true,
                         null,
-                        "Preference key (language, appearance, rendering.style)");
+                        "Preference key (language, appearance, rendering.style, update.level)");
             }
             if (action.equals("set")) option(spec, "--value", String.class, true, null, "Preference value");
         }

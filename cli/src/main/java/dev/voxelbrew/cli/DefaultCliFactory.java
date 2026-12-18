@@ -392,11 +392,11 @@ public final class DefaultCliFactory implements CliComponent.Factory {
         }
 
         private UpdateCommands.Update updateCommandsUpdate() {
-            return new UpdateCommands.Update(application.updates());
+            return new UpdateCommands.Update(application.updates(), application.configuration());
         }
 
         private UpdateCommands.Check updateCommandsCheck() {
-            return new UpdateCommands.Check(application.updates());
+            return new UpdateCommands.Check(application.updates(), application.configuration());
         }
     }
 

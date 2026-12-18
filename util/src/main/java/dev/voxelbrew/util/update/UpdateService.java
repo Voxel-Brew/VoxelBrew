@@ -17,8 +17,13 @@ public final class UpdateService {
     private final ReleaseSource source;
     private final Optional<ApplicationImage> installation;
 
-    public record Request(ReleaseVersion version, boolean force) {
+    public record Request(ReleaseVersion version, boolean force, UpdateLevel maximum) {
+        public Request(ReleaseVersion version, boolean force) {
+            this(version, force, UpdateLevel.MINOR);
+        }
+
         public Request {
+            Objects.requireNonNull(maximum);
             if (version != null && version.snapshot()) {
                 throw new IllegalArgumentException("Select a published release version");
             }
@@ -27,6 +32,8 @@ public final class UpdateService {
 
     public record Check(
             ReleaseSource.Release release, String asset, boolean available, boolean installable, String message) {}
+
+    public record Choice(UpdateLevel level, Check check) {}
 
     public static final class Prepared implements AutoCloseable {
         private final Path stage;
@@ -170,16 +177,57 @@ public final class UpdateService {
 
     public Check check(Request request, UpdateCancellation cancellation) throws IOException {
         log.info("Checking {} updates for {} from version {}", component, platform, current);
-        var release = source.fetch(request.version(), cancellation);
-        cancellation.check();
-        if (request.version() != null && !release.version().equals(request.version())) {
-            throw new IOException("Release source returned the wrong version");
+        ReleaseSource.Release release;
+        if (request.version() != null) {
+            release = source.fetch(request.version(), cancellation);
+            cancellation.check();
+            if (!release.version().equals(request.version())) {
+                throw new IOException("Release source returned the wrong version");
+            }
+        } else {
+            var choices = select(request.force(), cancellation);
+            release = choices.entrySet().stream()
+                    .filter(entry -> entry.getKey().compareTo(request.maximum()) <= 0)
+                    .map(Map.Entry::getValue)
+                    .max(Comparator.comparing(ReleaseSource.Release::version))
+                    .orElse(null);
         }
-        String asset = component.asset(release.version(), platform);
-        boolean available = request.version() != null
-                ? !release.version().equals(current) || request.force()
-                : release.version().compareTo(current) > 0
-                        || (request.force() && release.version().equals(current));
+        var result = result(release, request.force());
+        if (release != null) validateAssets(release, result.asset());
+        return result;
+    }
+
+    public List<Choice> choices(boolean force, UpdateCancellation cancellation) throws IOException {
+        return select(force, cancellation).entrySet().stream()
+                .map(entry -> new Choice(entry.getKey(), result(entry.getValue(), force)))
+                .toList();
+    }
+
+    public boolean canInstall() {
+        return installation.isPresent();
+    }
+
+    public ReleaseVersion currentVersion() {
+        return current;
+    }
+
+    private Map<UpdateLevel, ReleaseSource.Release> select(boolean force, UpdateCancellation cancellation)
+            throws IOException {
+        var choices = new EnumMap<UpdateLevel, ReleaseSource.Release>(UpdateLevel.class);
+        for (var release : source.list(cancellation)) {
+            cancellation.check();
+            int order = release.version().compareTo(current);
+            if (order > 0 || force && order == 0) {
+                var level = UpdateLevel.between(current, release.version());
+                choices.merge(
+                        level, release, (left, right) -> left.version().compareTo(right.version()) >= 0 ? left : right);
+            }
+        }
+        cancellation.check();
+        return choices;
+    }
+
+    private void validateAssets(ReleaseSource.Release release, String asset) throws IOException {
         if (!release.assets().contains(asset)) {
             throw new IOException(
                     "Release " + release.tag() + " has no qualified " + component + " download for " + platform);
@@ -187,18 +235,27 @@ public final class UpdateService {
         if (!release.assets().contains("SHA256SUMS")) {
             throw new IOException("Release is missing required SHA256SUMS; update refused");
         }
+    }
+
+    private Check result(ReleaseSource.Release release, boolean force) {
+        boolean available = release != null && (force || !release.version().equals(current));
         String message = available
                 ? "Update available: " + current + " → " + release.version()
-                : "Already current: " + current + " (selected release " + release.version() + ")";
+                : "Already current: " + current + " (no eligible update)";
         if (installation.isEmpty()) {
             message += ". Installation requires a released app image; development distributions are not replaced.";
         }
         log.info(
                 "Update check completed: selected {}, available={}, installable={}",
-                release.version(),
+                release == null ? null : release.version(),
                 available,
                 installation.isPresent());
-        return new Check(release, asset, available, installation.isPresent(), message);
+        return new Check(
+                release,
+                release == null ? null : component.asset(release.version(), platform),
+                available,
+                installation.isPresent(),
+                message);
     }
 
     public Prepared prepare(Check check, UpdateCancellation cancellation, Consumer<String> progress)
@@ -210,6 +267,7 @@ public final class UpdateService {
         if (!check.asset().equals(component.asset(check.release().version(), platform))) {
             throw new IOException("Wrong application update asset");
         }
+        validateAssets(check.release(), check.asset());
         ApplicationImage.Lease lease = ApplicationImage.lock(image.updateLock(), false);
         log.info(
                 "Preparing verified {} update to {}", component, check.release().version());

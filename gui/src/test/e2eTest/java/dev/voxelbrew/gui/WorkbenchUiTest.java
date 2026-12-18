@@ -35,6 +35,7 @@ import dev.voxelbrew.util.i18n.TranslationCatalogs;
 import dev.voxelbrew.util.i18n.TranslationServiceImpl;
 import dev.voxelbrew.util.preferences.UserConfigServiceImpl;
 import dev.voxelbrew.util.update.ReleaseVersion;
+import dev.voxelbrew.util.update.UpdateLevel;
 import java.nio.ByteBuffer;
 import java.nio.file.*;
 import java.security.MessageDigest;
@@ -8618,7 +8619,7 @@ class WorkbenchUiTest {
         ready();
         // One translated dialog wiring check; message/resource matrices live in UiTextTest.
         click("about");
-        waitForAbout("Dostępna nowa wersja: 1.1.0");
+        waitForAbout("Dostępna nowa wersja: 1.6.1");
         assertThat(fx(() -> ((Label) node("#about-version")).getText())).isEqualTo("Wersja " + Version.version());
         assertThat(fx(() -> ((Hyperlink) node("#about-updates")).getText())).isEqualTo("Otwórz aktualizator…");
         assertThat(fx(() -> ((Hyperlink) node("#about-license"))
@@ -9635,9 +9636,9 @@ class WorkbenchUiTest {
                 .as("Startup must not contact the release service")
                 .isEqualTo(0);
         for (int palette : List.of(1, 2)) {
-            choice("appearance", palette);
+            applyUpdateTestPalette(palette);
             click("about");
-            waitForAbout("New version available: 1.1.0");
+            waitForAbout("New version available: 1.6.1");
             assertThat(fx(() -> ((Label) node("#about-version")).getText()))
                     .isEqualTo("Version " + dev.voxelbrew.util.Version.version());
             fx(() -> {
@@ -9665,7 +9666,7 @@ class WorkbenchUiTest {
                     .isTrue();
             click("about-legal-close");
             click("about-updates");
-            assertThat(fx(() -> ((Label) node("#update-status")).getText())).contains("Update available: 1.1.0");
+            waitForUpdate("Update available: 1.6.1");
             assertThat(fx(() -> node("#update-download").isDisabled())).isFalse();
             assertThat(updates.requests.get()).isEqualTo(palette);
             assertThat(updates.assetRequests.get()).isZero();
@@ -9675,7 +9676,7 @@ class WorkbenchUiTest {
     }
 
     @Test
-    void aboutCheckFailureRetryAndCancellation() throws Exception {
+    void aboutUpdateCheckFailureRetryAndCancellation() throws Exception {
         updates.slow = true;
         click("about");
         waitForAbout("Checking for updates");
@@ -9695,15 +9696,23 @@ class WorkbenchUiTest {
         updates.failureStatus = 0;
         updates.current = true;
         click("about-check");
-        waitForAbout("You are up to date. Latest published version: 1.0.0");
+        waitForAbout("No eligible updates found.");
         updates.current = false;
         updates.development = true;
         click("about-check");
         waitForAbout("Development runs are not replaced");
-        assertThat(fx(() -> ((Label) node("#about-status")).getText().startsWith("New version available: 1.1.0")))
+        assertThat(fx(() -> ((Label) node("#about-status")).getText().startsWith("New version available: 1.6.1")))
                 .isTrue();
         click("about-close");
         ready();
+        updates.development = false;
+        updates.majorOnly = true;
+        click("about");
+        waitForAbout("No eligible updates found.");
+        click("about-updates");
+        click("update-check");
+        waitForUpdate("Update available: 2.0.3");
+        click("update-cancel");
     }
 
     @Test
@@ -9717,7 +9726,7 @@ class WorkbenchUiTest {
         assertThat(fx(() -> stage.getScene().lookup("#update-download").isVisible()))
                 .isFalse();
         updates.slow = false;
-        waitForUpdate("Update available: 1.1.0");
+        waitForUpdate("Update available: 1.6.1");
         assertThat(updates.requests.get()).isOne();
         assertThat(updates.assetRequests.get()).isZero();
         click("update-download");
@@ -9751,7 +9760,7 @@ class WorkbenchUiTest {
         assertThat(updates.assetRequests.get()).isZero();
         updates.failureStatus = 0;
         click("update-check");
-        waitForUpdate("Update available: 1.1.0");
+        waitForUpdate("Update available: 1.6.1");
         assertThat(updates.requests.get()).isEqualTo(2);
         assertThat(updates.assetRequests.get()).isZero();
         click("update-cancel");
@@ -9772,8 +9781,9 @@ class WorkbenchUiTest {
         var translations = startupTranslations(configuration, CONFIG_FILE_NAME);
         var version = ReleaseVersion.release("1.1.0");
         for (int palette : List.of(1, 2)) {
-            choice("appearance", palette);
-            var prompt = new FutureTask<>(() -> UpdateDialog.showAvailable(stage, translations, version));
+            applyUpdateTestPalette(palette);
+            var prompt = new FutureTask<>(
+                    () -> UpdateDialog.showAvailable(stage, translations, ReleaseVersion.release("1.0.0"), version));
             Platform.runLater(prompt);
             fx(() -> {
                 var overlay = stage.getScene().lookup(".dialog-overlay");
@@ -9800,7 +9810,9 @@ class WorkbenchUiTest {
     void polishStartupPromptOpensUpdaterWithDetectedRelease() throws Exception {
         var translations = startupTranslations(configuration, CONFIG_FILE_NAME);
         fx(() -> {
-            WorkbenchApplication.checkForUpdates(stage, translations, updates::service, workbench);
+            var application =
+                    new dev.voxelbrew.util.di.ApplicationModule(configuration, updates::service, translations);
+            WorkbenchApplication.checkForUpdates(stage, workbench, application);
             return null;
         });
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
@@ -9810,7 +9822,7 @@ class WorkbenchUiTest {
         assertThat(updates.requests.get()).isOne();
         assertThat(updates.assetRequests.get()).isZero();
         click("update-prompt-download");
-        assertThat(fx(() -> ((Label) node("#update-status")).getText())).isEqualTo("Dostępna aktualizacja: 1.1.0");
+        assertThat(fx(() -> ((Label) node("#update-status")).getText())).isEqualTo("Dostępna aktualizacja: 1.6.1");
         assertThat(fx(() -> ((Button) node("#update-download")).getText())).isEqualTo("Pobierz");
         assertThat(updates.requests.get()).isOne();
         assertThat(updates.assetRequests.get()).isZero();
@@ -9831,9 +9843,9 @@ class WorkbenchUiTest {
     void polishUpdateCheckShowsLocalizedCurrentRelease() throws Exception {
         updates.current = true;
         updates.development = true;
-        click("updates");
+        Platform.runLater(() -> command(workbench, "updates").fire());
         click("update-check");
-        waitForUpdate("Masz aktualną wersję. Najnowsze opublikowane wydanie: 1.0.0");
+        waitForUpdate("Nie znaleziono aktualizacji pasujących do ustawień.");
         waitForUpdate("Instalacja aktualizacji wymaga opublikowanego pakietu aplikacji.");
         fx(() -> {
             Screenshot.save(
@@ -9845,9 +9857,81 @@ class WorkbenchUiTest {
     }
 
     @Test
-    void updatesCheckCancelAndProtectUnsavedDocument() throws Exception {
+    void polishUpdateChoicesShowLabelsInBothPalettesAndSaveTheNotificationLevel() throws Exception {
         for (int palette : List.of(1, 2)) {
-            choice("appearance", palette);
+            applyUpdateTestPalette(palette);
+            click("updates");
+            click("update-check");
+            waitForUpdate("Dostępna aktualizacja:");
+            assertUpdateLabels(
+                    List.of("Tylko poprawki", "Nowe wersje poboczne i poprawki", "Wszystkie aktualizacje"),
+                    List.of("Wydanie z poprawkami 1.4.8", "Wydanie poboczne 1.6.1", "Wydanie główne 2.0.3"));
+            fx(() -> {
+                Screenshot.save(
+                        stage.getScene(),
+                        Path.of(System.getProperty("voxelbrew.ui.artifacts"), "update-choices-pl-" + palette + ".png"));
+                return null;
+            });
+            choice("update-level", palette == 1 ? 0 : 2);
+            click("update-cancel");
+            click("about");
+            waitForAbout("Dostępna nowa wersja: " + (palette == 1 ? "1.4.8" : "2.0.3"));
+            click("about-close");
+        }
+    }
+
+    @Test
+    void startupUpdateUsesTheSavedLevelAndCarriesTheSuggestionWithoutAnotherLookup() throws Exception {
+        click("updates");
+        choice("update-level", 0);
+        click("update-cancel");
+        var restarted = new UserConfigServiceImpl(directory, CONFIG_FILE_NAME);
+        var application = new dev.voxelbrew.util.di.ApplicationModule(
+                restarted, updates::service, startupTranslations(restarted, CONFIG_FILE_NAME));
+        for (var level : UpdateLevel.values()) {
+            if (level != UpdateLevel.PATCH) level.save(restarted);
+            String expected = switch (level) {
+                case PATCH -> "1.4.8";
+                case MINOR -> "1.6.1";
+                case MAJOR -> "2.0.3";
+            };
+            int before = updates.requests.get();
+            fx(() -> {
+                WorkbenchApplication.checkForUpdates(stage, workbench, application);
+                return null;
+            });
+            click("update-prompt-download");
+            waitForUpdate("Update available: " + expected);
+            assertThat(updates.requests.get()).isEqualTo(before + 1);
+            assertThat(fx(() -> ((ComboBox<?>) node("#update-level")).getValue()))
+                    .isEqualTo(level);
+            click("update-cancel");
+        }
+        assertThat(updates.downloaded).isEmpty();
+    }
+
+    private void assertUpdateLabels(List<String> levels, List<String> versions) throws Exception {
+        assertThat(fx(() -> updateLabels((ComboBox<?>) node("#update-level")))).containsExactlyElementsOf(levels);
+        assertThat(fx(() -> updateLabels((ComboBox<?>) node("#update-version"))))
+                .containsExactlyElementsOf(versions);
+    }
+
+    private void applyUpdateTestPalette(int palette) throws Exception {
+        fx(() -> {
+            command(workbench, palette == 1 ? "appearance-light" : "appearance-dark")
+                    .fire();
+            return null;
+        });
+    }
+
+    private <T> List<String> updateLabels(ComboBox<T> combo) {
+        return combo.getItems().stream().map(combo.getConverter()::toString).toList();
+    }
+
+    @Test
+    void manualUpdateCheckCancelsAndProtectsUnsavedDocument() throws Exception {
+        for (int palette : List.of(1, 2)) {
+            applyUpdateTestPalette(palette);
             updates.slow = true;
             click("updates");
             click("update-check");
@@ -9855,12 +9939,19 @@ class WorkbenchUiTest {
             click("update-cancel");
             updates.slow = false;
             click("updates");
-            assertThat(fx(() -> stage.getScene().lookup("#update-version"))).isNull();
+            assertThat(fx(() -> stage.getScene()
+                            .lookup("#update-version")
+                            .getParent()
+                            .isVisible()))
+                    .isFalse();
             assertThat(fx(() -> stage.getScene().lookup("#update-download").isVisible()))
                     .isFalse();
             click("update-force");
             click("update-check");
             waitForUpdate("Update available");
+            assertUpdateLabels(
+                    List.of("Patches only", "Minor and patch updates", "All updates"),
+                    List.of("Patch release 1.4.8", "Minor release 1.6.1", "Major release 2.0.3"));
             assertThat(fx(() -> node("#update-download").getParent()))
                     .isSameAs(fx(() -> node("#update-cancel").getParent()));
             assertThat(updates.requests.get() > request).isTrue();
@@ -9888,8 +9979,12 @@ class WorkbenchUiTest {
         click("updates");
         click("update-check");
         waitForUpdate("Update available");
+        choice("update-version", 0);
+        waitForUpdate("Update available: 1.4.8");
         click("update-download");
         waitForUpdate("Verified and ready");
+        assertThat(updates.downloaded).containsExactly(ReleaseVersion.release("1.4.8"));
+        assertThat(UpdateLevel.load(configuration)).isEqualTo(UpdateLevel.MINOR);
         fx(() -> {
             var restart = (Button) node("#update-install");
             assertThat(restart.getText()).isEqualTo("Install and restart");

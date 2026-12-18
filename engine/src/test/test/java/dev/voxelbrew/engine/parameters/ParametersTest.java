@@ -13,6 +13,37 @@ import org.junit.jupiter.api.Test;
 @SuppressWarnings("deprecation")
 class ParametersTest {
     @Test
+    void ribThicknessTracksItsLengthParameterAfterReopening() throws Exception {
+        var feature = new Rib(
+                        new Feature.ProfileRef("section", "profile"),
+                        new Feature.BodyRef("base", "body"),
+                        2,
+                        Rib.ThicknessDirection.FROM_TOP,
+                        true,
+                        6.0)
+                .feature("rib");
+        var target = new ParameterSet.Target(feature.id(), "thickness");
+        var depth = new ParameterSet.Target(feature.id(), "depth");
+        var parameters = ParameterSet.empty()
+                .put("wall", ParameterUnit.MM, "2", "")
+                .bind(target, "wall * 2")
+                .bind(depth, "wall * 3");
+        var session = new ModelSession(new CadDocument("rib-doc", List.of(feature), 1));
+        session.setParameters(parameters);
+        var document = session.document();
+        var bytes = dev.voxelbrew.engine.persistence.DocumentCodec.encode(document);
+        var reopened = dev.voxelbrew.engine.persistence.DocumentCodec.decode(bytes);
+        assertThat(reopened.parameters().binding(target)).isEqualTo("wall * 2");
+        var updated = reopened.parameters().put("wall", ParameterUnit.MM, "3", "");
+        var resolved = Rib.from(FeatureDimensions.resolve(
+                reopened.features().getFirst(), reopened.features(), updated, updated.values()));
+        assertThat(resolved.thickness()).isEqualTo(6);
+        assertThat(resolved.depth()).isEqualTo(9);
+        assertThat(resolved.thicknessDirection()).isEqualTo(Rib.ThicknessDirection.FROM_TOP);
+        assertThat(resolved.reversed()).isTrue();
+    }
+
+    @Test
     void circularPatternReevaluatesBoundCountsAndAngles() {
         var feature = new BodyPattern(
                         BodyPattern.Kind.CIRCULAR,

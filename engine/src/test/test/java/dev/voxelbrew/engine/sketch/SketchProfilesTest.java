@@ -61,4 +61,23 @@ class SketchProfilesTest {
         assertThat(SketchProfiles.extrusionIssue(geometry(entities)))
                 .isEqualTo("Profile contains an open connecting edge");
     }
+
+    @Test
+    void openProfilesKeepConnectedCurvesAndIgnoreClosedAndConstructionGeometry() {
+        var entities = new ArrayList<>(rectangle("box", 0, 0, 4, 4));
+        entities.add(Sketches.entity("a", LINE, false, 6, 0, 7, 2));
+        entities.add(Sketches.entity("b", LINE, false, 9, 0, 7, 2));
+        entities.add(Sketches.entity("guide", LINE, true, 7, 2, 7, 5));
+        var profiles = SketchProfiles.openProfiles(geometry(entities));
+        assertThat(profiles).hasSize(1);
+        var chain = profiles.getFirst();
+        assertThat(chain.entities()).containsExactly("a", "b");
+        assertThat(chain.curves().types()).containsExactly(1, -1);
+        assertThat(chain.start()).isEqualTo(new Vec(6, 0));
+        assertThat(chain.end()).isEqualTo(new Vec(9, 0));
+        assertThat(SketchProfiles.openProfiles(geometry(entities.reversed()))).containsExactly(chain);
+
+        entities.add(Sketches.entity("branch", LINE, false, 7, 2, 7, 5));
+        assertThat(SketchProfiles.openProfiles(geometry(entities))).isEmpty();
+    }
 }

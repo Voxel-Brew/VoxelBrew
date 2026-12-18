@@ -77,6 +77,8 @@ final class NativeKernel {
     static native long profilePrism(
             int[] types, int[] loops, int[] sizes, double[] parameters, double z, double distance);
 
+    static native long rib(long body, int[] types, int[] loops, int[] sizes, double[] parameters, double[] dimensions);
+
     static native long loft(
             int[][] types,
             int[][] loops,

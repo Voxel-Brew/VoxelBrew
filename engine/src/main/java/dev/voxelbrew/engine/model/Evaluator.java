@@ -16,6 +16,7 @@ import dev.voxelbrew.engine.geometry.SweepGeometry;
 import dev.voxelbrew.engine.sketch.BodyProjection;
 import dev.voxelbrew.engine.sketch.FaceProjection;
 import dev.voxelbrew.engine.sketch.SketchConstraints;
+import dev.voxelbrew.engine.sketch.SketchProfiles;
 import dev.voxelbrew.engine.sketch.SketchSolver;
 import java.io.IOException;
 import java.nio.file.Path;
@@ -63,6 +64,7 @@ public final class Evaluator {
                 when BodyPattern.matches(custom) -> rebuildPattern(custom.id(), BodyPattern.from(custom));
                 case Feature.Custom custom
                 when BodyJoin.matches(custom) -> rebuildJoin(custom.id(), BodyJoin.from(custom));
+                case Feature.Custom custom when Rib.matches(custom) -> rebuildRib(custom.id(), Rib.from(custom));
                 case Feature.Custom custom when CutTargets.through(custom) -> rebuildThroughCut(custom);
                 case Feature.Custom custom -> rebuildCustom(custom, customEvaluator);
                 case Feature.Extrude e -> rebuildExtrude(BodyExtrusion.from(e));
@@ -514,6 +516,35 @@ public final class Evaluator {
             active.put(body.id(), body);
         }
 
+        private void rebuildRib(String id, Rib rib) {
+            var sketch = sketches.get(rib.profile().sketchId());
+            if (sketch == null || !(sketch.profile() instanceof Feature.Constrained constrained)) {
+                throw new ModelException(id, "Rib sketch is missing");
+            }
+            var open = SketchProfiles.openProfiles(constrained.geometry()).stream()
+                    .filter(candidate -> candidate.id().equals(rib.profile().profileId()))
+                    .findFirst()
+                    .orElseThrow(() -> new ModelException(id, "Selected open rib profile no longer exists"));
+            var plane = sketch.plane();
+            modifyTargets(id, List.of(rib.target()), input -> {
+                var frame = plane.frame();
+                Function<Solid, Solid> build = solid -> solid.rib(
+                        open.curves(),
+                        open.start(),
+                        open.end(),
+                        plane.offsetZ() + rib.thicknessOffset(),
+                        rib.thickness(),
+                        rib.reversed(),
+                        rib.depth());
+                if (frame.equals(Transform.IDENTITY)) {
+                    return build.apply(input);
+                }
+                try (var local = input.transformed(frame.inverse())) {
+                    return place(build.apply(local), frame);
+                }
+            });
+        }
+
         private void rebuildPattern(String id, BodyPattern pattern) {
             var source = outputs.get(pattern.source());
             if (source == null || active.get(source.id()) != source) {
@@ -701,6 +732,7 @@ public final class Evaluator {
                         && !BodyLoft.matches(f)
                         && !BodyPattern.matches(f)
                         && !BodyJoin.matches(f)
+                        && !Rib.matches(f)
                         && !CutTargets.through(f))) {
             return replay(
                     document,

@@ -5653,6 +5653,196 @@ class WorkbenchUiTest {
     }
 
     @Test
+    void polishRibPicksAnOpenCurveAndCommitsThePreview() throws Exception {
+        var plane = Feature.Plane.origin("XY");
+        var base = new Feature.Sketch("base", "base-profile", plane, new Feature.Rectangle(0, 0, 40, 10));
+        var solid = new Feature.Extrude("solid", new Feature.ProfileRef("base", "base-profile"), 10);
+        var first = Sketches.entity("a", SketchGeometry.Kind.LINE, false, 8, 11, 32, 11);
+        var second = Sketches.entity("b", SketchGeometry.Kind.LINE, false, 8, 13, 32, 13);
+        var geometry = new SketchGeometry(List.of(first, second), List.of(), List.of());
+        var profile = new Feature.Sketch(
+                "section", "section-profile", new Feature.Plane("section-plane", 5), new Feature.Constrained(geometry));
+        var input = directory.resolve("open rib profile.vxb");
+        DocumentWriter.save(new CadDocument("rib-preview", List.of(base, solid, profile), 3), input, false);
+        fx(() -> workbench.controller().openOriginal(input)).get(20, TimeUnit.SECONDS);
+        ready();
+
+        fx(() -> {
+            var item = ((MenuButton) node("#operations-menu"))
+                    .getItems().stream()
+                            .filter(command -> "rib".equals(command.getId()))
+                            .findFirst()
+                            .orElseThrow();
+            assertThat(item.getText()).isEqualTo("Żebro");
+            var caption = (Label) ((CustomMenuItem) item).getContent();
+            var fragments = ((Pane) caption.getGraphic()).getChildren().getLast();
+            var letter =
+                    (javafx.scene.text.Text) ((Pane) fragments).getChildren().get(1);
+            assertThat(((javafx.scene.text.Text)
+                                    ((Pane) fragments).getChildren().getFirst())
+                            .getText())
+                    .isEqualTo("Żebro (");
+            assertThat(letter.getText()).isEqualTo("I");
+            assertThat(letter.isUnderline()).isTrue();
+            assertThat(item.getAccelerator()).isEqualTo(KeyboardShortcuts.primary("rib"));
+            workbench.fireEvent(new KeyEvent(KeyEvent.KEY_PRESSED, "", "", KeyCode.I, false, false, false, false));
+            assertThat(node("#rib-profile")).isNotNull();
+            workbench.viewport().standardView("Top");
+            return null;
+        });
+        ready();
+        fx(() -> {
+            var viewport = node("#viewport-scene");
+            var screen = workbench.viewport().modelToScreen(new Point3D(10, 13, 5));
+            var local = viewport.screenToLocal(screen);
+            viewport.fireEvent(new MouseEvent(
+                    MouseEvent.MOUSE_CLICKED,
+                    local.getX(),
+                    local.getY(),
+                    screen.getX(),
+                    screen.getY(),
+                    MouseButton.PRIMARY,
+                    1,
+                    false,
+                    false,
+                    false,
+                    false,
+                    false,
+                    false,
+                    false,
+                    true,
+                    false,
+                    true,
+                    new PickResult(viewport, local.getX(), local.getY())));
+            return null;
+        });
+        ready();
+        fx(() -> {
+            assertThat(((ComboBox<?>) node("#rib-profile")).getSelectionModel().getSelectedIndex())
+                    .isEqualTo(1);
+            ((FormulaField) node("#rib-thickness")).setText("1 mm + 2 mm");
+            return null;
+        });
+        ready();
+        fx(() -> {
+            ((CheckBox) node("#rib-reverse")).setSelected(true);
+            return null;
+        });
+        ready();
+        assertThat(volume()).isCloseTo(4000, within(1e-6));
+        fx(() -> {
+            var message = (Label) node("#tool-error");
+            assertThat(message.getText()).contains("Część profilu omija bryłę");
+            assertThat(message.getHeight()).isGreaterThan(30);
+            assertThat(node("#rib-apply").isDisabled()).isTrue();
+            Screenshot.save(
+                    stage.getScene(), Path.of(System.getProperty("voxelbrew.ui.artifacts"), "rib-preview-error.png"));
+            ((CheckBox) node("#rib-reverse")).setSelected(false);
+            ((ComboBox<?>) node("#rib-extent")).getSelectionModel().select(1);
+            var depth = (FormulaField) node("#rib-depth");
+            depth.setText("2 mm + 2 mm");
+            depth.requestFocus();
+            return null;
+        });
+        ready();
+        fx(() -> {
+            ((ScrollPane) node("#modeling-properties-scroll")).setVvalue(1);
+            stage.getScene().getRoot().layout();
+            Screenshot.save(stage.getScene(), Path.of(System.getProperty("voxelbrew.ui.artifacts"), "rib-preview.png"));
+            var apply = (Button) node("#rib-apply");
+            assertThat(apply.isDisabled()).isFalse();
+            apply.fire();
+            return null;
+        });
+        ready();
+        var saved = document();
+        var feature = saved.features().getLast();
+        var rib = Rib.from(feature);
+        assertThat(rib.thickness()).isEqualTo(3);
+        assertThat(saved.parameters().binding(new ParameterSet.Target(feature.id(), "thickness")))
+                .isEqualTo("1 mm + 2 mm");
+        assertThat(saved.parameters().binding(new ParameterSet.Target(feature.id(), "depth")))
+                .isEqualTo("2 mm + 2 mm");
+        assertThat(volume()).isCloseTo(4216, within(1e-6));
+        fx(() -> {
+            ((Button) node("#edit-rib")).fire();
+            assertThat(((FormulaField) node("#rib-thickness")).getText()).isEqualTo("1 mm + 2 mm");
+            assertThat(((FormulaField) node("#rib-depth")).getText()).isEqualTo("2 mm + 2 mm");
+            return null;
+        });
+    }
+
+    @Test
+    void savedRibCanBeRetargetedToAnotherEarlierBody() throws Exception {
+        retargetSavedRib(false);
+    }
+
+    @Test
+    void savedRibWithMissingTargetCanBeRepaired() throws Exception {
+        retargetSavedRib(true);
+    }
+
+    private void retargetSavedRib(boolean missingTarget) throws Exception {
+        var plane = Feature.Plane.origin("XY");
+        var first = new Feature.Sketch("first", "rectangle", plane, new Feature.Rectangle(0, 0, 40, 10));
+        var firstBody = new Feature.Extrude("first-body", new Feature.ProfileRef("first", "rectangle"), 10);
+        var second = new Feature.Sketch("second", "rectangle", plane, new Feature.Rectangle(0, 16, 40, 10));
+        var secondBody = new Feature.Extrude("second-body", new Feature.ProfileRef("second", "rectangle"), 10);
+        var line = Sketches.entity("line", SketchGeometry.Kind.LINE, false, 8, 13, 32, 13);
+        var geometry = new SketchGeometry(List.of(line), List.of(), List.of());
+        var section = new Feature.Sketch(
+                "section", "profile", new Feature.Plane("section-plane", 5), new Feature.Constrained(geometry));
+        var open = dev.voxelbrew.engine.sketch.SketchProfiles.openProfiles(geometry)
+                .getFirst();
+        var firstTarget = new Feature.BodyRef(firstBody.id(), "body");
+        var secondTarget = new Feature.BodyRef(secondBody.id(), "body");
+        var savedTarget = missingTarget ? new Feature.BodyRef("missing-body", "body") : firstTarget;
+        var rib = new Rib(
+                new Feature.ProfileRef(section.id(), open.id()),
+                savedTarget,
+                2,
+                Rib.ThicknessDirection.SYMMETRIC,
+                false,
+                null);
+        var features = List.of(first, firstBody, second, secondBody, section, rib.feature("rib-feature"));
+        var input = directory.resolve("saved rib.vxb");
+        DocumentWriter.save(new CadDocument("saved-rib", features, features.size()), input, false);
+        fx(() -> workbench.controller().openOriginal(input)).get(20, TimeUnit.SECONDS);
+        ready();
+
+        fx(() -> {
+            ((Button) node("#history-5")).fire();
+            ((Button) node("#edit-rib")).fire();
+            var targets = (ComboBox<?>) node("#rib-target");
+            assertThat(targets.getItems().stream()
+                            .map(Feature.BodyRef.class::cast)
+                            .toList())
+                    .containsExactlyElementsOf(
+                            missingTarget
+                                    ? List.of(firstTarget, secondTarget, savedTarget)
+                                    : List.of(firstTarget, secondTarget));
+            assertThat(targets.getValue()).isEqualTo(savedTarget);
+            targets.getSelectionModel().select(1);
+            ((CheckBox) node("#rib-reverse")).setSelected(true);
+            return null;
+        });
+        ready();
+        fx(() -> {
+            var apply = (Button) node("#rib-apply");
+            assertThat(apply.isDisabled()).isFalse();
+            apply.fire();
+            return null;
+        });
+        ready();
+        var saved = directory.resolve("retargeted rib.vxb");
+        DocumentWriter.save(document(), saved, false);
+        fx(() -> workbench.controller().openOriginal(saved)).get(20, TimeUnit.SECONDS);
+        ready();
+        assertThat(Rib.from(document().features().getLast()).target()).isEqualTo(secondTarget);
+        assertThat(volume()).isCloseTo(8144, within(1e-6));
+    }
+
+    @Test
     void extrusionOffersPlanarBodyFacesAndPicksTheClickedFace() throws Exception {
         var plane = Feature.Plane.origin("XY");
         var base = new Feature.Sketch("base", "base-profile", plane, new Feature.Rectangle(0, 0, 25, 20));

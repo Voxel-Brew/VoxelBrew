@@ -135,13 +135,11 @@ public final class FeatureDimensions {
                         revolution.oppositeAngle()));
             }
         } else if (BodyExtrusion.matches(feature)) {
-            var extrusion = BodyExtrusion.from(feature);
-            if (extrusion.end() == null) {
-                length.accept("distance", extrusion.extrusion().distance());
-            }
-            if (extrusion.start() instanceof dev.voxelbrew.engine.model.ExtrusionStart.Offset offset) {
-                length.accept("startOffset", offset.millimeters());
-            }
+            extrusionDimensions(BodyExtrusion.from(feature), length);
+        } else if (Rib.matches(feature)) {
+            var rib = Rib.from(feature);
+            length.accept("thickness", rib.thickness());
+            if (rib.depth() != null) length.accept("depth", rib.depth());
         } else if (BodySweep.matches(feature)) {
             sweepDimensions(feature, result);
         } else if (feature instanceof Feature.EdgeFinish f) {
@@ -150,6 +148,16 @@ public final class FeatureDimensions {
             length.accept("thickness", s.thickness());
         } else if (feature instanceof Feature.SplitBody s) {
             length.accept("offset", s.plane().offset());
+        }
+    }
+
+    private static void extrusionDimensions(
+            BodyExtrusion extrusion, java.util.function.BiConsumer<String, Double> length) {
+        if (extrusion.end() == null) {
+            length.accept("distance", extrusion.extrusion().distance());
+        }
+        if (extrusion.start() instanceof ExtrusionStart.Offset offset) {
+            length.accept("startOffset", offset.millimeters());
         }
     }
 
@@ -184,6 +192,21 @@ public final class FeatureDimensions {
                 .findFirst()
                 .orElseThrow(() -> new IllegalArgumentException(
                         "Unknown or non-drivable dimension: " + feature.id() + "/" + field));
+    }
+
+    private static Feature applyExtrusion(BodyExtrusion extrusion, Map<String, Double> changes) {
+        var start = changes.containsKey("startOffset")
+                ? new ExtrusionStart.Offset(changes.get("startOffset"))
+                : extrusion.start();
+        var e = extrusion.extrusion();
+        return new BodyExtrusion(
+                        new Feature.Extrude(e.id(), e.profile(), changes.getOrDefault("distance", e.distance())),
+                        extrusion.operation(),
+                        extrusion.target(),
+                        extrusion.additionalTargets(),
+                        start,
+                        extrusion.end())
+                .feature();
     }
 
     public static Feature apply(Feature feature, Map<String, Double> changes) {
@@ -233,19 +256,18 @@ public final class FeatureDimensions {
                     c.id(), c.tool(), inputs, changes.getOrDefault("value", c.value()), c.alternate());
         }
         if (BodyExtrusion.matches(feature)) {
-            var extrusion = BodyExtrusion.from(feature);
-            var start = changes.containsKey("startOffset")
-                    ? new dev.voxelbrew.engine.model.ExtrusionStart.Offset(changes.get("startOffset"))
-                    : extrusion.start();
-            var e = extrusion.extrusion();
-            return new BodyExtrusion(
-                            new Feature.Extrude(e.id(), e.profile(), changes.getOrDefault("distance", e.distance())),
-                            extrusion.operation(),
-                            extrusion.target(),
-                            extrusion.additionalTargets(),
-                            start,
-                            extrusion.end())
-                    .feature();
+            return applyExtrusion(BodyExtrusion.from(feature), changes);
+        }
+        if (Rib.matches(feature)) {
+            var rib = Rib.from(feature);
+            return new Rib(
+                            rib.profile(),
+                            rib.target(),
+                            changes.getOrDefault("thickness", rib.thickness()),
+                            rib.thicknessDirection(),
+                            rib.reversed(),
+                            changes.getOrDefault("depth", rib.depth()))
+                    .feature(feature.id());
         }
         if (BodySweep.matches(feature)) return applySweep(feature, changes);
         if (feature instanceof Feature.EdgeFinish f) {

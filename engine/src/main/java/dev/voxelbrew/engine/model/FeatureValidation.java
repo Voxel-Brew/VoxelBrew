@@ -21,13 +21,12 @@ final class FeatureValidation {
             BodySweep.from(feature);
         } else if (BodyJoin.matches(feature)) {
             BodyJoin.from(feature);
+        } else if (Rib.matches(feature)) {
+            Rib.from(feature);
         } else if (CutTargets.through(feature)) {
             CutTargets.throughTargets(feature);
         } else if (feature instanceof Feature.Extrude extrusion) {
-            finite(feature.id(), "distance", extrusion.distance());
-            if (Math.abs(extrusion.distance()) < 1e-6) {
-                throw new ModelException(feature.id(), "distance must have magnitude >= 0.000001 mm");
-            }
+            validateExtrusion(extrusion);
         } else if (feature instanceof Feature.EdgeFinish finish) {
             validateFinish(finish);
         } else if (feature instanceof Feature.Shell shell) {
@@ -40,6 +39,13 @@ final class FeatureValidation {
     private static void validateShell(Feature.Shell shell) {
         positive(shell.id(), "thickness", shell.thickness());
         if (shell.removedFace() < 0) throw new ModelException(shell.id(), "removed face must be nonnegative");
+    }
+
+    private static void validateExtrusion(Feature.Extrude extrusion) {
+        finite(extrusion.id(), "distance", extrusion.distance());
+        if (Math.abs(extrusion.distance()) < 1e-6) {
+            throw new ModelException(extrusion.id(), "distance must have magnitude >= 0.000001 mm");
+        }
     }
 
     private static void validateSplit(Feature.SplitBody split) {

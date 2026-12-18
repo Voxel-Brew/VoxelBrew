@@ -42,6 +42,7 @@ final class KeyboardShortcuts {
             binding(Scope.DESIGN, "operations-menu", false, "O"),
             binding(Scope.DESIGN, "construction-menu", false, "C"),
             binding(Scope.DESIGN, "extrude", false, "E"),
+            binding(Scope.DESIGN, "rib", false, "I"),
             binding(Scope.DESIGN, "sweep", false, "P"),
             binding(Scope.DESIGN, "revolve", false, "R"),
             binding(Scope.DESIGN, "loft", false, "T"),

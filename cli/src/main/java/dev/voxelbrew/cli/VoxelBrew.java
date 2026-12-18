@@ -805,6 +805,8 @@ public final class VoxelBrew implements Runnable {
                     if (diagnostic.state() == Evaluation.State.OK) {
                         if (BodyPattern.matches(feature)) {
                             definition = BodyPattern.from(feature);
+                        } else if (Rib.matches(feature)) {
+                            definition = Rib.from(feature);
                         } else if (BodySweep.matches(feature)) {
                             definition = BodySweep.from(feature);
                         } else if (BodyRevolution.matches(feature)) {

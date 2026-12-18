@@ -134,6 +134,7 @@ public final class Workbench extends BorderPane implements AutoCloseable {
     private final Button splitBody;
 
     private final Button joinBodies;
+    private final Button rib;
 
     private final Button fillet;
 
@@ -201,6 +202,8 @@ public final class Workbench extends BorderPane implements AutoCloseable {
     private String modificationBody;
 
     private BodyJoinEditor joinEditor;
+    private Button ribApply;
+    private RibEditor ribEditor;
     private java.util.function.BiConsumer<String, Integer> loftPick;
     private boolean loftSectionsAvailable;
 
@@ -815,6 +818,7 @@ public final class Workbench extends BorderPane implements AutoCloseable {
         this.splitBody =
                 button(translations.tryTranslate("action.split").orElseThrow(), "split-body", this::beginSplit);
         this.joinBodies = button(translations.translate("action.join_bodies"), "join-bodies-command", this::beginJoin);
+        this.rib = button(translations.translate("action.rib"), "rib", () -> editRib(null));
         this.fillet =
                 button(translations.tryTranslate("action.fillet").orElseThrow(), "fillet", () -> beginFinish(true));
         this.chamfer =
@@ -1009,6 +1013,7 @@ public final class Workbench extends BorderPane implements AutoCloseable {
         inspector.setPrefWidth(270);
         inspector.setMinWidth(240);
         error.setWrapText(true);
+        error.setMinHeight(Region.USE_PREF_SIZE);
         error.setId("tool-error");
         error.getStyleClass().add("error");
         selectionLabel.getStyleClass().add("selection-title");
@@ -1019,6 +1024,7 @@ public final class Workbench extends BorderPane implements AutoCloseable {
         toolActions.getStyleClass().add("inspector-actions");
         toolActions.managedProperty().bind(javafx.beans.binding.Bindings.isNotEmpty(toolActions.getChildren()));
         var scroll = new ScrollPane(form);
+        scroll.setId("modeling-properties-scroll");
         scroll.setFitToWidth(true);
         scroll.setHbarPolicy(ScrollPane.ScrollBarPolicy.NEVER);
         VBox.setVgrow(scroll, Priority.ALWAYS);
@@ -1229,6 +1235,7 @@ public final class Workbench extends BorderPane implements AutoCloseable {
                 QuickMenu.Action.button(parameters, "ƒ"),
                 QuickMenu.Action.button(shell, "□"),
                 QuickMenu.Action.button(splitBody, "◫"),
+                QuickMenu.Action.button(rib, "◿"),
                 QuickMenu.Action.button(joinBodies, "⊕"),
                 QuickMenu.Action.menu(export, "⇥")));
         for (var node : toolActions.getChildren()) {
@@ -1396,11 +1403,7 @@ public final class Workbench extends BorderPane implements AutoCloseable {
     private String defaultFeatureName(Feature feature) {
         if (CutTargets.through(feature)) return translations.translate("action.cut");
         if (BodyExtrusion.matches(feature)) {
-            var operation = BodyExtrusion.from(feature).operation();
-            String name = translations.translate("gui.extrude");
-            return operation == BodyExtrusion.Operation.NEW_BODY
-                    ? name
-                    : name + " · " + translations.translate("extrude." + operation);
+            return extrusionName(BodyExtrusion.from(feature).operation());
         }
         if (feature instanceof ConstructionFeature construction) {
             return translations.translate("construction." + construction.tool().name());
@@ -1426,6 +1429,13 @@ public final class Workbench extends BorderPane implements AutoCloseable {
         return translations.translate(feature instanceof Feature.SplitBody ? "gui.split" : "action.cut");
     }
 
+    private String extrusionName(BodyExtrusion.Operation operation) {
+        String name = translations.translate("gui.extrude");
+        return operation == BodyExtrusion.Operation.NEW_BODY
+                ? name
+                : name + " · " + translations.translate("extrude." + operation);
+    }
+
     private String defaultCustomFeatureName(Feature.Custom custom) {
         if (BodyJoin.matches(custom)) return translations.translate("action.join_bodies");
         if (BodyRevolution.matches(custom)) return translations.translate("action.revolve");
@@ -1434,6 +1444,7 @@ public final class Workbench extends BorderPane implements AutoCloseable {
             return patternName(BodyPattern.from(custom).kind());
         }
         if (BodyLoft.matches(custom)) return translations.translate("loft.name");
+        if (Rib.matches(custom)) return translations.translate("action.rib");
         return translations.translate("feature.custom", custom.type());
     }
 
@@ -1689,12 +1700,7 @@ public final class Workbench extends BorderPane implements AutoCloseable {
         } else if (feature instanceof Feature.Sketch s) {
             inspectSketch(s);
         } else if (BodyExtrusion.matches(feature)) {
-            var definition = BodyExtrusion.from(feature);
-            if (definition.end() == null) {
-                dimension(feature, "distance", definition.extrusion().distance());
-            }
-            referenceEditor(feature, definition.extrusion().profile(), definition.target());
-            inspectExtrusionStart(definition);
+            inspectExtrusion(feature);
         } else if (feature instanceof Feature.EdgeFinish f) {
             dimension(feature, "size", f.size());
             referenceEditor(feature, null, f.body());
@@ -1713,9 +1719,20 @@ public final class Workbench extends BorderPane implements AutoCloseable {
         updateFeatureDiagnostics();
     }
 
+    private void inspectExtrusion(Feature feature) {
+        var definition = BodyExtrusion.from(feature);
+        if (definition.end() == null) {
+            dimension(feature, "distance", definition.extrusion().distance());
+        }
+        referenceEditor(feature, definition.extrusion().profile(), definition.target());
+        inspectExtrusionStart(definition);
+    }
+
     private void inspectCustomFeature(Feature.Custom custom) {
         if (BodyJoin.matches(custom)) {
             inspectBodyJoin(custom);
+        } else if (Rib.matches(custom)) {
+            inspectRib(custom);
         } else if (BodyRevolution.matches(custom)) {
             form.getChildren()
                     .add(button(
@@ -1740,6 +1757,21 @@ public final class Workbench extends BorderPane implements AutoCloseable {
         }
         if (join.keepOriginals()) form.getChildren().add(new Label(translations.translate("join.keep_originals")));
         form.getChildren().add(details);
+    }
+
+    private void inspectRib(Feature feature) {
+        var definition = Rib.from(feature);
+        var details = new InspectorDetails();
+        details.row(
+                translations.translate("rib.profile"),
+                sketchReferenceName(definition.profile().sketchId()));
+        details.row(translations.translate("gui.input_body"), targetLabel(definition.target()));
+        details.row(translations.translate("rib.thickness"), numericText(definition.thickness()));
+        details.row(
+                translations.translate("rib.extent"),
+                definition.depth() == null ? translations.translate("rib.to_next") : numericText(definition.depth()));
+        form.getChildren()
+                .addAll(details, button(translations.translate("parameter.edit"), "edit-rib", () -> editRib(feature)));
     }
 
     private void inspectBodyPattern(Feature feature) {
@@ -2141,6 +2173,10 @@ public final class Workbench extends BorderPane implements AutoCloseable {
         var active = new LinkedHashMap<String, Feature.BodyRef>();
         for (var step : earlier) {
             if (step instanceof Feature.SplitBody split) active.remove(ids.get(split.body()));
+            if (BodyJoin.matches(step)) {
+                var join = BodyJoin.from(step);
+                if (!join.keepOriginals()) join.bodies().forEach(ref -> active.remove(ids.get(ref)));
+            }
             byFeature.getOrDefault(step.id(), List.of()).stream()
                     .sorted(Map.Entry.comparingByKey(Comparator.comparing(Feature.BodyRef::outputName)))
                     .forEach(e -> active.put(e.getValue(), e.getKey()));
@@ -3532,6 +3568,87 @@ public final class Workbench extends BorderPane implements AutoCloseable {
         });
     }
 
+    private void editRib(Feature existing) {
+        cancelTool();
+        var document = controller.snapshot().document();
+        var history = controller.effectiveFeatures().subList(0, document.cursor()).stream()
+                .takeWhile(feature -> existing == null || !feature.id().equals(existing.id()))
+                .toList();
+        var profiles = new ArrayList<RibEditor.Profile>();
+        for (var feature : history) {
+            if (feature instanceof Feature.Sketch sketch
+                    && sketch.profile() instanceof Feature.Constrained constrained) {
+                var open = SketchProfiles.openProfiles(constrained.geometry());
+                for (int i = 0; i < open.size(); i++) {
+                    profiles.add(new RibEditor.Profile(
+                            sketch, open.get(i), sketchReferenceName(sketch.id()) + " · " + (i + 1)));
+                }
+            }
+        }
+        if (profiles.isEmpty()) throw new IllegalArgumentException(translations.translate("rib.no_profile"));
+        var bodies = new LinkedHashMap<Feature.BodyRef, String>();
+        Rib initial;
+        if (existing == null) {
+            var displayed = controller.build().bodies();
+            if (!controller.hasEditableBodies() || displayed.isEmpty()) return;
+            displayed.forEach(body -> bodies.put(body.output(), bodyLabel(body.id())));
+            var target = displayed.stream()
+                    .filter(body -> body.id().equals(selectedBody))
+                    .findFirst()
+                    .orElse(displayed.getFirst());
+            var profile = profiles.stream()
+                    .filter(p -> p.sketch().id().equals(selectedFeature))
+                    .findFirst()
+                    .orElse(profiles.getFirst());
+            initial = new Rib(profile.ref(), target.output(), 2, Rib.ThicknessDirection.SYMMETRIC, false, null);
+        } else {
+            initial = Rib.from(existing);
+            bodies.putAll(historicalBodies(history));
+            bodies.putIfAbsent(initial.target(), targetLabel(initial.target()));
+        }
+
+        String id = existing == null ? "rib-" + document.uuidGenerator().next() : existing.id();
+        var editor = new RibEditor(id, profiles, bodies, initial, formulaParameters(), translations);
+        ribEditor = editor;
+        form.getChildren().setAll(editor);
+        ribApply = operationPanel(translations.translate("action.rib"), "rib-apply", () -> {
+            var feature = editor.definition().feature(id);
+            if (existing == null) controller.add(feature, editor.bindings());
+            else controller.replaceFeature(feature, editor.bindings());
+            selectedFeature = id;
+            selectedBody = null;
+        });
+        viewport.pickRibProfile(editor);
+        Runnable update = () -> previewRib(editor, id, existing != null);
+        Runnable handle = () -> viewport.ribHandle(
+                editor.profile(), initial.thickness() * editor.handleDirection(), editor.reversed(), editor::thickness);
+        editor.onProfileChanged(handle);
+        editor.onReverse(() -> viewport.ribDirection(editor.profile(), editor.reversed()));
+        editor.onChanged(update);
+        handle.run();
+        update.run();
+    }
+
+    private void previewRib(RibEditor editor, String id, boolean editing) {
+        ribApply.setDisable(true);
+        error.setText("");
+        try {
+            if (editor.profile() == null) {
+                controller.cancelPreview();
+                return;
+            }
+            var definition = editor.definition();
+            viewport.updateExtrusionDistance(definition.thickness() * editor.handleDirection());
+            controller.previewBodyFeature(definition.feature(id), editor.bindings(), editing);
+        } catch (IllegalArgumentException invalid) {
+            controller.cancelPreview();
+            error.setText(
+                    invalid.getMessage() == null
+                            ? translations.translate("rib.invalid_dimensions")
+                            : invalid.getMessage());
+        }
+    }
+
     private void editSweep(Feature original) {
         var document = controller.snapshot().document();
         int cursor = original == null ? document.cursor() : document.features().indexOf(original);
@@ -3692,6 +3809,8 @@ public final class Workbench extends BorderPane implements AutoCloseable {
         viewport.pickSweepSketch(null);
         closeRevolutionEditor();
         closeJoinEditor();
+        ribApply = null;
+        ribEditor = null;
         loftPick = null;
         modificationFaces.clear();
         modificationEdges.clear();
@@ -4343,10 +4462,12 @@ public final class Workbench extends BorderPane implements AutoCloseable {
     }
 
     private void populateSolidCommands(MenuButton solidCommands) {
-        for (var command : List.of(extrude, revolve, sweep, cut, fillet, chamfer, shell, splitBody, joinBodies)) {
-            var item =
-                    menuItem(command.getText(), command.getId(), command != revolve && command != sweep, command::fire);
-            item.setGraphic(OperationIcons.icon(command.getId()));
+        for (var command : List.of(extrude, revolve, sweep, rib, cut, fillet, chamfer, shell, splitBody, joinBodies)) {
+            var item = command == rib
+                    ? ribMenuItem()
+                    : menuItem(
+                            command.getText(), command.getId(), command != revolve && command != sweep, command::fire);
+            if (command != rib) item.setGraphic(OperationIcons.icon(command.getId()));
             item.disableProperty().bind(disabledProperty().or(command.disabledProperty()));
             solidCommands.getItems().add(item);
         }
@@ -4358,6 +4479,15 @@ public final class Workbench extends BorderPane implements AutoCloseable {
             item.disableProperty().bind(disabledProperty().or(splitBody.disabledProperty()));
             solidCommands.getItems().add(item);
         }
+    }
+
+    private MenuItem ribMenuItem() {
+        var caption = new Label(rib.getText(), OperationIcons.icon(rib.getId()));
+        ShortcutLabels.install(caption, KeyboardShortcuts.letter(rib.getId()).orElseThrow());
+        var item = new CustomMenuItem(caption);
+        item.setText(rib.getText());
+        configureMenuItem(item, rib.getId(), true, rib::fire);
+        return item;
     }
 
     private MenuItem loftMenuItem() {
@@ -4672,6 +4802,7 @@ public final class Workbench extends BorderPane implements AutoCloseable {
                     constructionMenu.show();
                 }
                 case "extrude" -> extrude.fire();
+                case "rib" -> rib.fire();
                 case "sweep" -> sweep.fire();
                 case "revolve" -> revolve.fire();
                 case "loft" -> fire(loft);
@@ -4723,6 +4854,11 @@ public final class Workbench extends BorderPane implements AutoCloseable {
             viewport.pickEdges(false);
             closeJoinEditor();
             closeRevolutionEditor();
+            if (ribApply != null) {
+                ribApply = null;
+                ribEditor = null;
+                controller.cancelPreview();
+            }
             loftPick = null;
             viewport.clearHandle();
             viewport.isolateProfile(false);
@@ -4909,6 +5045,8 @@ public final class Workbench extends BorderPane implements AutoCloseable {
         splitBody.setDisable(tool != Tool.NONE || !controller.hasEditableBodies());
         joinBodies.setDisable(
                 splitBody.isDisabled() || controller.build().bodies().size() < 2);
+        rib.setDisable(splitBody.isDisabled());
+        refreshRibPreview();
         fillet.setDisable(splitBody.isDisabled());
         chamfer.setDisable(splitBody.isDisabled());
         shell.setDisable(splitBody.isDisabled());
@@ -4916,6 +5054,13 @@ public final class Workbench extends BorderPane implements AutoCloseable {
         customFeature.setDisable(controller.ioBusy() || tool != Tool.NONE || controller.rebuilding());
         revolve.setDisable(customFeature.isDisabled() || !hasRevolutionProfile(activeHistory));
         constrainedSketch.setDisable(customFeature.isDisabled());
+    }
+
+    private void refreshRibPreview() {
+        if (ribApply == null) return;
+        ribApply.setDisable(!controller.canCommitBodyPreview());
+        var issue = controller.ribPreviewIssue();
+        if (!issue.isBlank()) error.setText(ribEditor.previewFailure(issue));
     }
 
     private void refreshLoftCommand(CadDocument document, boolean inputsChanged) {
@@ -4984,11 +5129,13 @@ public final class Workbench extends BorderPane implements AutoCloseable {
         if (controller.rebuilding()) {
             return translations.translate("gui.rebuilding");
         }
+        if (ribEditor != null && !error.getText().isBlank()) return error.getText();
         if (!diagnostics.isBlank()) return diagnostics;
         if (sweepEditor != null && controller.hasPreview()) {
             return translations.translate("sweep.preview");
         }
         if (controller.hasPreview()) {
+            if (ribApply != null) return translations.translate("help.rib-apply");
             if (tool == Tool.OPERATION) return translations.translate("loft.preview_status");
             return translations.translate("gui.preview_release_or_enter_to_commit_escape_to_cancel");
         }

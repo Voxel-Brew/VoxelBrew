@@ -6836,6 +6836,75 @@ class WorkbenchUiTest {
     }
 
     @Test
+    void vxbRestoresModelTreeVisibilityAndExpansion() throws Exception {
+        createRenameBodies();
+        fx(() -> {
+            var tool = dev.voxelbrew.api.model.construction.ConstructionTools.Tool.OFFSET_PLANE;
+            var inputs = List.of(ConstructionFeature.Input.originPlane(2));
+            workbench.controller().add(new ConstructionFeature("lower", tool, inputs, 5, false));
+            workbench.controller().add(new ConstructionFeature("upper", tool, inputs, 20, false));
+            return null;
+        });
+        ready();
+        Path original = directory.resolve("default-tree.vxb");
+        Path saved = directory.resolve("custom-tree.vxb");
+        fx(() -> workbench.controller().save(original, false)).get(20, TimeUnit.SECONDS);
+
+        fx(() -> {
+            var tree = (TreeView<?>) node("#model-tree");
+            var groups = tree.getRoot().getChildren();
+            groups.getFirst().setExpanded(false);
+            assertThat(workbench.controller().dirty()).isTrue();
+            groups.getFirst().setExpanded(true);
+            assertThat(workbench.controller().dirty()).isFalse();
+            groups.getFirst().setExpanded(false);
+            tree.scrollTo(0);
+            tree.layout();
+            ((Button) node("#body-visibility")).fire();
+            ((Button) node("#sketch-visibility-named-sketch0")).fire();
+            groups.get(2).setExpanded(false);
+            tree.scrollTo(tree.getExpandedItemCount() - 1);
+            tree.layout();
+            ((Button) node("#plane-visibility-lower")).fire();
+            groups.getLast().setExpanded(false);
+            return null;
+        });
+        long revision = fx(() -> workbench.controller().snapshot().revision());
+        save(saved);
+        assertThat(fx(() -> workbench.controller().snapshot().revision())).isEqualTo(revision);
+        assertThat(fx(() -> workbench.controller().dirty())).isFalse();
+
+        // Both files contain the same document ID.
+        fx(() -> workbench.controller().openOriginal(original)).get(20, TimeUnit.SECONDS);
+        ready();
+        fx(() -> {
+            var tree = (TreeView<?>) node("#model-tree");
+            assertThat(tree.getRoot().getChildren()).allMatch(javafx.scene.control.TreeItem::isExpanded);
+            return null;
+        });
+        fx(() -> workbench.controller().openOriginal(saved)).get(20, TimeUnit.SECONDS);
+        ready();
+        fx(() -> {
+            var tree = (TreeView<?>) node("#model-tree");
+            assertThat(tree.getRoot().getChildren())
+                    .extracting(javafx.scene.control.TreeItem::isExpanded)
+                    .containsExactly(false, true, false, false);
+            var root = ((SubScene) node("#viewport-scene")).getRoot();
+            for (var body : workbench.controller().build().bodies()) {
+                assertThat(findBodyView(root, "body-" + body.id()).isVisible()).isFalse();
+            }
+            assertThat(root.lookup("#sketch-overlay-named-sketch0")).isNull();
+            assertThat(root.lookup("#sketch-overlay-named-sketch1")).isNotNull();
+            assertThat(root.lookup("#construction-lower").isVisible()).isFalse();
+            assertThat(root.lookup("#construction-upper").isVisible()).isTrue();
+            assertThat(workbench.controller().dirty()).isFalse();
+            Screenshot.save(
+                    stage.getScene(), Path.of(System.getProperty("voxelbrew.ui.artifacts"), "model-tree-restored.png"));
+            return null;
+        });
+    }
+
+    @Test
     void modelTreeEyesToggleSketchesAndBodiesIndependently() throws Exception {
         createRenameBodies();
         fx(() -> {

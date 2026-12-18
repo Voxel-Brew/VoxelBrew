@@ -219,6 +219,7 @@ public final class Workbench extends BorderPane implements AutoCloseable {
     private DocumentController.Build lastBuild;
 
     private String lastDocument = "";
+    private long modelTreeGeneration = -1;
 
     private boolean fitNext = true;
 
@@ -323,7 +324,10 @@ public final class Workbench extends BorderPane implements AutoCloseable {
             visibility.setOnAction(event -> {
                 var entry = getItem();
                 var kind = visibilityKind();
-                if (entry != null && kind != null) viewport.toggleVisibility(kind, entry.id());
+                if (entry != null && kind != null) {
+                    viewport.toggleVisibility(kind, entry.id());
+                    refreshStatus();
+                }
             });
             visibility.setOnMouseClicked(MouseEvent::consume);
             viewport.visibilityRevisionProperty().addListener(new WeakInvalidationListener(visibilityListener));
@@ -1064,6 +1068,7 @@ public final class Workbench extends BorderPane implements AutoCloseable {
         statusbar.getStyleClass().add("status-strip");
         design.setBottom(new VBox(timeline, statusbar));
         installViewportSelection();
+        controller.modelTreeWorkspace(this::captureModelTreeWorkspace);
         controller.onChanged(() -> {
             refresh();
             if (!closed) backups.check(System.nanoTime());
@@ -4045,6 +4050,11 @@ public final class Workbench extends BorderPane implements AutoCloseable {
             root.getChildren().add(group);
         }
         planeRows.setExpanded(true);
+        modelTreeGroups()
+                .values()
+                .forEach(group -> group.expandedProperty().addListener(observable -> {
+                    if (!refreshing) refreshStatus();
+                }));
         tree.setRoot(root);
         tree.setShowRoot(false);
         tree.setEditable(true);
@@ -4319,15 +4329,39 @@ public final class Workbench extends BorderPane implements AutoCloseable {
                 || !lastDocument.equals(document.id());
     }
 
+    private Map<String, TreeItem<Entry>> modelTreeGroups() {
+        return Map.of("operations", operationRows, "sketches", sketchRows, "planes", planeRows, "bodies", bodyRows);
+    }
+
+    private Map<String, String> captureModelTreeWorkspace(Map<String, String> workspace) {
+        var settings = new HashMap<>(workspace);
+        settings.keySet().removeIf(key -> key.startsWith(DocumentController.MODEL_TREE_SETTINGS));
+        viewport.captureModelVisibility(settings, DocumentController.MODEL_TREE_SETTINGS);
+        modelTreeGroups().forEach((name, group) -> {
+            if (!group.isExpanded()) settings.put(DocumentController.MODEL_TREE_SETTINGS + "expanded." + name, "false");
+        });
+        return settings;
+    }
+
+    private void restoreModelTree() {
+        var settings = controller.savedWorkspace();
+        viewport.restoreModelVisibility(settings, DocumentController.MODEL_TREE_SETTINGS);
+        modelTreeGroups()
+                .forEach((name, group) -> group.setExpanded(
+                        !"false".equals(settings.get(DocumentController.MODEL_TREE_SETTINGS + "expanded." + name))));
+    }
+
     private void refreshBodies(CadDocument document, boolean changed) {
-        if (!lastDocument.equals(document.id())) {
+        boolean replaced = modelTreeGeneration != controller.generation();
+        if (replaced) {
+            modelTreeGeneration = controller.generation();
             selectedFeature = null;
             selectedBody = null;
             viewport.select(null);
-            viewport.resetVisibility();
+            restoreModelTree();
             fitNext = true;
         }
-        if (changed || lastBuild != controller.build()) rebuildTree(document);
+        if (replaced || changed || lastBuild != controller.build()) rebuildTree(document);
         if (lastBuild != controller.build()) {
             viewport.showBodies(controller.build().bodies());
             viewport.showConstruction(controller.build().construction(), id -> {

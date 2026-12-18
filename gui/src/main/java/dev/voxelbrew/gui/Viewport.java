@@ -935,10 +935,28 @@ public final class Viewport extends StackPane {
         visibilityChanged();
     }
 
-    void resetVisibility() {
+    void captureModelVisibility(Map<String, String> settings, String prefix) {
+        hiddenBodies.forEach(id -> settings.put(prefix + "body." + id, "false"));
+        hiddenPlanes.forEach(id -> settings.put(prefix + "plane." + id, "false"));
+        sketchVisibilityOverrides.forEach((id, show) -> settings.put(prefix + "sketch." + id, show.toString()));
+    }
+
+    void restoreModelVisibility(Map<String, String> settings, String prefix) {
         hiddenBodies.clear();
         hiddenPlanes.clear();
         sketchVisibilityOverrides.clear();
+        String bodyPrefix = prefix + "body.";
+        String planePrefix = prefix + "plane.";
+        String sketchPrefix = prefix + "sketch.";
+        settings.forEach((key, value) -> {
+            if (key.startsWith(bodyPrefix) && value.equals("false")) {
+                hiddenBodies.add(key.substring(bodyPrefix.length()));
+            } else if (key.startsWith(planePrefix) && value.equals("false")) {
+                hiddenPlanes.add(key.substring(planePrefix.length()));
+            } else if (key.startsWith(sketchPrefix) && (value.equals("true") || value.equals("false"))) {
+                sketchVisibilityOverrides.put(key.substring(sketchPrefix.length()), Boolean.valueOf(value));
+            }
+        });
         applyBodyVisibility();
         applyPlaneVisibility();
         renderSketches();

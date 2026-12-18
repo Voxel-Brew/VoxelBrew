@@ -330,6 +330,11 @@ final class DevicePane extends BorderPane implements AutoCloseable {
         return button;
     }
 
+    List<QuickMenu.Action> searchActions() {
+        return QuickMenu.controls(
+                this, "device-manage", "device-refresh", "device-home", "device-cameraStart", "device-cameraStop");
+    }
+
     private Button button(String id, Runnable action) {
         var button = new Button(t(id));
         button.setId("device-" + id);

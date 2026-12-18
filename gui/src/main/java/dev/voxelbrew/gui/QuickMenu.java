@@ -21,6 +21,8 @@ import javafx.stage.Screen;
 final class QuickMenu implements AutoCloseable {
     private final Node surface;
 
+    private final KeyboardShortcuts.Scope scope;
+
     private final Parent theme;
 
     private final TranslationService text;
@@ -77,8 +79,9 @@ final class QuickMenu implements AutoCloseable {
                 case CheckBox check -> check.selectedProperty();
                 default -> null;
             };
-            return new Action(
-                    source.getId(), source.getText(), icon, source.disabledProperty(), selected, source::fire);
+            String label = source.getText();
+            if (label == null || label.isBlank()) label = source.getAccessibleText();
+            return new Action(source.getId(), label, icon, source.disabledProperty(), selected, source::fire);
         }
 
         static Action menu(MenuItem source, String icon) {
@@ -88,7 +91,7 @@ final class QuickMenu implements AutoCloseable {
 
     record Content(List<Action> radial, List<Action> additional) {}
 
-    private static Map<String, String> shortcutLetters(Content commands) {
+    private static Map<String, String> shortcutLetters(Content commands, KeyboardShortcuts.Scope scope) {
         var actions = new ArrayList<>(commands.radial());
         actions.addAll(commands.additional());
         var letters = new LinkedHashMap<String, String>();
@@ -96,13 +99,13 @@ final class QuickMenu implements AutoCloseable {
             KeyboardShortcuts.letter(action.id()).ifPresent(key -> letters.put(action.id(), key));
         }
         for (var action : actions) {
-            if (letters.containsKey(action.id())) continue;
+            if (KeyboardShortcuts.display(action.id()).isPresent()) continue;
             String candidates = action.label().toUpperCase(Locale.ROOT) + "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
             candidates
                     .chars()
                     .filter(c -> c >= 'A' && c <= 'Z')
                     .mapToObj(c -> Character.toString((char) c))
-                    .filter(key -> !letters.containsValue(key))
+                    .filter(key -> !letters.containsValue(key) && KeyboardShortcuts.availablePopupLetter(scope, key))
                     .findFirst()
                     .ifPresent(key -> letters.put(action.id(), key));
         }
@@ -157,6 +160,7 @@ final class QuickMenu implements AutoCloseable {
 
     QuickMenu(
             Node surface,
+            KeyboardShortcuts.Scope scope,
             Parent theme,
             TranslationService text,
             Supplier<Content> content,
@@ -164,6 +168,7 @@ final class QuickMenu implements AutoCloseable {
             BiConsumer<Double, Double> pan,
             Predicate<Node> accepts) {
         this.surface = surface;
+        this.scope = scope;
         this.theme = theme;
         this.text = text;
         this.content = content;
@@ -256,6 +261,8 @@ final class QuickMenu implements AutoCloseable {
             } else {
                 ShortcutLabels.install(button, letter);
             }
+        } else {
+            ShortcutLabels.installBinding(button, action.id(), true);
         }
         button.setMaxWidth(Double.MAX_VALUE);
         button.setOnAction(e -> {
@@ -281,7 +288,7 @@ final class QuickMenu implements AutoCloseable {
         var heading = new Label(text.translate("quick.actions"));
         heading.getStyleClass().add("quick-menu-heading");
         root.getChildren().add(heading);
-        var letters = shortcutLetters(commands);
+        var letters = shortcutLetters(commands, scope);
         var ring = radialButtons(commands, letters);
         var workspaceButton = new MenuButton(text.translate("quick.workspace"));
         workspaceButton.setId("quick-workspaces");
@@ -355,9 +362,16 @@ final class QuickMenu implements AutoCloseable {
     }
 
     private void installPopupKeys(Parent root, MenuButton workspaceButton, Map<String, String> letters) {
-        var shortcuts = new HashMap<KeyCombination, Button>();
-        letters.forEach((id, letter) ->
-                shortcuts.put(KeyCombination.keyCombination(letter), (Button) root.lookup("#quick-" + id)));
+        var shortcuts = new HashMap<KeyCombination, ButtonBase>();
+        for (var button : buttons) {
+            String id = button.getId().substring("quick-".length());
+            String letter = letters.get(id);
+            if (letter == null) {
+                KeyboardShortcuts.menuAccelerator(id).ifPresent(key -> shortcuts.put(key, button));
+            } else {
+                shortcuts.put(KeyCombination.keyCombination(letter), button);
+            }
+        }
         root.addEventFilter(KeyEvent.KEY_PRESSED, event -> {
             if (event.getCode() == KeyCode.ESCAPE) {
                 hide();
@@ -372,12 +386,20 @@ final class QuickMenu implements AutoCloseable {
             } else if (!workspaceButton.isShowing()) {
                 shortcuts.forEach((key, button) -> {
                     if (key.match(event)) {
-                        event.consume();
+                        KeyboardShortcuts.consume(event, surface.getScene());
                         button.fire();
                     }
                 });
             }
         });
+    }
+
+    void search(dev.voxelbrew.api.userconfig.UserConfigService configuration, String context) {
+        hide();
+        var commands = content.get();
+        var actions = new ArrayList<>(commands.radial());
+        actions.addAll(commands.additional());
+        CommandToolbox.show(theme, text, configuration, context, actions);
     }
 
     void hide() {

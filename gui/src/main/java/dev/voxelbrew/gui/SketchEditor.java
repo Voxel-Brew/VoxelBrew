@@ -116,6 +116,7 @@ final class SketchEditor extends BorderPane implements AutoCloseable {
     private final List<DimensionHit> dimensionHits = new ArrayList<>();
 
     private final QuickMenu quickMenu;
+    private final dev.voxelbrew.api.userconfig.UserConfigService configuration;
 
     private final boolean dark;
 
@@ -217,6 +218,8 @@ final class SketchEditor extends BorderPane implements AutoCloseable {
             List<Feature> features,
             ParameterSet parameters,
             TranslationService translations,
+            dev.voxelbrew.api.userconfig.UserConfigService configuration,
+            Draw initialTool,
             java.util.function.BiConsumer<Feature.Sketch, ParameterSet> accept) {
         var scene = stage.getScene();
         Parent previous = WindowFrame.content(scene);
@@ -232,6 +235,8 @@ final class SketchEditor extends BorderPane implements AutoCloseable {
                 parameters,
                 previous.getStyleClass().contains("dark"),
                 translations,
+                configuration,
+                initialTool,
                 accept);
         editor.getStylesheets().setAll(previous.getStylesheets());
         editor.getStyleClass().addAll(previous.getStyleClass());
@@ -244,7 +249,9 @@ final class SketchEditor extends BorderPane implements AutoCloseable {
         boolean disabled = previous.isDisable();
         previous.setDisable(true);
         javafx.event.EventHandler<KeyEvent> escape = event -> {
-            if (event.getCode() == KeyCode.ESCAPE && WindowFrame.content(scene) == host) {
+            if (event.getTarget() != scene
+                    && KeyboardShortcuts.primary("sketch-tool-select").match(event)
+                    && WindowFrame.content(scene) == host) {
                 event.consume();
                 if (editor.dimensionEntry != null) editor.closeDimensionEntry();
                 else {
@@ -373,6 +380,8 @@ final class SketchEditor extends BorderPane implements AutoCloseable {
             ParameterSet parameters,
             boolean dark,
             TranslationService translations,
+            dev.voxelbrew.api.userconfig.UserConfigService configuration,
+            Draw initialTool,
             java.util.function.BiConsumer<Feature.Sketch, ParameterSet> accept) {
         this.translations = translations;
         pointerNumber = java.text.NumberFormat.getNumberInstance(translations.currentLocale());
@@ -511,7 +520,7 @@ final class SketchEditor extends BorderPane implements AutoCloseable {
                         redo,
                         button(translations.translate("action.fit"), "sketch-fit", () -> fit(false)),
                         button(
-                                "F1",
+                                KeyboardShortcuts.primary("keyboard-shortcuts").getDisplayText(),
                                 "keyboard-shortcuts",
                                 () -> KeyboardShortcuts.show(getScene().getWindow(), translations)));
         var menu = new MenuButton(translations.translate("gui.constraints"));
@@ -603,11 +612,13 @@ final class SketchEditor extends BorderPane implements AutoCloseable {
         controller.onChanged(this::refresh);
         installGestures();
         installSizeShortcuts();
+        this.configuration = configuration;
         installShortcuts(menu);
-        tool(Draw.SELECT);
+        tool(initialTool);
         refresh();
         quickMenu = new QuickMenu(
                 canvas,
+                KeyboardShortcuts.Scope.SKETCH,
                 this,
                 translations,
                 () -> new QuickMenu.Content(
@@ -627,6 +638,11 @@ final class SketchEditor extends BorderPane implements AutoCloseable {
                                 "sketch-tool-spline",
                                 "sketch-tool-polygon",
                                 "sketch-create-type",
+                                "sketch-operation-fillet",
+                                "sketch-project",
+                                "sketch-dimension",
+                                "sketch-toggle-construction",
+                                "sketch-fit",
                                 "constraint-cancel")),
                 () -> QuickMenu.sketchWorkspaces(translations),
                 (dx, dy) -> {
@@ -1865,7 +1881,8 @@ final class SketchEditor extends BorderPane implements AutoCloseable {
             action.setAccessibleText(name);
             String help =
                     translations.translate(key.equals("action.fillet") ? "help.sketch-fillet" : "sketch.copy.select");
-            UiHelp.describe(action, name + " · " + help);
+            UiHelp.describe(action, KeyboardShortcuts.describe(translations, action.getId(), name + " · " + help));
+            shortcutActions.put(action.getId(), action);
             action.setOnAction(event -> showOperation(key, help));
             bar.getChildren().add(action);
         }
@@ -2694,7 +2711,7 @@ final class SketchEditor extends BorderPane implements AutoCloseable {
             if (isDisabled() || menu.isShowing()) return;
             var focus = getScene().getFocusOwner();
             if (KeyboardShortcuts.textUndo(e, focus)) return;
-            if (e.getCode() == KeyCode.ESCAPE) {
+            if (KeyboardShortcuts.primary("sketch-tool-select").match(e)) {
                 if (dimensionEntry != null) closeDimensionEntry();
                 else {
                     cancelDrawing();
@@ -2828,6 +2845,10 @@ final class SketchEditor extends BorderPane implements AutoCloseable {
         String action = KeyboardShortcuts.match(KeyboardShortcuts.Scope.SKETCH, e, focus);
         if (action != null) {
             KeyboardShortcuts.consume(e, getScene());
+            if (action.equals("command-search")) {
+                quickMenu.search(configuration, "sketch");
+                return;
+            }
             if (action.equals("sketch-remove-constraint")
                     && constraints.getSelectionModel().getSelectedItem() == null
                     && focus != constraints

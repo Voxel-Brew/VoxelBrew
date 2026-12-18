@@ -83,7 +83,7 @@ public record BodyExtrusion(
         }
     }
 
-    private static ExtrusionStart.BodyFace decodeFace(DocumentProto.FaceSupport face) {
+    static ExtrusionStart.BodyFace decodeFace(DocumentProto.FaceSupport face) {
         return new ExtrusionStart.BodyFace(
                 new Feature.BodyRef(
                         face.getBody().getFeatureId(), face.getBody().getOutputName()),
@@ -94,7 +94,7 @@ public record BodyExtrusion(
                 face.getCount());
     }
 
-    private static DocumentProto.FaceSupport encodeFace(ExtrusionStart.BodyFace face) {
+    static DocumentProto.FaceSupport encodeFace(ExtrusionStart.BodyFace face) {
         return DocumentProto.FaceSupport.newBuilder()
                 .setBody(CutTargets.encode(face.body()))
                 .setNormalX(face.nx())

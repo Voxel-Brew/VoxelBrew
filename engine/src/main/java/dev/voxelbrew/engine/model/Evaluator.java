@@ -46,6 +46,8 @@ public final class Evaluator {
                 case Feature.Custom custom
                 when BodyExtrusion.matches(custom) -> rebuildExtrude(BodyExtrusion.from(custom));
                 case Feature.Custom custom
+                when BodyLoft.matches(custom) -> rebuildLoft(custom.id(), BodyLoft.from(custom));
+                case Feature.Custom custom
                 when BodyPattern.matches(custom) -> rebuildPattern(custom.id(), BodyPattern.from(custom));
                 case Feature.Custom custom
                 when BodyJoin.matches(custom) -> rebuildJoin(custom.id(), BodyJoin.from(custom));
@@ -238,6 +240,41 @@ public final class Evaluator {
                 outputs.put(additional.output(), additional);
                 active.put(additional.id(), additional);
             }
+        }
+
+        private void rebuildLoft(String id, BodyLoft loft) {
+            var sections = new ArrayList<Solid.LoftSection>();
+            for (var section : loft.sections()) {
+                sections.add(
+                        switch (section) {
+                            case BodyLoft.SketchSection s -> {
+                                var sketch = profile(id, s.profile(), sketches);
+                                yield new Solid.LoftSection.Sketch(
+                                        BodyLoft.planarProfile(sketch, s.profile()),
+                                        sketch.plane().placement());
+                            }
+                            case BodyLoft.FaceSection f -> {
+                                var source = outputs.get(f.face().body());
+                                if (source == null) throw new ModelException(id, "Missing loft section body");
+                                yield new Solid.LoftSection.Face(
+                                        source.solid(), f.resolve(source.solid().planarFaces()));
+                            }
+                        });
+            }
+            var solid = Solid.loft(sections, loft.mergeEdges());
+            owned.add(solid);
+            if (loft.operation() == BodyLoft.Operation.NEW_BODY) {
+                var body = new Evaluation.Body(id + ".body", new Feature.BodyRef(id, "body"), solid);
+                outputs.put(body.output(), body);
+                active.put(body.id(), body);
+                return;
+            }
+            modifyTargets(id, loft.targets(), input -> switch (loft.operation()) {
+                case JOIN -> input.join(List.of(solid));
+                case CUT -> input.combine(List.of(solid), true);
+                case INTERSECT -> input.intersect(List.of(solid));
+                case NEW_BODY -> throw new IllegalStateException("New loft body has no target");
+            });
         }
 
         private Feature.Plane extrusionPlane(String id, ExtrusionStart.Plane reference) {

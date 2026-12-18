@@ -49,6 +49,20 @@ class GeometryInputs {
                         CutTargets.throughTargets(custom).bodies());
             case Feature.ThroughCut cut -> targets(cut.profile(), List.of(cut.body()));
             case Feature.Custom custom
+            when BodyLoft.matches(custom) -> {
+                var loft = BodyLoft.from(custom);
+                var inputs = new ArrayList<>(loft.targets());
+                for (var section : loft.sections()) {
+                    inputs.add(
+                            switch (section) {
+                                case BodyLoft.SketchSection s ->
+                                    definition(s.profile().sketchId());
+                                case BodyLoft.FaceSection f -> f.face().body();
+                            });
+                }
+                yield inputs;
+            }
+            case Feature.Custom custom
             when BodyPattern.matches(custom) -> List.of(BodyPattern.from(custom).source());
             case Feature.Custom custom
             when BodyJoin.matches(custom) -> BodyJoin.from(custom).bodies();

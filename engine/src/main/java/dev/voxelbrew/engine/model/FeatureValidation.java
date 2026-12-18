@@ -11,6 +11,8 @@ final class FeatureValidation {
             validateSketch(sketch);
         } else if (feature instanceof Feature.Custom && BodyExtrusion.matches(feature)) {
             validate(BodyExtrusion.from(feature).extrusion());
+        } else if (BodyLoft.matches(feature)) {
+            BodyLoft.from(feature);
         } else if (BodyPattern.matches(feature)) {
             BodyPattern.from(feature);
         } else if (BodyJoin.matches(feature)) {

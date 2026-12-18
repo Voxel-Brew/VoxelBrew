@@ -3264,11 +3264,7 @@ public final class Workbench extends BorderPane implements AutoCloseable {
         var initialSections = loftInitialSections(initial, sections, bodies, viewportSections);
         var editor = new LoftEditor(sections, bodies, initialSections, initial, translations);
         var id = existing == null ? "loft-" + document.uuidGenerator().next() : existing.id();
-        var preview = button(
-                translations.translate("construction.preview"),
-                "loft-preview",
-                () -> controller.previewFeature(editor.definition().feature(id), existing != null));
-        form.getChildren().setAll(editor, preview);
+        form.getChildren().setAll(editor);
         var apply = operationPanel(translations.translate("loft.name"), "loft-apply", () -> {
             var feature = editor.definition().feature(id);
             if (existing == null) controller.add(feature);
@@ -3276,13 +3272,23 @@ public final class Workbench extends BorderPane implements AutoCloseable {
             selectedFeature = id;
             selectedBody = null;
         });
-        loftPick = (source, face) -> editor.addSection(
-                viewportSections.getOrDefault(source, Map.of()).get(face));
+        loftPick = (source, face) -> addPickedLoftSection(
+                editor, viewportSections.getOrDefault(source, Map.of()).get(face));
         editor.onChange(() -> {
-            controller.cancelPreview();
-            apply.setDisable(!editor.canApply());
-            preview.setDisable(!editor.canApply());
+            boolean available = editor.canApply();
+            apply.setDisable(!available);
+            if (available) controller.previewFeature(editor.definition().feature(id), existing != null);
+            else controller.cancelPreview();
         });
+    }
+
+    private void addPickedLoftSection(LoftEditor editor, BodyLoft.Section section) {
+        if (section instanceof BodyLoft.FaceSection f
+                && controller.build().bodies().stream()
+                        .noneMatch(body -> body.output().equals(f.face().body()))) {
+            return;
+        }
+        editor.addSection(section);
     }
 
     private void addLoftSketchSections(
@@ -4309,7 +4315,7 @@ public final class Workbench extends BorderPane implements AutoCloseable {
                 return;
             }
             if (loftPick != null) {
-                if (!controller.rebuilding() && !controller.hasPreview()) loftPick.accept(id, face);
+                loftPick.accept(id, face);
                 return;
             }
             if (tool != Tool.NONE || controller.rebuilding()) return;
@@ -4446,6 +4452,7 @@ public final class Workbench extends BorderPane implements AutoCloseable {
                 && (revision != draftRevision || controller.generation() != draftGeneration)) {
             tool = Tool.NONE;
             closeJoinEditor();
+            loftPick = null;
             viewport.clearHandle();
             viewport.isolateProfile(false);
             inspect();

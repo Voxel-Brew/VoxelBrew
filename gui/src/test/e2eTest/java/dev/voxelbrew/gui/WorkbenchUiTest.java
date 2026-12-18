@@ -10874,6 +10874,7 @@ class WorkbenchUiTest {
         click("loft");
         fx(() -> {
             assertThat(node("#loft-apply").isDisabled()).isTrue();
+            assertThat(workbench.lookup("#loft-preview")).isNull();
             var inputChoice = (ComboBox<?>) node("#loft-section");
             var add = (Button) node("#loft-add-section");
             inputChoice.getSelectionModel().selectFirst();
@@ -10881,15 +10882,36 @@ class WorkbenchUiTest {
             inputChoice.getSelectionModel().selectFirst();
             add.fire();
             assertThat(node("#loft-apply").isDisabled()).isFalse();
+            assertThat(workbench.controller().hasPreview()).isTrue();
+            return null;
+        });
+        ready();
+        fx(() -> {
+            assertThat(workbench.controller().build().bodies()).hasSize(1);
+            ((Button) node("#loft-remove-section")).fire();
+            assertThat(node("#loft-apply").isDisabled()).isTrue();
+            assertThat(workbench.controller().hasPreview()).isFalse();
+            return null;
+        });
+        ready();
+        fx(() -> {
+            assertThat(workbench.controller().build().bodies()).isEmpty();
+            ((ComboBox<?>) node("#loft-section")).getSelectionModel().selectFirst();
+            ((Button) node("#loft-add-section")).fire();
+            return null;
+        });
+        ready();
+        var firstPreview = fx(() -> workbench.controller().build());
+        fx(() -> {
             ((Button) node("#loft-move-up")).fire();
             assertThat(((ListView<?>) node("#loft-sections")).getItems().getFirst())
                     .isEqualTo(new BodyLoft.SketchSection(new Feature.ProfileRef("top", "profile")));
-            ((Button) node("#loft-preview")).fire();
             return null;
         });
         ready();
         fx(() -> {
             assertThat(workbench.controller().snapshot().document().features()).hasSize(2);
+            assertThat(workbench.controller().build()).isNotSameAs(firstPreview);
             assertThat(workbench.controller().build().bodies()).hasSize(1);
             Screenshot.save(stage.getScene(), Path.of(System.getProperty("voxelbrew.ui.artifacts"), "loft.png"));
             ((Button) node("#loft-apply")).fire();

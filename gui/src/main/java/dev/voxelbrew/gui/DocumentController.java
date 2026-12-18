@@ -829,6 +829,7 @@ public final class DocumentController implements AutoCloseable {
     }
 
     void previewFeature(Feature feature, boolean replace) {
+        if (feature.equals(preview)) return;
         var temporary = new ModelSession(session.document());
         if (replace) temporary.replace(feature);
         else temporary.add(feature);

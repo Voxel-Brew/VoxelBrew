@@ -15,6 +15,12 @@ public final class SketchProfiles {
 
     public record Region(String id, PlanarProfile profile) {}
 
+    public record OpenProfile(String id, List<String> entities, PlanarProfile curves, Vec start, Vec end, Vec handle) {
+        public OpenProfile {
+            entities = List.copyOf(entities);
+        }
+    }
+
     private record Junction(String id, Vec position) {}
 
     private record Edge(Entity entity, boolean reversed, Vec start, Vec end) {
@@ -34,6 +40,52 @@ public final class SketchProfiles {
                     "Profile contains separate regions; choose one region or extrude them as separate bodies");
         }
         return regions.getFirst().profile();
+    }
+
+    /** Unbranched open components of the sketch, with stable references to the original curves. */
+    public static List<OpenProfile> openProfiles(SketchGeometry geometry) {
+        var directed = new ArrayList<Edge>();
+        geometry.entities().stream()
+                .filter(entity -> !entity.construction()
+                        && !entity.loop()
+                        && entity.kind() != Kind.POINT
+                        && entity.kind() != Kind.TEXT
+                        && !Sketches.projected(entity.id()))
+                .sorted(Comparator.comparing(Entity::id))
+                .forEach(entity -> {
+                    var edge = new Edge(entity, false);
+                    if (edge.start().distance(edge.end()) <= TOLERANCE) return;
+                    directed.add(edge);
+                    directed.add(edge.reverse());
+                });
+        var outgoing = outgoingEdges(directed);
+        var visited = new HashSet<Entity>();
+        var profiles = new ArrayList<OpenProfile>();
+        for (var start : directed) {
+            if (outgoing.get(start.start()).size() != 1 || visited.contains(start.entity())) continue;
+            var path = new ArrayList<Edge>();
+            var edge = start;
+            while (visited.add(edge.entity())) {
+                path.add(edge);
+                var next = outgoing.get(edge.end());
+                if (next.size() == 1) {
+                    if (start.start().distance(edge.end()) > TOLERANCE) {
+                        profiles.add(new OpenProfile(
+                                UUID.nameUUIDFromBytes(regionId(path).getBytes(java.nio.charset.StandardCharsets.UTF_8))
+                                        .toString(),
+                                path.stream().map(e -> e.entity().id()).toList(),
+                                new PlanarProfile(List.of(segments(path, false))),
+                                start.start(),
+                                edge.end(),
+                                path.get(path.size() / 2).entity().at(.5)));
+                    }
+                    break;
+                }
+                if (next.size() != 2) break;
+                edge = next.getFirst().entity().equals(edge.entity()) ? next.getLast() : next.getFirst();
+            }
+        }
+        return List.copyOf(profiles);
     }
 
     private static int[] enclosingLoops(List<List<Edge>> loops, List<List<Vec>> polygons, double[] areas) {

@@ -28,6 +28,7 @@ final class OperationIcons {
                     case "constrained-sketch" -> "M2 2H13V6 M2 2V18H13V14 M7 13L9 9L16 2L19 5L12 12Z";
                     case "extrude" ->
                         "M2 11L10 7L18 11V16L10 20L2 16Z M2 11L10 15L18 11 M10 15V20 M10 10V1 M6 5L10 1L14 5";
+                    case "rib" -> "M2 3V16L10 20L19 15 M5 15V5L16 15L9 18Z M5 5L8 4L19 14L16 15";
                     case "sweep" ->
                         "M2 15L6 13L10 15V19L6 21L2 19Z M6 13Q7 7 11 8Q16 10 18 2 M10 15Q12 11 15 12Q20 11 21 5";
                     case "revolve" ->

@@ -49,7 +49,7 @@ class KeyboardShortcutsTest {
                     .as(id)
                     .isTrue();
         }
-        for (var id : List.of("extrude", "sweep", "loft", "cut", "split-body")) {
+        for (var id : List.of("extrude", "sweep", "rib", "loft", "cut", "split-body")) {
             assertThat(KeyboardShortcuts.menuAccelerator(id).orElseThrow()).isEqualTo(KeyboardShortcuts.primary(id));
         }
     }
@@ -74,6 +74,8 @@ class KeyboardShortcutsTest {
     @Test
     void modelingKeysRequireExactModifiersAndDoNotHijackCopyOrAltGr() {
         assertThat(match(KeyCode.K, false, false, false)).isEqualTo("constrained-sketch");
+        assertThat(match(KeyCode.I, false, false, false)).isEqualTo("rib");
+        assertThat(match(KeyCode.I, false, true, false)).isNull();
         assertThat(match(KeyCode.R, false, false, false)).isEqualTo("revolve");
         assertThat(match(KeyCode.R, false, true, false)).isNull();
         assertThat(match(KeyCode.R, false, false, true)).isNull();

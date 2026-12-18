@@ -65,6 +65,11 @@ class GeometryInputs {
             when BodyPattern.matches(custom) -> List.of(BodyPattern.from(custom).source());
             case Feature.Custom custom
             when BodyJoin.matches(custom) -> BodyJoin.from(custom).bodies();
+            case Feature.Custom custom
+            when Rib.matches(custom) -> {
+                var rib = Rib.from(custom);
+                yield targets(rib.profile(), List.of(rib.target()));
+            }
             case Feature.Custom ignored -> List.of();
             case Feature.SplitBody split -> List.of(split.body());
             case Feature.EdgeFinish finish -> List.of(finish.body());

@@ -91,6 +91,7 @@ final class FeatureTimeline extends HBox implements AutoCloseable {
         if (dev.voxelbrew.engine.model.BodySweep.matches(feature)) return OperationIcons.icon("sweep");
         if (BodyRevolution.matches(feature)) return OperationIcons.icon("revolve");
         if (dev.voxelbrew.engine.model.BodyJoin.matches(feature)) return OperationIcons.icon("join");
+        if (dev.voxelbrew.engine.model.Rib.matches(feature)) return OperationIcons.icon("rib");
         if (dev.voxelbrew.engine.model.BodyPattern.matches(feature)) {
             return OperationIcons.icon(dev.voxelbrew.engine.model.BodyPattern.from(feature)
                     .kind()

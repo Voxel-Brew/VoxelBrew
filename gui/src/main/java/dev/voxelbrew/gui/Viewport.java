@@ -533,10 +533,15 @@ public final class Viewport extends StackPane {
 
     /** Thin visible curves remain pickable despite native mouse rounding and viewport resizing. */
     private SketchPick nearbySketch(double x, double y) {
+        return nearbySketchCurve(x, y, (sketch, entity) -> true);
+    }
+
+    private SketchPick nearbySketchCurve(double x, double y, java.util.function.BiPredicate<String, String> eligible) {
         if (sketches.isMouseTransparent() || !sketches.isVisible()) return null;
         double nearest = 4 * 4; // logical screen pixels, independent of zoom and CAD millimeters
         SketchPick picked = null;
         for (var candidate : sketchPicks) {
+            if (!eligible.test(candidate.featureId(), candidate.entityId())) continue;
             if (!inFrontOfCamera(candidate.a()) || !inFrontOfCamera(candidate.b())) continue;
             var a = modelToScreen(candidate.a());
             var b = modelToScreen(candidate.b());
@@ -1161,6 +1166,22 @@ public final class Viewport extends StackPane {
         };
     }
 
+    void pickRibProfile(RibEditor editor) {
+        extrusionPick = event -> {
+            for (var node = event.getPickResult().getIntersectedNode(); node != null; node = node.getParent()) {
+                if (node == handle) return;
+            }
+            var picked = nearbySketchCurve(event.getScreenX(), event.getScreenY(), editor::canPick);
+            if (picked != null) {
+                editor.pick(picked.featureId(), picked.entityId());
+            } else if (event.getPickResult().getIntersectedNode() instanceof MeshView view
+                    && view.getParent() == bodies) {
+                var body = shownBodies.get(view.getId().substring("body-".length()));
+                if (body != null) editor.pickTarget(body.output());
+            }
+        };
+    }
+
     void isolateProfile(boolean isolate) {
         if (isolate == (beforeProfileEdit != null)) return;
         if (isolate) {
@@ -1311,14 +1332,66 @@ public final class Viewport extends StackPane {
                     .average()
                     .orElse(0);
         }
-        var point = sketch.plane().placement().apply(x, y, 0);
-        var matrix = sketch.plane().frame().matrix();
+        distanceHandle(sketch.plane(), x, y, value, "extrusion-handle", preview, accept);
+    }
+
+    void ribHandle(RibEditor.Profile profile, double value, boolean reversed, DoubleConsumer update) {
+        handle.getChildren().clear();
+        profileHighlights.getChildren().clear();
+        requestLayout();
+        if (profile == null) return;
+        var plane = profile.sketch().plane();
+        var geometry = ((Feature.Constrained) profile.sketch().profile()).geometry();
+        var path = new Path();
+        for (var id : profile.open().entities()) {
+            var points = geometry.entity(id).sample();
+            var first = points.getFirst();
+            path.getElements().add(new MoveTo(first.x(), first.y()));
+            for (var point : points.subList(1, points.size())) {
+                path.getElements().add(new LineTo(point.x(), point.y()));
+            }
+        }
+        profileHighlights.getTransforms().setAll(viewTransform(plane.frame()));
+        profileHighlights.getChildren().add(profileOutline(path, plane, "#dc8d18"));
+        ribDirection(profile, reversed);
+        var point = profile.open().handle();
+        distanceHandle(profile.sketch().plane(), point.x(), point.y(), value, "rib-thickness-handle", update, () -> {});
+    }
+
+    void ribDirection(RibEditor.Profile profile, boolean reversed) {
+        profileHighlights.getChildren().removeIf(node -> "rib-sweep-arrow".equals(node.getId()));
+        if (profile == null) return;
+        var chain = profile.open();
+        var delta = chain.end().minus(chain.start());
+        double span = Math.hypot(delta.x(), delta.y());
+        double length = Math.clamp(span * .22, 3, 18);
+        double scale = (reversed ? -length : length) / span;
+        double dx = delta.y() * scale, dy = -delta.x() * scale;
+        var anchor = chain.handle();
+        double x = anchor.x(), y = anchor.y();
+        var arrow = new Path(
+                new MoveTo(x, y),
+                new LineTo(x + dx, y + dy),
+                new MoveTo(x + .72 * dx - .16 * dy, y + .72 * dy + .16 * dx),
+                new LineTo(x + dx, y + dy),
+                new LineTo(x + .72 * dx + .16 * dy, y + .72 * dy - .16 * dx));
+        arrow.setId("rib-sweep-arrow");
+        profileHighlights
+                .getChildren()
+                .add(profileOutline(arrow, profile.sketch().plane(), "#dc8d18"));
+        requestLayout();
+    }
+
+    private void distanceHandle(
+            Feature.Plane plane, double x, double y, double value, String id, DoubleConsumer preview, Runnable accept) {
+        var point = plane.placement().apply(x, y, 0);
+        var matrix = plane.frame().matrix();
         var anchor = toView(point[0], point[1], point[2]);
         handleSketchAnchor = anchor;
         handleAnchor = anchor;
         handleNormal = toView(matrix[2], matrix[6], matrix[10]);
         var tip = new Sphere(1.5, 12);
-        tip.setId("extrusion-handle");
+        tip.setId(id);
         tip.setMaterial(new PhongMaterial(Color.web("#f3ad3d")));
         var shaft = line(
                 anchor, anchor.add(handleNormal.multiply(value + Math.copySign(5, value))), 0.35, Color.web("#f3ad3d"));

@@ -99,6 +99,8 @@ public final class DocumentController implements AutoCloseable {
     @Accessors(fluent = true)
     private Build build = new Build(List.of(), List.of(), true);
 
+    private Build committedBuild = build;
+
     @Getter
     @Accessors(fluent = true)
     private volatile boolean rebuilding;
@@ -143,6 +145,7 @@ public final class DocumentController implements AutoCloseable {
         Build apply(CadDocument document, String sweep, SweepAnalysis analysis) {
             try (var evaluation = Evaluator.evaluate(document, pluginDirectory, true)) {
                 if (!evaluation.valid()) {
+                    // Keep upstream output names available for repairing references in the inspector.
                     return new Build(
                             List.of(),
                             evaluation.diagnostics(),
@@ -151,7 +154,7 @@ public final class DocumentController implements AutoCloseable {
                             Map.of(),
                             Map.of(),
                             Map.of(),
-                            Map.of(),
+                            evaluation.bodyIds(),
                             new BodyLabels(List.of(), Map.of()),
                             evaluation.sweepTraces(),
                             Map.of(),
@@ -377,6 +380,22 @@ public final class DocumentController implements AutoCloseable {
             bodyComponents = Map.copyOf(bodyComponents);
             sweepAnalysis = Map.copyOf(sweepAnalysis);
             bodyIds = Map.copyOf(bodyIds);
+        }
+
+        Build withPreviewDiagnostics(List<Evaluation.Diagnostic> failures) {
+            return new Build(
+                    bodies,
+                    failures,
+                    false,
+                    features,
+                    construction,
+                    constructionInputs,
+                    projections,
+                    bodyIds,
+                    labels,
+                    sweepTraces,
+                    bodyComponents,
+                    sweepAnalysis);
         }
     }
 
@@ -623,12 +642,34 @@ public final class DocumentController implements AutoCloseable {
     }
 
     String extrusionPreviewId() {
-        return preview != null && displayedPreview ? preview.id() : null;
+        return preview != null && displayedPreview && build.valid() ? preview.id() : null;
+    }
+
+    String ribPreviewIssue() {
+        if (rebuilding || !displayedPreview || preview == null || !Rib.matches(preview) || build.valid()) return "";
+        return build.diagnostics().stream()
+                .filter(diagnostic -> diagnostic.state() == Evaluation.State.FAILED)
+                .map(Evaluation.Diagnostic::message)
+                .findFirst()
+                .orElse(error);
     }
 
     boolean canCommitExtrusion() {
-        return preview != null
-                && (preview instanceof Feature.Extrude || !rebuilding && displayedPreview && build.valid());
+        return preview != null && (preview instanceof Feature.Extrude || canCommitBodyPreview());
+    }
+
+    boolean canCommitBodyPreview() {
+        return preview != null && !rebuilding && displayedPreview && build.valid();
+    }
+
+    void previewBodyFeature(
+            Feature candidate, dev.voxelbrew.api.model.parameters.ParameterSet parameters, boolean editing) {
+        var temporary = new ModelSession(session.document());
+        if (editing) temporary.replace(candidate, parameters);
+        else temporary.add(candidate, parameters);
+        preview = candidate;
+        previewExpressions = Map.of();
+        schedule(temporary.document(), true);
     }
 
     boolean canCommitSweep() {
@@ -703,6 +744,7 @@ public final class DocumentController implements AutoCloseable {
         documentGeneration.incrementAndGet();
         installed.run();
         build = new Build(List.of(), List.of(), true);
+        committedBuild = build;
         schedule(saved, false);
     }
 
@@ -1402,7 +1444,7 @@ public final class DocumentController implements AutoCloseable {
                         "Published rebuild {} with {} bodies",
                         request.sequence(),
                         complete.bodies().size());
-                build = complete;
+                publishGeometry(complete, request.preview());
                 rebuilding = false;
                 displayedPreview = request.preview();
                 error = failureMessage;
@@ -1459,6 +1501,13 @@ public final class DocumentController implements AutoCloseable {
                     }
                 },
                 worker);
+    }
+
+    private void publishGeometry(Build complete, boolean previewRequest) {
+        if (!previewRequest) committedBuild = complete;
+        build = previewRequest && !complete.valid() && preview != null && Rib.matches(preview)
+                ? committedBuild.withPreviewDiagnostics(complete.diagnostics())
+                : complete;
     }
 
     public CompletableFuture<dev.voxelbrew.api.model.construction.ConstructionGeometry.Datum> previewConstruction(

@@ -292,6 +292,22 @@ message BodyRevolution {
   repeated BodyRef targets = 10;
 }
 
+// Version 1 payload of the built-in rib custom feature.
+message Rib {
+  enum ThicknessDirection {
+    SYMMETRIC = 0;
+    FROM_TOP = 1;
+    FROM_BOTTOM = 2;
+  }
+  ProfileRef profile = 1;
+  BodyRef target = 2;
+  double thickness = 3;
+  ThicknessDirection thickness_direction = 4;
+  bool reversed = 5;
+  // Absent for the "to next" extent.
+  optional double depth = 6;
+}
+
 message BodyLoft {
   message Section {
     oneof source {

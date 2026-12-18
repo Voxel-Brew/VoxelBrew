@@ -7,6 +7,7 @@ import dev.voxelbrew.api.model.construction.ConstructionGeometry.Axis;
 import dev.voxelbrew.api.model.geometry.Bounds;
 import dev.voxelbrew.api.model.geometry.PlanarFace;
 import dev.voxelbrew.api.model.geometry.PlanarProfile;
+import dev.voxelbrew.api.model.sketch.SketchGeometry.Vec;
 import java.util.List;
 import javax.measure.Quantity;
 import javax.measure.quantity.Length;
@@ -274,6 +275,28 @@ public final class Solid implements AutoCloseable {
         synchronized (lock) {
             requireOpen();
             return new Solid(NativeKernel.join(token, handles));
+        }
+    }
+
+    /** Fuses a rib in local XY. A null depth stops the sweep at the first face of this solid. */
+    public Solid rib(
+            PlanarProfile curves, Vec start, Vec end, double z, double thickness, boolean reversed, Double depth) {
+        finite("rib start", z);
+        positive("rib thickness", thickness);
+        if (depth != null) positive("rib depth", depth);
+        synchronized (lock) {
+            requireOpen();
+            return new Solid(NativeKernel.rib(
+                    token, curves.types(), curves.sizes(), curves.parameterSizes(), curves.parameters(), new double[] {
+                        start.x(),
+                        start.y(),
+                        end.x(),
+                        end.y(),
+                        z,
+                        thickness,
+                        depth == null ? 0 : depth,
+                        reversed ? -1 : 1
+                    }));
         }
     }
 

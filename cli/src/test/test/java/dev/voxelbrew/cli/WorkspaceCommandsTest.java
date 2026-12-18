@@ -3,6 +3,8 @@ package dev.voxelbrew.cli;
 import static org.assertj.core.api.Assertions.*;
 
 import dev.voxelbrew.api.model.CadDocument;
+import dev.voxelbrew.api.model.Feature;
+import dev.voxelbrew.api.model.sketch.SketchGeometry;
 import dev.voxelbrew.util.di.ApplicationModule;
 import dev.voxelbrew.util.i18n.TranslationCatalogs;
 import java.io.*;
@@ -16,6 +18,37 @@ import picocli.CommandLine;
 class WorkspaceCommandsTest {
     @TempDir
     Path directory;
+
+    @Test
+    void ribRequiresAnEntitySelectionWhenASketchHasMultipleOpenChains() {
+        var first = SketchGeometry.entity("first", SketchGeometry.Kind.LINE, false, 0, 0, 0, 2);
+        var second = SketchGeometry.entity("second", SketchGeometry.Kind.LINE, false, 2, 0, 2, 2);
+        var geometry = new SketchGeometry(List.of(first, second), List.of(), List.of());
+        var sketch =
+                new Feature.Sketch("section", "profile", Feature.Plane.origin("XY"), new Feature.Constrained(geometry));
+        var initial = new CadDocument("rib-doc", List.of(sketch), 1);
+        var document = new AtomicReference<>(initial);
+        var saves = new ArrayList<CadDocument>();
+        var errors = new StringWriter();
+        int exitCode = parser(document, saves)
+                .setErr(new PrintWriter(errors))
+                .execute(
+                        "designer",
+                        "solid",
+                        "rib",
+                        "virtual.vxb",
+                        "--id",
+                        "rib",
+                        "--sketch",
+                        "section",
+                        "--body-feature",
+                        "target",
+                        "--thickness",
+                        "2");
+        assertThat(exitCode).isNotZero();
+        assertThat(errors.toString()).contains("Select an open chain with --profile-entity");
+        assertThat(saves).isEmpty();
+    }
 
     @Test
     void disablingSupportsRetainsDefinitionsAndMovingAnInstanceMovesItsAttachments() {

@@ -91,6 +91,7 @@
 #include <mutex>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
 #include <unordered_map>
 #include <vector>
 #include <algorithm>
@@ -431,6 +432,149 @@ TopoDS_Shape revolve(JNIEnv* env, const TopoDS_Face& face, jdoubleArray coordina
     BRepGProp::VolumeProperties(result, properties);
     if (!(properties.Mass() > 0)) throw LocalizedDiagnostic{"geometry.revolve.zeroVolume"};
     return result;
+}
+
+template <typename Boolean>
+TopoDS_Shape ribBoolean(const TopoDS_Shape& first, const TopTools_ListOfShape& tools,
+                        const char* message) {
+    TopTools_ListOfShape arguments;
+    arguments.Append(first);
+    Boolean operation;
+    operation.SetArguments(arguments);
+    operation.SetTools(tools);
+    operation.SetNonDestructive(true);
+    operation.Build();
+    if (!operation.IsDone() || operation.HasErrors()) throw std::runtime_error(message);
+    if constexpr (std::is_same_v<Boolean, BRepAlgoAPI_Fuse>) operation.SimplifyResult();
+    return operation.Shape();
+}
+
+template <typename Boolean>
+TopoDS_Shape ribBoolean(const TopoDS_Shape& first, const TopoDS_Shape& second,
+                        const char* message) {
+    TopTools_ListOfShape tools;
+    tools.Append(second);
+    return ribBoolean<Boolean>(first, tools, message);
+}
+
+bool ribTouches(const TopoDS_Shape& surface, const TopoDS_Shape& solid) {
+    auto common = ribBoolean<BRepAlgoAPI_Common>(surface, solid, "could not classify rib limit");
+    return TopExp_Explorer(common, TopAbs_FACE).More();
+}
+
+TopoDS_Shape ribPrism(const TopoDS_Wire& profile, const gp_Pnt& start, const gp_Pnt& end,
+                      const gp_Vec& sweep, const gp_Vec& thickness, bool fixedDepth) {
+    BRepBuilderAPI_MakeWire loop(profile);
+    auto farStart = start.Translated(sweep), farEnd = end.Translated(sweep);
+    loop.Add(BRepBuilderAPI_MakeEdge(end, farEnd).Edge());
+    if (fixedDepth) {
+        gp_Trsf translation;
+        translation.SetTranslation(sweep);
+        auto farProfile = TopoDS::Wire(BRepBuilderAPI_Transform(profile, translation).Shape());
+        farProfile.Reverse();
+        loop.Add(farProfile);
+    } else {
+        loop.Add(BRepBuilderAPI_MakeEdge(farEnd, farStart).Edge());
+    }
+    loop.Add(BRepBuilderAPI_MakeEdge(farStart, start).Edge());
+    if (!loop.IsDone()) throw std::runtime_error("could not close rib section");
+    BRepBuilderAPI_MakeFace face(gp_Pln(start, gp_Dir(0, 0, 1)), loop.Wire(), true);
+    if (!face.IsDone() || !BRepCheck_Analyzer(face.Face()).IsValid())
+        throw std::runtime_error("rib profile crosses itself in the sweep direction");
+    return BRepPrimAPI_MakePrism(face.Face(), thickness).Shape();
+}
+
+double projectedBound(const Bnd_Box& bounds, const gp_Vec& direction, bool maximum) {
+    double x0, y0, z0, x1, y1, z1;
+    bounds.Get(x0, y0, z0, x1, y1, z1);
+    return direction.X() * ((direction.X() >= 0) == maximum ? x1 : x0) +
+           direction.Y() * ((direction.Y() >= 0) == maximum ? y1 : y0);
+}
+
+TopoDS_Shape nextRib(const TopoDS_Shape& target, const TopoDS_Wire& profile, const gp_Pnt& start,
+                     const gp_Pnt& end, const gp_Vec& direction, const gp_Vec& thickness) {
+    // Clip the target to the swept section so only hits in front of the profile cast shadows.
+    const auto targetBounds = exactBounds(target);
+    const double profileMin = projectedBound(exactBounds(profile), direction, false);
+    const double depth = projectedBound(targetBounds, direction, true) - profileMin + 1;
+    if (depth <= 1) throw std::runtime_error("no next face in the rib direction");
+    const auto sweep = direction.Multiplied(depth);
+    auto limit = BRepPrimAPI_MakePrism(
+        BRepBuilderAPI_MakeEdge(start.Translated(sweep), end.Translated(sweep)).Edge(), thickness);
+    auto seed = BRepPrimAPI_MakePrism(profile, thickness);
+    auto tool = ribPrism(profile, start, end, sweep, thickness, false);
+    auto hits = ribBoolean<BRepAlgoAPI_Common>(tool, target, "could not find rib limit faces");
+    // Occlude everything downstream of every hit, including voids that connect around a shelf.
+    const double cap = gp_Vec(gp_Pnt(), start.Translated(sweep)).Dot(direction);
+    const auto shadowSweep = direction.Multiplied(cap - profileMin + 1);
+    TopTools_ListOfShape shadows;
+    shadows.Append(target);
+    for (TopExp_Explorer solid(hits, TopAbs_SOLID); solid.More(); solid.Next()) {
+        for (TopExp_Explorer face(solid.Current(), TopAbs_FACE); face.More(); face.Next()) {
+            const auto boundary = TopoDS::Face(face.Current());
+            BRepAdaptor_Surface surface(boundary);
+            if (surface.GetType() != GeomAbs_Plane)
+                throw std::runtime_error(
+                    "to next requires planar limit surfaces; choose a fixed rib depth");
+            if (std::abs(surface.Plane().Axis().Direction().Dot(gp_Dir(direction))) <=
+                Precision::Angular())
+                continue;
+            BRepPrimAPI_MakePrism shadow(boundary, shadowSweep);
+            if (!shadow.IsDone() || !BRepCheck_Analyzer(shadow.Shape()).IsValid())
+                throw std::runtime_error(
+                    "could not sweep a rib limit face; choose a fixed rib depth");
+            shadows.Append(shadow.Shape());
+        }
+    }
+    auto cut = ribBoolean<BRepAlgoAPI_Cut>(tool, shadows, "could not trim rib to its first faces");
+    auto result = target;
+    bool added = false;
+    for (TopExp_Explorer it(cut, TopAbs_SOLID); it.More(); it.Next()) {
+        if (!ribTouches(seed.Shape(), it.Current())) continue;
+        if (ribTouches(limit.Shape(), it.Current()))
+            throw std::runtime_error(
+                "no next face across the full rib profile; try reversing or setting a depth");
+        result =
+            ribBoolean<BRepAlgoAPI_Fuse>(result, it.Current(), "could not join rib to target body");
+        added = true;
+    }
+    if (!added) throw std::runtime_error("no rib material between the profile and target body");
+    return result;
+}
+
+jlong makeRib(JNIEnv* env, jlong targetId, jintArray types, jintArray loops, jintArray sizes,
+              jdoubleArray parameters, jdoubleArray dimensions) {
+    jdouble d[8];
+    if (!dimensions || env->GetArrayLength(dimensions) != 8)
+        throw std::invalid_argument("invalid rib dimensions");
+    env->GetDoubleArrayRegion(dimensions, 0, 8, d);
+    if (env->ExceptionCheck()) throw std::runtime_error("could not read rib dimensions");
+    for (double value : d) requireFinite(value);
+    requirePositive(d[5]);
+    requireFinite(d[4] + d[5]);
+    if (d[6] != 0) requirePositive(d[6]);
+    auto wires = curveWires(env, types, loops, sizes, parameters, d[4]);
+    if (wires.size() != 1 || BRep_Tool::IsClosed(wires.front()))
+        throw std::invalid_argument("rib needs a single open profile");
+    auto start = gp_Pnt(d[0], d[1], d[4]), end = gp_Pnt(d[2], d[3], d[4]);
+    requirePositive(start.Distance(end));
+    gp_Vec direction(gp_Dir(end.Y() - start.Y(), start.X() - end.X(), 0));
+    direction.Multiply(d[7]);
+    const gp_Vec thickness(0, 0, d[5]);
+    auto target = lookup(targetId);
+    auto result =
+        d[6] == 0
+            ? nextRib(*target, wires.front(), start, end, direction, thickness)
+            : ribBoolean<BRepAlgoAPI_Fuse>(
+                  *target,
+                  ribPrism(wires.front(), start, end, direction.Multiplied(d[6]), thickness, true),
+                  "could not join rib to target body");
+    GProp_GProps before, after;
+    BRepGProp::VolumeProperties(*target, before);
+    BRepGProp::VolumeProperties(result, after);
+    if (after.Mass() <= before.Mass())
+        throw std::runtime_error("rib adds no material to target body");
+    return own(result);
 }
 
 TopoDS_Face loftBodyFace(jlong body, jint index) {
@@ -1063,6 +1207,14 @@ TopoDS_Shape solidLoft(const std::vector<TopoDS_Face>& faces, bool mergeEdges) {
 }  // namespace
 
 extern "C" {
+JNIEXPORT jlong JNICALL Java_dev_voxelbrew_engine_geometry_NativeKernel_rib(
+    JNIEnv* env, jclass, jlong target, jintArray types, jintArray loops, jintArray sizes,
+    jdoubleArray parameters, jdoubleArray dimensions) {
+    return guarded<jlong>(env, "rib", 0, [&] {
+        return makeRib(env, target, types, loops, sizes, parameters, dimensions);
+    });
+}
+
 JNIEXPORT jlong JNICALL Java_dev_voxelbrew_engine_geometry_NativeKernel_sweepSketchShape(
     JNIEnv* env, jclass, jintArray types, jintArray groups, jintArray sizes,
     jdoubleArray parameters, jdouble z, jdoubleArray placement, jboolean section, jboolean reverse,

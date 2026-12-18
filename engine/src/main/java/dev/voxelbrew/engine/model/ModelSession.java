@@ -71,7 +71,7 @@ public final class ModelSession {
     private static Feature withDimension(Feature feature, String field, double value) {
         if (feature instanceof ConstructionFeature c && field.equals("value")) {
             return new ConstructionFeature(c.id(), c.tool(), c.inputs(), value, c.alternate());
-        } else if (BodyExtrusion.matches(feature) || BodyRevolution.matches(feature)) {
+        } else if (BodyExtrusion.matches(feature) || BodyRevolution.matches(feature) || Rib.matches(feature)) {
             return dev.voxelbrew.engine.parameters.FeatureDimensions.apply(feature, java.util.Map.of(field, value));
         } else if (feature instanceof Feature.EdgeFinish f && field.equals("size")) {
             return new Feature.EdgeFinish(f.id(), f.body(), f.kind(), value, f.edges());
@@ -97,6 +97,7 @@ public final class ModelSession {
         if (BodyExtrusion.modifiesBody(feature)) {
             return BodyExtrusion.from(feature).targets();
         }
+        if (Rib.matches(feature)) return List.of(Rib.from(feature).target());
         if (CutTargets.through(feature)) {
             return CutTargets.throughTargets(feature).bodies();
         }
@@ -106,19 +107,11 @@ public final class ModelSession {
     }
 
     private static Feature followBody(Feature feature, Feature.BodyRef previous, Feature.BodyRef replacement) {
+        if (Rib.matches(feature)) {
+            return followRibBody(feature, previous, replacement);
+        }
         if (BodySweep.matches(feature)) {
-            var sweep = BodySweep.from(feature);
-            var inputs = new ArrayList<>(sweep.targets());
-            if (java.util.Collections.replaceAll(inputs, previous, replacement)) {
-                return new BodySweep(
-                                sweep.section(),
-                                sweep.path(),
-                                sweep.guide(),
-                                sweep.settings(),
-                                sweep.operation(),
-                                inputs)
-                        .feature(feature.id());
-            }
+            return followSweepBodies(feature, previous, replacement);
         }
         if (BodyLoft.matches(feature)) {
             var loft = BodyLoft.from(feature);
@@ -194,6 +187,27 @@ public final class ModelSession {
                         revolution.oppositeAngle(),
                         revolution.operation(),
                         targets)
+                .feature(feature.id());
+    }
+
+    private static Feature followRibBody(Feature feature, Feature.BodyRef previous, Feature.BodyRef replacement) {
+        var rib = Rib.from(feature);
+        if (!previous.equals(rib.target())) return feature;
+        return new Rib(
+                        rib.profile(),
+                        replacement,
+                        rib.thickness(),
+                        rib.thicknessDirection(),
+                        rib.reversed(),
+                        rib.depth())
+                .feature(feature.id());
+    }
+
+    private static Feature followSweepBodies(Feature feature, Feature.BodyRef previous, Feature.BodyRef replacement) {
+        var sweep = BodySweep.from(feature);
+        var inputs = new ArrayList<>(sweep.targets());
+        if (!java.util.Collections.replaceAll(inputs, previous, replacement)) return feature;
+        return new BodySweep(sweep.section(), sweep.path(), sweep.guide(), sweep.settings(), sweep.operation(), inputs)
                 .feature(feature.id());
     }
 
@@ -350,6 +364,7 @@ public final class ModelSession {
                 && !BodySweep.matches(feature)
                 && !BodyRevolution.matches(feature)
                 && !BodyPattern.matches(feature)
+                && !Rib.matches(feature)
                 && !BodyJoin.matches(feature)) {
             try (var registry = new dev.voxelbrew.engine.feature.FeatureRegistry(pluginDirectory)) {
                 replace(registry.edit(custom, java.util.Map.of(field, value)));

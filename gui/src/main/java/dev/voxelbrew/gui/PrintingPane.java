@@ -1652,6 +1652,7 @@ final class PrintingPane extends BorderPane implements AutoCloseable {
     QuickMenu quickMenu(javafx.scene.Parent theme, java.util.function.Supplier<List<QuickMenu.Action>> workspaces) {
         return new QuickMenu(
                 canvas,
+                KeyboardShortcuts.Scope.DOCUMENT,
                 theme,
                 translations,
                 () -> {

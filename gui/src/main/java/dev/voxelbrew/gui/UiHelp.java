@@ -13,8 +13,8 @@ import javafx.util.Duration;
 
 /** Descriptions are keyed by stable control identities, independently of their display captions. */
 final class UiHelp {
-    private static final Map<String, String> HELP_ALIASES = Map.of(
-            "edit-cut-profile", "cut", "join-apply", "join-bodies-command", "sketch-operation-fillet", "sketch-fillet");
+    private static final Map<String, String> HELP_ALIASES =
+            Map.of("edit-cut-profile", "cut", "join-apply", "join-bodies-command");
 
     static String description(TranslationService translations, String id) {
         return KeyboardShortcuts.describe(translations, id, baseDescription(translations, id));

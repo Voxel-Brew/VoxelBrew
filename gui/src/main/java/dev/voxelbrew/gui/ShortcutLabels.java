@@ -13,30 +13,17 @@ import javafx.scene.layout.Region;
 import javafx.scene.text.Text;
 
 /**
- * Shortcut hints for control captions. Original text remains available to accessibility tools.
+ * Always-visible letter hints; original text, accessibility help and keyboard dispatch stay intact.
  */
 final class ShortcutLabels {
     static void install(ButtonBase button) {
         if (button.getGraphic() != null && !(button instanceof MenuButton)) return;
-        installBinding(button, button.getId(), "sketch-tool-select".equals(button.getId()));
-    }
-
-    static void installBinding(Labeled label, String id, boolean alwaysShow) {
-        var letter = KeyboardShortcuts.letter(id);
-        if (letter.isPresent()) {
-            install(label, letter.get());
-        } else if (alwaysShow
-                || KeyboardShortcuts.menuAccelerator(id)
-                        .filter(key -> key.getShift() == javafx.scene.input.KeyCombination.ModifierValue.DOWN
-                                && key.getShortcut() == javafx.scene.input.KeyCombination.ModifierValue.UP)
-                        .isPresent()) {
-            KeyboardShortcuts.menuAccelerator(id).ifPresent(key -> install(label, key.getDisplayText()));
-        }
+        KeyboardShortcuts.letter(button.getId()).ifPresent(key -> install(button, key));
     }
 
     static void installMenuCaption(MenuItem item, Node row) {
         if (item.getAccelerator() == null && row.lookup(".label") instanceof Label label) {
-            installBinding(label, item.getId(), false);
+            KeyboardShortcuts.letter(item.getId()).ifPresent(key -> install(label, key));
         }
     }
 
@@ -78,7 +65,7 @@ final class ShortcutLabels {
         caption.getChildren().clear();
         if (text == null || text.isEmpty()) return;
         int index = -1;
-        for (int i = 0; key.length() == 1 && i < text.length(); i++) {
+        for (int i = 0; i < text.length(); i++) {
             if (Character.toUpperCase(text.charAt(i)) == key.charAt(0)) {
                 index = i;
                 break;

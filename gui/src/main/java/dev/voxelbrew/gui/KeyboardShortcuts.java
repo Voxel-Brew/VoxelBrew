@@ -10,43 +10,15 @@ import javafx.scene.input.KeyCombination;
 import javafx.scene.input.KeyEvent;
 import javafx.scene.layout.GridPane;
 import javafx.stage.Window;
-import org.fxmisc.richtext.CodeArea;
 
 /** One catalog for keyboard dispatch, menu accelerators and translated shortcut help. */
 final class KeyboardShortcuts {
-    // Available for future commands. These keys never dispatch or appear in shortcut help.
-    static final List<KeyCombination> RESERVED = List.of(
-                    "A",
-                    "H",
-                    "I",
-                    "J",
-                    "M",
-                    "O",
-                    "Q",
-                    "T",
-                    "1",
-                    "2",
-                    "3",
-                    "Shortcut+Shift+S",
-                    "Shift+J",
-                    "Shift+N",
-                    "Shift+S",
-                    "Shift+H",
-                    "Shift+L",
-                    "Shift+O",
-                    "Alt+1",
-                    "Alt+2",
-                    "Alt+3")
-            .stream()
-            .map(KeyCombination::keyCombination)
-            .toList();
-
-    static final List<Binding> BINDINGS = validated(List.of(
+    static final List<Binding> BINDINGS = List.of(
             binding(Scope.DOCUMENT, "new", true, "Shortcut+N"),
             binding(Scope.DOCUMENT, "open", true, "Shortcut+O"),
             binding(Scope.DOCUMENT, "import", true, "Shortcut+I"),
             binding(Scope.DOCUMENT, "save", true, "Shortcut+S"),
-            binding(Scope.DOCUMENT, "save-as", true, "Shortcut+Alt+S"),
+            binding(Scope.DOCUMENT, "save-as", true, "Shortcut+Shift+S"),
             binding(Scope.DOCUMENT, "export", true, "Shortcut+E"),
             binding(Scope.DOCUMENT, "exit", true, "Shortcut+Q"),
             binding(Scope.DOCUMENT, "undo", false, "Shortcut+Z"),
@@ -59,64 +31,51 @@ final class KeyboardShortcuts {
                     java.util.stream.IntStream.rangeClosed(1, 9)
                             .mapToObj(number -> "Shortcut+" + number)
                             .toArray(String[]::new)),
-            binding(Scope.DOCUMENT, "workspace-previous", false, "Shortcut+Open Bracket", "Shortcut+Left"),
-            binding(Scope.DOCUMENT, "workspace-next", false, "Shortcut+Close Bracket", "Shortcut+Right"),
+            binding(Scope.DOCUMENT, "workspace-previous", false, "Shortcut+Left"),
+            binding(Scope.DOCUMENT, "workspace-next", false, "Shortcut+Right"),
             binding(Scope.DOCUMENT, "workspace-design", false, "F5"),
             binding(Scope.DOCUMENT, "workspace-print", false, "F6"),
             binding(Scope.DOCUMENT, "workspace-printer", false, "F7"),
             binding(Scope.DOCUMENT, "workspace-device", false, "F8"),
             binding(Scope.DOCUMENT, "context-help", true, "F1"),
             binding(Scope.DESIGN, "constrained-sketch", false, "K"),
-            binding(Scope.DOCUMENT, "command-search", false, "S"),
-            binding(Scope.DOCUMENT, "cancel-tool", true, "Esc"),
-            binding(Scope.DESIGN, "operations-menu", false, "Alt+Shift+O"),
-            binding(Scope.DESIGN, "construction-menu", false, "Shift+C"),
+            binding(Scope.DESIGN, "operations-menu", false, "O"),
+            binding(Scope.DESIGN, "construction-menu", false, "C"),
             binding(Scope.DESIGN, "extrude", false, "E"),
-            binding(Scope.DESIGN, "rib", false, "Shift+I"),
+            binding(Scope.DESIGN, "rib", false, "I"),
             binding(Scope.DESIGN, "sweep", false, "P"),
-            binding(Scope.DESIGN, "revolve", false, "Alt+Shift+R"),
+            binding(Scope.DESIGN, "revolve", false, "R"),
             binding(Scope.DESIGN, "emboss", false, "B"),
-            binding(Scope.DESIGN, "loft", false, "Shift+T"),
-            binding(Scope.DESIGN, "cut", false, "Alt+Shift+H"),
-            binding(Scope.DESIGN, "split-body", false, "Shift+X"),
-            binding(Scope.DESIGN, "fillet", false, "F"),
-            binding(Scope.DESIGN, "toggle-visibility", false, "V"),
-            binding(Scope.DESIGN, "delete-feature", false, "Delete"),
-            binding(Scope.DESIGN, "compute-all", false, "Shortcut+B"),
-            binding(Scope.DESIGN, "toggle-view-cube", false, "Shortcut+Alt+V"),
-            binding(Scope.DESIGN, "toggle-model-pane", false, "Shortcut+Alt+B"),
-            binding(Scope.DESIGN, "sketch-tool-line", false, "L"),
-            binding(Scope.DESIGN, "sketch-tool-rectangle", false, "R"),
-            binding(Scope.DESIGN, "sketch-tool-circle", false, "C"),
-            binding(Scope.DESIGN, "fit", false, "Home"),
-            binding(Scope.DESIGN, "view-isometric", false, "Alt+Shift+0"),
-            binding(Scope.DESIGN, "view-top", false, "Alt+Shift+1"),
-            binding(Scope.DESIGN, "view-front", false, "Alt+Shift+2"),
-            binding(Scope.DESIGN, "view-right", false, "Alt+Shift+3"),
-            binding(Scope.DESIGN, "view-back", false, "Alt+Shift+4"),
-            binding(Scope.DESIGN, "view-left", false, "Alt+Shift+5"),
-            binding(Scope.DESIGN, "view-bottom", false, "Alt+Shift+6"),
-            binding(Scope.SKETCH, "sketch-tool-select", true, "Esc"),
+            binding(Scope.DESIGN, "loft", false, "T"),
+            binding(Scope.DESIGN, "cut", false, "H"),
+            binding(Scope.DESIGN, "split-body", false, "X"),
+            binding(Scope.DESIGN, "fit", false, "F"),
+            binding(Scope.DESIGN, "view-isometric", false, "0"),
+            binding(Scope.DESIGN, "view-top", false, "1"),
+            binding(Scope.DESIGN, "view-front", false, "2"),
+            binding(Scope.DESIGN, "view-right", false, "3"),
+            binding(Scope.DESIGN, "view-back", false, "4"),
+            binding(Scope.DESIGN, "view-left", false, "5"),
+            binding(Scope.DESIGN, "view-bottom", false, "6"),
+            binding(Scope.SKETCH, "sketch-tool-select", false, "V"),
             binding(Scope.SKETCH, "sketch-tool-point", false, "N"),
             binding(Scope.SKETCH, "sketch-project", false, "P"),
             binding(Scope.SKETCH, "sketch-tool-line", false, "L"),
             binding(Scope.SKETCH, "sketch-tool-rectangle", false, "R"),
             binding(Scope.SKETCH, "sketch-tool-circle", false, "C"),
-            binding(Scope.SKETCH, "sketch-tool-arc", false, "Shift+A"),
-            binding(Scope.SKETCH, "sketch-tool-spline", false, "Alt+Shift+L"),
+            binding(Scope.SKETCH, "sketch-tool-arc", false, "A"),
+            binding(Scope.SKETCH, "sketch-tool-spline", false, "S"),
             binding(Scope.SKETCH, "sketch-tool-polygon", false, "G"),
-            binding(Scope.SKETCH, "sketch-create-type", false, "Shift+M"),
+            binding(Scope.SKETCH, "sketch-create-type", false, "M"),
             binding(Scope.SKETCH, "sketch-dimension", false, "D"),
             binding(Scope.SKETCH, "sketch-toggle-construction", false, "X"),
-            binding(Scope.SKETCH, "sketch-fit", false, "Home"),
-            binding(Scope.SKETCH, "sketch-operation-fillet", false, "F"),
-            binding(Scope.SKETCH, "command-search", false, "S"),
+            binding(Scope.SKETCH, "sketch-fit", false, "F"),
             binding(Scope.SKETCH, "sketch-undo", false, "Shortcut+Z"),
             binding(Scope.SKETCH, "sketch-redo", false, "Shortcut+Shift+Z", "Shortcut+Y"),
             binding(Scope.SKETCH, "sketch-parameters", true, "Shortcut+Shift+P"),
             binding(Scope.SKETCH, "constraint-finish", true, "Shortcut+Enter", "K"),
             binding(Scope.SKETCH, "sketch-remove-constraint", false, "Delete"),
-            binding(Scope.SKETCH, "keyboard-shortcuts", true, "F1")));
+            binding(Scope.SKETCH, "keyboard-shortcuts", true, "F1"));
 
     enum Scope {
         DOCUMENT,
@@ -137,24 +96,6 @@ final class KeyboardShortcuts {
         }
     }
 
-    static List<Binding> validated(List<Binding> bindings) {
-        for (Scope scope : Scope.values()) {
-            var keys = new java.util.HashSet<>(RESERVED);
-            for (var binding : bindings) {
-                if (!activeIn(scope, binding)) {
-                    continue;
-                }
-                for (var key : binding.keys()) {
-                    if (!keys.add(key)) {
-                        throw new IllegalArgumentException(
-                                "Conflicting " + scope + " shortcut " + key + ": " + binding.id());
-                    }
-                }
-            }
-        }
-        return bindings;
-    }
-
     private static Binding binding(Scope scope, String id, boolean inText, String... keys) {
         return new Binding(
                 scope,
@@ -163,25 +104,6 @@ final class KeyboardShortcuts {
                 java.util.Arrays.stream(keys)
                         .map(KeyCombination::keyCombination)
                         .toList());
-    }
-
-    static boolean availablePopupLetter(Scope scope, String letter) {
-        var key = KeyCombination.keyCombination(letter);
-        return !RESERVED.contains(key)
-                && BINDINGS.stream()
-                        .filter(binding -> activeIn(scope, binding))
-                        .noneMatch(binding -> binding.keys().contains(key));
-    }
-
-    private static boolean activeIn(Scope scope, Binding binding) {
-        return binding.scope() == scope || scope == Scope.DESIGN && binding.scope() == Scope.DOCUMENT;
-    }
-
-    static java.util.Optional<String> display(String id) {
-        return BINDINGS.stream()
-                .filter(binding -> binding.id().equals(id))
-                .findFirst()
-                .map(Binding::display);
     }
 
     /** Bare letter keys can be shown in captions without implying a new Alt mnemonic. */
@@ -203,21 +125,6 @@ final class KeyboardShortcuts {
 
     static void consume(KeyEvent event, javafx.scene.Scene scene) {
         event.consume();
-        if (event.isAltDown() && System.getProperty("os.name").startsWith("Windows")) {
-            // With a consumed Alt chord, JavaFX can leave menu mnemonics armed.
-            // Send Escape to the scene alone to clear that state without cancelling a tool.
-            javafx.event.Event.fireEvent(
-                    scene,
-                    new KeyEvent(
-                            KeyEvent.KEY_PRESSED,
-                            "",
-                            "",
-                            javafx.scene.input.KeyCode.ESCAPE,
-                            false,
-                            false,
-                            false,
-                            false));
-        }
         if (event.isShortcutDown()
                 || event.isAltDown()
                 || !(event.getCode().isLetterKey() || event.getCode().isDigitKey())) {
@@ -247,38 +154,19 @@ final class KeyboardShortcuts {
 
     static String match(Scope scope, KeyEvent event, Node focus) {
         if (focus instanceof FormulaField && event.getCode() == javafx.scene.input.KeyCode.F1) return null;
-        if (event.getCode() == javafx.scene.input.KeyCode.HOME && usesHomeForNavigation(focus)) return null;
         // Leave popup navigation, type-ahead and editable combo boxes to their own controls.
         boolean editing = focus instanceof TextInputControl
-                || focus instanceof CodeArea
                 || (!event.isShortcutDown()
                         && (focus instanceof ComboBoxBase<?>
                                 || focus instanceof Spinner<?>
                                 || ((event.getCode().isLetterKey()
                                                 || event.getCode().isDigitKey())
-                                        && focus instanceof ListView<?>)));
+                                        && (focus instanceof ListView<?> || focus instanceof TreeView<?>))));
         return BINDINGS.stream()
                 .filter(b -> b.scope() == scope && b.matches(event, editing))
                 .map(Binding::id)
                 .findFirst()
                 .orElse(null);
-    }
-
-    private static boolean usesHomeForNavigation(Node focus) {
-        return focus instanceof Slider
-                || focus instanceof ListView<?>
-                || focus instanceof TreeView<?>
-                || focus instanceof ScrollBar
-                || focus != null && "history-cursor".equals(focus.getId());
-    }
-
-    static KeyCombination workspaceNumber(int index) {
-        return BINDINGS.stream()
-                .filter(binding -> binding.id().equals("workspace-number"))
-                .findFirst()
-                .orElseThrow()
-                .keys()
-                .get(index);
     }
 
     static KeyCombination primary(String id) {

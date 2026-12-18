@@ -8242,6 +8242,15 @@ class WorkbenchUiTest {
     }
 
     @Test
+    void openProjectStartsInDefaultSaveFolder() throws Exception {
+        ready();
+        click("open");
+        assertThat(fx(() -> ((FormulaField) node("#file-path")).getText()))
+                .isEqualTo(FileDialog.projectsFolder().resolve("Untitled.vxb").toString());
+        key(KeyCode.ESCAPE);
+    }
+
+    @Test
     void recentMenuReopensSavedDocument() throws Exception {
         ready();
         openPrepared("plate-5mm.vxb");
@@ -8283,8 +8292,6 @@ class WorkbenchUiTest {
         ready();
         assertThat(document().features()).isEmpty();
         click("open");
-        assertThat(fx(() -> ((FormulaField) node("#file-path")).getText()))
-                .isEqualTo(FileDialog.projectsFolder().resolve("Untitled.vxb").toString());
         assertThat(fx(() -> ((Hyperlink) node("#file-recent-0")).getText())).isEqualTo(third.toString());
         assertThat(fx(() -> ((Hyperlink) node("#file-recent-1")).getText())).isEqualTo(second.toString());
         assertThat(fx(() -> ((Hyperlink) node("#file-recent-2")).getText())).isEqualTo(saved.toString());

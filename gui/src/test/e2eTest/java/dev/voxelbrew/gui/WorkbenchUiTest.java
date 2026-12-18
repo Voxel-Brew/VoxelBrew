@@ -9665,7 +9665,10 @@ class WorkbenchUiTest {
                     .isTrue();
             click("about-legal-close");
             click("about-updates");
-            assertThat(fx(() -> node("#update-check"))).isNotNull();
+            assertThat(fx(() -> ((Label) node("#update-status")).getText())).contains("Update available: 1.1.0");
+            assertThat(fx(() -> node("#update-download").isDisabled())).isFalse();
+            assertThat(updates.requests.get()).isEqualTo(palette);
+            assertThat(updates.assetRequests.get()).isZero();
             click("update-cancel");
             ready();
         }
@@ -9682,6 +9685,7 @@ class WorkbenchUiTest {
                 .isTrue();
         assertThat(fx(() -> node("#about-check").isDisabled())).isTrue();
         click("about-close");
+        assertThat(updates.lookupCancelled.await(10, TimeUnit.SECONDS)).isTrue();
         ready();
         updates.failureStatus = 503;
         updates.slow = false;
@@ -9700,6 +9704,57 @@ class WorkbenchUiTest {
                 .isTrue();
         click("about-close");
         ready();
+    }
+
+    @Test
+    void updaterContinuesPendingAboutCheckUntilItCompletes() throws Exception {
+        updates.slow = true;
+        click("about");
+        assertThat(updates.requestReceived.await(30, TimeUnit.SECONDS)).isTrue();
+        click("about-updates");
+        assertThat(fx(() -> ((Label) node("#update-status")).getText())).contains("Checking GitHub releases");
+        assertThat(fx(() -> node("#update-check").isDisabled())).isTrue();
+        assertThat(fx(() -> stage.getScene().lookup("#update-download").isVisible()))
+                .isFalse();
+        updates.slow = false;
+        waitForUpdate("Update available: 1.1.0");
+        assertThat(updates.requests.get()).isOne();
+        assertThat(updates.assetRequests.get()).isZero();
+        click("update-download");
+        waitForUpdate("Verified and ready");
+        assertThat(updates.requests.get()).isOne();
+        assertThat(updates.assetRequests.get()).isEqualTo(2);
+        click("update-cancel");
+    }
+
+    @Test
+    void closingUpdaterCancelsPendingAboutCheck() throws Exception {
+        updates.slow = true;
+        click("about");
+        assertThat(updates.requestReceived.await(30, TimeUnit.SECONDS)).isTrue();
+        click("about-updates");
+        waitForUpdate("Checking GitHub releases");
+        click("update-cancel");
+        assertThat(updates.lookupCancelled.await(10, TimeUnit.SECONDS)).isTrue();
+        assertThat(updates.requests.get()).isOne();
+        assertThat(updates.assetRequests.get()).isZero();
+    }
+
+    @Test
+    void updaterShowsFailedAboutCheckAndAllowsRetry() throws Exception {
+        updates.failureStatus = 503;
+        click("about");
+        waitForAbout("Could not check for updates");
+        click("about-updates");
+        assertThat(fx(() -> ((Label) node("#update-status")).getText())).contains("Update failed", "HTTP 503");
+        assertThat(updates.requests.get()).isOne();
+        assertThat(updates.assetRequests.get()).isZero();
+        updates.failureStatus = 0;
+        click("update-check");
+        waitForUpdate("Update available: 1.1.0");
+        assertThat(updates.requests.get()).isEqualTo(2);
+        assertThat(updates.assetRequests.get()).isZero();
+        click("update-cancel");
     }
 
     private void waitForAbout(String message) throws Exception {
@@ -9739,6 +9794,37 @@ class WorkbenchUiTest {
             assertThat(prompt.get(20, TimeUnit.SECONDS)).isEqualTo(download);
             assertThat(fx(() -> stage.getScene().lookup(".dialog-overlay"))).isNull();
         }
+    }
+
+    @Test
+    void polishStartupPromptOpensUpdaterWithDetectedRelease() throws Exception {
+        var translations = startupTranslations(configuration, CONFIG_FILE_NAME);
+        fx(() -> {
+            WorkbenchApplication.checkForUpdates(stage, translations, updates::service, workbench);
+            return null;
+        });
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
+        while (fx(() -> stage.getScene().lookup("#update-prompt-download")) == null && System.nanoTime() < deadline) {
+            Thread.sleep(30);
+        }
+        assertThat(updates.requests.get()).isOne();
+        assertThat(updates.assetRequests.get()).isZero();
+        click("update-prompt-download");
+        assertThat(fx(() -> ((Label) node("#update-status")).getText())).isEqualTo("Dostępna aktualizacja: 1.1.0");
+        assertThat(fx(() -> ((Button) node("#update-download")).getText())).isEqualTo("Pobierz");
+        assertThat(updates.requests.get()).isOne();
+        assertThat(updates.assetRequests.get()).isZero();
+        fx(() -> {
+            Screenshot.save(
+                    stage.getScene(),
+                    Path.of(System.getProperty("voxelbrew.ui.artifacts"), "update-startup-result-pl.png"));
+            return null;
+        });
+        click("update-download");
+        waitForUpdate(translations.translate("update.ready"));
+        assertThat(updates.requests.get()).isOne();
+        assertThat(updates.assetRequests.get()).isEqualTo(2);
+        click("update-cancel");
     }
 
     @Test

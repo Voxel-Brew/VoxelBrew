@@ -45,6 +45,8 @@ final class UpdateDialog {
 
     private UpdateService.Prepared prepared;
 
+    private UpdateCheck lookup;
+
     private boolean busy, closed, scheduled;
 
     interface Factory {
@@ -69,13 +71,19 @@ final class UpdateDialog {
                 .isPresent();
     }
 
-    static boolean show(Window owner, Factory factory, Consumer<Runnable> beforeInstall) {
+    static boolean show(Window owner, Factory factory, Consumer<Runnable> beforeInstall, UpdateCheck initialCheck) {
         var updates = factory.create(beforeInstall);
         try {
+            if (initialCheck != null) updates.observe(initialCheck);
             Dialogs.show(updates.dialog, owner, updates.translations);
             return updates.scheduled;
         } finally {
             updates.closed = true;
+            if (updates.lookup != null) {
+                updates.lookup.setOnSucceeded(null);
+                updates.lookup.setOnFailed(null);
+                updates.lookup.stop();
+            }
             updates.cancellation.cancel();
             var prepared = updates.prepared;
             if (prepared != null) updates.worker.execute(() -> cleanup(prepared));
@@ -193,29 +201,35 @@ final class UpdateDialog {
     }
 
     private void check() {
-        var request = new UpdateService.Request(null, force.isSelected());
+        var task = new UpdateCheck(factory, force.isSelected());
+        observe(task);
+        worker.execute(task);
+    }
+
+    private void observe(UpdateCheck task) {
+        lookup = task;
         selected = null;
-        busy(true);
-        status.setText(translations.translate("update.checking"));
-        worker.execute(() -> {
-            try {
-                var created = factory.create();
-                var result = created.check(request, cancellation);
-                Platform.runLater(() -> {
-                    if (closed) return;
-                    service = created;
-                    selected = result;
-                    String message = translations.translate(
-                            result.available() ? "update.available" : "about.current",
-                            result.release().version());
-                    if (!result.installable()) message += "\n" + translations.translate("about.development");
-                    status.setText(message);
-                    busy(false);
-                });
-            } catch (Exception failure) {
-                failed(failure);
+        switch (task.getState()) {
+            case SUCCEEDED -> showResult(task.getValue());
+            case FAILED -> showFailure(task.getException());
+            default -> {
+                busy(true);
+                status.setText(translations.translate("update.checking"));
+                task.setOnSucceeded(event -> showResult(task.getValue()));
+                task.setOnFailed(event -> showFailure(task.getException()));
             }
-        });
+        }
+    }
+
+    private void showResult(UpdateCheck.Result result) {
+        service = result.service();
+        selected = result.selection();
+        String message = translations.translate(
+                selected.available() ? "update.available" : "about.current",
+                selected.release().version());
+        if (!selected.installable()) message += "\n" + translations.translate("about.development");
+        status.setText(message);
+        busy(false);
     }
 
     private void download() {
@@ -267,18 +281,21 @@ final class UpdateDialog {
     }
 
     private void failed(Exception failure) {
+        Platform.runLater(() -> {
+            if (!closed) showFailure(failure);
+        });
+    }
+
+    private void showFailure(Throwable failure) {
         if (failure instanceof CancellationException) log.debug("Update operation cancelled");
         else {
             log.error("Update operation failed", failure);
         }
-        Platform.runLater(() -> {
-            if (closed) return;
-            status.setText(
-                    failure instanceof CancellationException
-                            ? translations.translate("gui.update_cancelled")
-                            : translations.translate("update.failed", failure.getMessage()));
-            cancel.setDisable(false);
-            busy(false);
-        });
+        status.setText(
+                failure instanceof CancellationException
+                        ? translations.translate("gui.update_cancelled")
+                        : translations.translate("update.failed", failure.getMessage()));
+        cancel.setDisable(false);
+        busy(false);
     }
 }

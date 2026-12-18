@@ -20,7 +20,9 @@ final class UpdateFixture implements AutoCloseable {
     private final HttpServer server;
     private final ExecutorService workers = Executors.newVirtualThreadPerTaskExecutor();
     final AtomicInteger requests = new AtomicInteger();
+    final AtomicInteger assetRequests = new AtomicInteger();
     final CountDownLatch requestReceived = new CountDownLatch(1);
+    final CountDownLatch lookupCancelled = new CountDownLatch(1);
     private volatile boolean credentialsSeen;
     volatile boolean slow;
     volatile boolean current, development;
@@ -67,12 +69,30 @@ final class UpdateFixture implements AutoCloseable {
     }
 
     UpdateService service() {
+        var source = new GitHubReleaseSource(
+                URI.create("http://127.0.0.1:" + server.getAddress().getPort() + "/"));
         return new UpdateService(
                 ApplicationImage.Component.GUI,
                 installed.version(),
                 installed.platform(),
-                new GitHubReleaseSource(
-                        URI.create("http://127.0.0.1:" + server.getAddress().getPort() + "/")),
+                new ReleaseSource() {
+                    @Override
+                    public Release fetch(ReleaseVersion version, UpdateCancellation cancellation) throws IOException {
+                        try {
+                            return source.fetch(version, cancellation);
+                        } catch (CancellationException cancelled) {
+                            lookupCancelled.countDown();
+                            throw cancelled;
+                        }
+                    }
+
+                    @Override
+                    public void download(
+                            Release selected, String asset, Path destination, UpdateCancellation cancellation)
+                            throws IOException {
+                        source.download(selected, asset, destination, cancellation);
+                    }
+                },
                 development ? Optional.empty() : Optional.of(installed));
     }
 
@@ -118,6 +138,7 @@ final class UpdateFixture implements AutoCloseable {
                 exchange.sendResponseHeaders(200, body.length);
                 exchange.getResponseBody().write(body);
             } else {
+                assetRequests.incrementAndGet();
                 String name = path.substring(path.lastIndexOf('/') + 1);
                 if (!release.assets().contains(name)) {
                     exchange.sendResponseHeaders(404, -1);

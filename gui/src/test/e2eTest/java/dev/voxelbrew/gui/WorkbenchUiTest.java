@@ -11498,13 +11498,18 @@ class WorkbenchUiTest {
         fx(() -> {
             var hint = (javafx.scene.text.Text) node("#sweep").lookup(".shortcut-key");
             assertThat(hint).isNotNull();
-            assertThat(hint.getText()).isEqualTo("p");
+            assertThat(hint.getText())
+                    .isEqualTo(KeyboardShortcuts.primary("sweep").getDisplayText());
             assertThat(hint.isUnderline()).isTrue();
             ((MenuButton) node("#operations-menu")).hide();
             workbench.viewport().requestFocus();
             workbench
                     .viewport()
                     .fireEvent(new KeyEvent(KeyEvent.KEY_PRESSED, "", "", KeyCode.P, false, false, false, false));
+            assertThat(workbench.lookup("#sweep-section")).isNull();
+            workbench
+                    .viewport()
+                    .fireEvent(new KeyEvent(KeyEvent.KEY_PRESSED, "", "", KeyCode.W, true, false, false, false));
             stage.getScene().getRoot().applyCss();
             stage.getScene().getRoot().layout();
             return null;

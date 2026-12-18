@@ -168,7 +168,7 @@ class KeyboardShortcutsTest {
                         "rib",
                         "Alt+Shift+R",
                         "revolve",
-                        "P",
+                        "Shift+W",
                         "sweep",
                         "B",
                         "emboss",
@@ -190,7 +190,7 @@ class KeyboardShortcutsTest {
             assertThat(match(design, Integer.toString(i))).isNull();
             assertThat(match(design, "Shift+Alt+" + i)).isEqualTo("view-" + views.get(i));
         }
-        for (var key : List.of("Shortcut+C", "Ctrl+Alt+C", "Alt+T", "S")) {
+        for (var key : List.of("Shortcut+C", "Ctrl+Alt+C", "Alt+T", "S", "P")) {
             assertThat(match(design, key)).as(key).isNull();
         }
     }

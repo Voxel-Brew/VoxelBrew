@@ -74,7 +74,7 @@ final class KeyboardShortcuts {
             binding(Scope.DESIGN, "construction-menu", false, "Shift+C"),
             binding(Scope.DESIGN, "extrude", false, "E"),
             binding(Scope.DESIGN, "rib", false, "Shift+I"),
-            binding(Scope.DESIGN, "sweep", false, "P"),
+            binding(Scope.DESIGN, "sweep", false, "Shift+W"),
             binding(Scope.DESIGN, "revolve", false, "Alt+Shift+R"),
             binding(Scope.DESIGN, "emboss", false, "B"),
             binding(Scope.DESIGN, "loft", false, "Shift+T"),

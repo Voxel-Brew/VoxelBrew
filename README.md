@@ -39,6 +39,22 @@ The Windows installer, Debian/Ubuntu package, and macOS app register VoxelBrew a
 On other Linux distributions, extract the desktop ZIP and run `./VoxelBrew/bin/VoxelBrewCLI --help`.
 For a CLI-only installation, extract the separate `VoxelBrewCLI` ZIP for your platform.
 
+### Choose which updates to receive
+
+Open **Settings → Updates** to receive patches only, minor and patch updates (the default),
+or all updates, including major upgrades. A manual check in the updater lets you choose any
+available release category for that download.
+
+The CLI uses the same saved preference. Pass one of `--patch`, `--minor`, or `--major` to
+set the largest version change allowed for a single run, or use `--version` for an exact release.
+
+```sh
+VoxelBrewCLI settings update check --major
+VoxelBrewCLI settings update --patch
+VoxelBrewCLI settings update --version 1.0.11
+VoxelBrewCLI settings set --key update.level --value minor
+```
+
 ### Features
 
 - **Parametric modeling:** create dimensioned sketches, extrude by distance or up to

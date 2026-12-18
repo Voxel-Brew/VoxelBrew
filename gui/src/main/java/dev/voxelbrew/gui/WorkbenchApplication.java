@@ -1,10 +1,8 @@
 package dev.voxelbrew.gui;
 
-import dev.voxelbrew.api.i18n.TranslationService;
 import dev.voxelbrew.api.model.Feature;
 import dev.voxelbrew.util.di.ApplicationModule;
 import dev.voxelbrew.util.update.ApplicationImage;
-import dev.voxelbrew.util.update.UpdateServiceFactory;
 import java.nio.file.Path;
 import javafx.application.Application;
 import javafx.application.ConditionalFeature;
@@ -43,16 +41,19 @@ public final class WorkbenchApplication extends Application {
         return args;
     }
 
-    static void checkForUpdates(
-            Stage stage, TranslationService translations, UpdateServiceFactory factory, Workbench workbench) {
-        var lookup = new UpdateCheck(factory, false);
+    static void checkForUpdates(Stage stage, Workbench workbench, ApplicationModule application) {
+        var lookup = new UpdateCheck(application.updates(), application.configuration());
         lookup.setOnSucceeded(event -> {
-            var result = lookup.getValue().selection();
+            var checked = lookup.getValue();
+            var result = checked.selection();
             if (result.available()
                     && result.installable()
                     && stage.isShowing()
                     && UpdateDialog.showAvailable(
-                            stage, translations, result.release().version())
+                            stage,
+                            application.translations(),
+                            checked.service().currentVersion(),
+                            result.release().version())
                     && stage.isShowing()) {
                 workbench.openUpdates(lookup);
             }
@@ -93,7 +94,7 @@ public final class WorkbenchApplication extends Application {
         if (open == null && !args.contains("--smoke-test")) workbench.openWithRecovery(null);
         enableFinderOpen(stage, plugins);
         workbench.startMcpIfConfigured();
-        checkForUpdates(stage, translations, application.updates(), workbench);
+        checkForUpdates(stage, workbench, application);
         if (args.contains("--smoke-test")) {
             var controller = workbench.controller();
             controller.add(new Feature.Sketch(

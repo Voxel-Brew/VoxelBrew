@@ -1,6 +1,7 @@
 package dev.voxelbrew.gui;
 
 import dev.voxelbrew.api.i18n.TranslationService;
+import dev.voxelbrew.api.userconfig.UserConfigService;
 import dev.voxelbrew.util.Version;
 import dev.voxelbrew.util.update.UpdateServiceFactory;
 import java.io.IOException;
@@ -18,6 +19,7 @@ import lombok.extern.slf4j.Slf4j;
 @Slf4j
 final class AboutDialog {
     private final UpdateServiceFactory factory;
+    private final UserConfigService configuration;
 
     private final TranslationService translations;
 
@@ -45,8 +47,13 @@ final class AboutDialog {
         return label;
     }
 
-    AboutDialog(UpdateServiceFactory factory, TranslationService translations, Supplier<ExecutorService> workers) {
+    AboutDialog(
+            UpdateServiceFactory factory,
+            UserConfigService configuration,
+            TranslationService translations,
+            Supplier<ExecutorService> workers) {
         this.factory = factory;
+        this.configuration = configuration;
         this.translations = translations;
         dialog.setTitle(translations.translate("about.title"));
         dialog.getDialogPane().getButtonTypes().add(ButtonType.CLOSE);
@@ -117,12 +124,12 @@ final class AboutDialog {
         check.setDisable(true);
         progress.setVisible(true);
         status.setText(translations.translate("about.checking"));
-        var task = new UpdateCheck(factory, false);
+        var task = new UpdateCheck(factory, configuration);
         task.setOnSucceeded(event -> {
             var result = task.getValue().selection();
-            String message = translations.translate(
-                    result.available() ? "about.available" : "about.current",
-                    result.release().version());
+            String message = result.available()
+                    ? translations.translate("about.available", result.release().version())
+                    : translations.translate("update.none");
             if (!result.installable()) {
                 message += "\n" + translations.translate("about.development");
             }

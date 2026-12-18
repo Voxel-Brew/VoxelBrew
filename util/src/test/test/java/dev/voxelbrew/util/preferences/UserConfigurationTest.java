@@ -3,6 +3,7 @@ package dev.voxelbrew.util.preferences;
 import static org.assertj.core.api.Assertions.*;
 
 import dev.voxelbrew.api.userconfig.UserConfigException;
+import dev.voxelbrew.util.update.UpdateLevel;
 import java.io.IOException;
 import java.nio.file.*;
 import java.util.*;
@@ -13,6 +14,22 @@ import org.junit.jupiter.api.io.TempDir;
 class UserConfigurationTest {
     @TempDir
     Path directory;
+
+    @Test
+    void updateLevelPersistsAcrossInstancesAndDefaultsForUnknownValues() {
+        var config = new UserConfigServiceImpl(directory, "config.properties");
+        assertThat(UpdateLevel.load(config)).isEqualTo(UpdateLevel.MINOR);
+        config.saveUserConfig("language", "pl");
+        for (var level : UpdateLevel.values()) {
+            level.save(config);
+            var restarted = new UserConfigServiceImpl(directory, "config.properties");
+            assertThat(UpdateLevel.load(restarted)).isEqualTo(level);
+            assertThat(restarted.readUserConfig("language")).contains("pl");
+        }
+        config.saveUserConfig("update.level", "unknown");
+        assertThat(UpdateLevel.load(config)).isEqualTo(UpdateLevel.MINOR);
+        assertThat(config.readUserConfig("update.level")).contains("unknown");
+    }
 
     @Test
     void readsCurrentSettingsAfterExternalChangesAndWritesFromOtherInstances() throws IOException {

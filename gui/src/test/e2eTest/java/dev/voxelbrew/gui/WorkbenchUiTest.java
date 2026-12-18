@@ -9637,7 +9637,7 @@ class WorkbenchUiTest {
                 .isEqualTo(0);
         for (int palette : List.of(1, 2)) {
             applyUpdateTestPalette(palette);
-            click("about");
+            openUpdateMenuEntry("about");
             waitForAbout("New version available: 1.6.1");
             assertThat(fx(() -> ((Label) node("#about-version")).getText()))
                     .isEqualTo("Version " + dev.voxelbrew.util.Version.version());
@@ -9678,7 +9678,7 @@ class WorkbenchUiTest {
     @Test
     void aboutUpdateCheckFailureRetryAndCancellation() throws Exception {
         updates.slow = true;
-        click("about");
+        openUpdateMenuEntry("about");
         waitForAbout("Checking for updates");
         // Synchronize with the server: initial HTTP-client startup can exceed five seconds on CI.
         assertThat(updates.requestReceived.await(30, TimeUnit.SECONDS))
@@ -9690,7 +9690,7 @@ class WorkbenchUiTest {
         ready();
         updates.failureStatus = 503;
         updates.slow = false;
-        click("about");
+        openUpdateMenuEntry("about");
         waitForAbout("Could not check for updates");
         assertThat(fx(() -> node("#about-check").isDisabled())).isFalse();
         updates.failureStatus = 0;
@@ -9707,7 +9707,7 @@ class WorkbenchUiTest {
         ready();
         updates.development = false;
         updates.majorOnly = true;
-        click("about");
+        openUpdateMenuEntry("about");
         waitForAbout("No eligible updates found.");
         click("about-updates");
         click("update-check");
@@ -9718,7 +9718,7 @@ class WorkbenchUiTest {
     @Test
     void updaterContinuesPendingAboutCheckUntilItCompletes() throws Exception {
         updates.slow = true;
-        click("about");
+        openUpdateMenuEntry("about");
         assertThat(updates.requestReceived.await(30, TimeUnit.SECONDS)).isTrue();
         click("about-updates");
         assertThat(fx(() -> ((Label) node("#update-status")).getText())).contains("Checking GitHub releases");
@@ -9739,7 +9739,7 @@ class WorkbenchUiTest {
     @Test
     void closingUpdaterCancelsPendingAboutCheck() throws Exception {
         updates.slow = true;
-        click("about");
+        openUpdateMenuEntry("about");
         assertThat(updates.requestReceived.await(30, TimeUnit.SECONDS)).isTrue();
         click("about-updates");
         waitForUpdate("Checking GitHub releases");
@@ -9752,7 +9752,7 @@ class WorkbenchUiTest {
     @Test
     void updaterShowsFailedAboutCheckAndAllowsRetry() throws Exception {
         updates.failureStatus = 503;
-        click("about");
+        openUpdateMenuEntry("about");
         waitForAbout("Could not check for updates");
         click("about-updates");
         assertThat(fx(() -> ((Label) node("#update-status")).getText())).contains("Update failed", "HTTP 503");
@@ -9843,7 +9843,7 @@ class WorkbenchUiTest {
     void polishUpdateCheckShowsLocalizedCurrentRelease() throws Exception {
         updates.current = true;
         updates.development = true;
-        Platform.runLater(() -> command(workbench, "updates").fire());
+        openUpdateMenuEntry("updates");
         click("update-check");
         waitForUpdate("Nie znaleziono aktualizacji pasujących do ustawień.");
         waitForUpdate("Instalacja aktualizacji wymaga opublikowanego pakietu aplikacji.");
@@ -9860,7 +9860,7 @@ class WorkbenchUiTest {
     void polishUpdateChoicesShowLabelsInBothPalettesAndSaveTheNotificationLevel() throws Exception {
         for (int palette : List.of(1, 2)) {
             applyUpdateTestPalette(palette);
-            click("updates");
+            openUpdateMenuEntry("updates");
             click("update-check");
             waitForUpdate("Dostępna aktualizacja:");
             assertUpdateLabels(
@@ -9874,7 +9874,7 @@ class WorkbenchUiTest {
             });
             choice("update-level", palette == 1 ? 0 : 2);
             click("update-cancel");
-            click("about");
+            openUpdateMenuEntry("about");
             waitForAbout("Dostępna nowa wersja: " + (palette == 1 ? "1.4.8" : "2.0.3"));
             click("about-close");
         }
@@ -9882,7 +9882,7 @@ class WorkbenchUiTest {
 
     @Test
     void startupUpdateUsesTheSavedLevelAndCarriesTheSuggestionWithoutAnotherLookup() throws Exception {
-        click("updates");
+        openUpdateMenuEntry("updates");
         choice("update-level", 0);
         click("update-cancel");
         var restarted = new UserConfigServiceImpl(directory, CONFIG_FILE_NAME);
@@ -9924,6 +9924,10 @@ class WorkbenchUiTest {
         });
     }
 
+    private void openUpdateMenuEntry(String id) {
+        Platform.runLater(() -> command(workbench, id).fire());
+    }
+
     private <T> List<String> updateLabels(ComboBox<T> combo) {
         return combo.getItems().stream().map(combo.getConverter()::toString).toList();
     }
@@ -9933,12 +9937,12 @@ class WorkbenchUiTest {
         for (int palette : List.of(1, 2)) {
             applyUpdateTestPalette(palette);
             updates.slow = true;
-            click("updates");
+            openUpdateMenuEntry("updates");
             click("update-check");
             int request = updates.requests.get();
             click("update-cancel");
             updates.slow = false;
-            click("updates");
+            openUpdateMenuEntry("updates");
             assertThat(fx(() -> stage.getScene()
                             .lookup("#update-version")
                             .getParent()
@@ -9976,7 +9980,7 @@ class WorkbenchUiTest {
         });
         ready();
         var before = document();
-        click("updates");
+        openUpdateMenuEntry("updates");
         click("update-check");
         waitForUpdate("Update available");
         choice("update-version", 0);

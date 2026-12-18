@@ -12,6 +12,7 @@ import dev.voxelbrew.api.model.sketch.SketchGeometry.Entity;
 import dev.voxelbrew.engine.feature.FeatureRegistry;
 import dev.voxelbrew.engine.geometry.GeometryException;
 import dev.voxelbrew.engine.geometry.Solid;
+import dev.voxelbrew.engine.geometry.SweepGeometry;
 import dev.voxelbrew.engine.sketch.BodyProjection;
 import dev.voxelbrew.engine.sketch.FaceProjection;
 import dev.voxelbrew.engine.sketch.SketchConstraints;
@@ -35,9 +36,16 @@ public final class Evaluator {
         private final Map<Feature.BodyRef, Evaluation.Body> outputs = new LinkedHashMap<>();
         private final Map<String, Evaluation.Body> active = new LinkedHashMap<>();
         private final Map<String, Evaluation.PatternCopy> patternCopies = new LinkedHashMap<>();
+        private final Map<String, Evaluation.SweepTrace> sweepTraces = new LinkedHashMap<>();
+        private final Map<String, String> bodyComponents = new LinkedHashMap<>();
+        private final boolean traceSweeps;
         private final Map<String, Integer> copyCounts = new LinkedHashMap<>();
         private final Map<String, dev.voxelbrew.api.model.construction.ConstructionGeometry.Datum> construction =
                 new LinkedHashMap<>();
+
+        private ReplayGeometry(boolean traceSweeps) {
+            this.traceSweeps = traceSweeps;
+        }
 
         private void rebuild(Feature feature, Function<Feature.Custom, Solid> customEvaluator) {
             switch (feature) {
@@ -45,6 +53,8 @@ public final class Evaluator {
                 case Feature.Sketch s -> rebuildSketch(s);
                 case Feature.Custom custom
                 when BodyExtrusion.matches(custom) -> rebuildExtrude(BodyExtrusion.from(custom));
+                case Feature.Custom custom
+                when BodySweep.matches(custom) -> rebuildSweep(custom.id(), BodySweep.from(custom));
                 case Feature.Custom custom
                 when BodyLoft.matches(custom) -> rebuildLoft(custom.id(), BodyLoft.from(custom));
                 case Feature.Custom custom
@@ -295,6 +305,139 @@ public final class Evaluator {
             throw new ModelException(id, "Missing extrusion plane " + reference.id());
         }
 
+        private void rebuildSweep(String id, BodySweep definition) {
+            var settings = definition.settings();
+            var tools = new ArrayList<Solid>();
+            try (var fullPath = sweepPath(id, definition.path(), settings, 1);
+                    var fullRail = definition.guide() instanceof BodySweep.Rail rail
+                            ? sweepPath(id, rail.path(), settings, 1)
+                            : null;
+                    var guide = switch (definition.guide()) {
+                        case BodySweep.Rail rail -> fullRail.trim(rail.distance(), null);
+                        case BodySweep.Face face -> sweepSource(id, face.body()).sweepFace(face.index());
+                        case null -> null;
+                    };
+                    var extent = fullPath.trim(1, perpendicularExtent(definition) ? guide : null);
+                    var path = extent.trim(settings.distance(), null)) {
+                if (traceSweeps) {
+                    sweepTraces.put(
+                            id,
+                            new Evaluation.SweepTrace(
+                                    extent.pathTrace(), fullRail == null ? new double[0] : fullRail.pathTrace()));
+                }
+                switch (definition.section()) {
+                    case BodySweep.Profile section -> {
+                        var sketch = profile(id, section.ref(), sketches);
+                        for (var region :
+                                SweepProfiles.sections(sketch, section.ref().profileId())) {
+                            try (var input = SweepGeometry.sketch(region, sketch.plane(), true, false, 1)) {
+                                tools.add(buildSweep(definition, input, path, guide));
+                            }
+                        }
+                    }
+                    case BodySweep.Face face -> {
+                        try (var input = sweepSource(id, face.body()).sweepFace(face.index())) {
+                            tools.add(buildSweep(definition, input, path, guide));
+                        }
+                    }
+                    case BodySweep.Body body -> {
+                        try (var input = sweepSource(id, body.ref()).sweepBody()) {
+                            tools.add(buildSweep(definition, input, path, guide));
+                        }
+                    }
+                }
+            } finally {
+                owned.addAll(tools);
+            }
+            if (definition.operation().createsBody()) {
+                for (int i = 0; i < tools.size(); i++) {
+                    String name = CutTargets.output(i);
+                    var body = new Evaluation.Body(id + "." + name, new Feature.BodyRef(id, name), tools.get(i));
+                    outputs.put(body.output(), body);
+                    active.put(body.id(), body);
+                    if (definition.operation() == BodySweep.Operation.NEW_COMPONENT) bodyComponents.put(body.id(), id);
+                }
+            } else {
+                modifyTargets(id, definition.targets(), input -> switch (definition.operation()) {
+                    case JOIN -> input.combine(tools, false);
+                    case CUT -> input.combine(tools, true);
+                    case INTERSECT -> input.intersect(tools);
+                    case NEW_BODY, NEW_COMPONENT -> throw new IllegalStateException("Unexpected sweep operation");
+                });
+            }
+        }
+
+        private Solid buildSweep(BodySweep definition, SweepGeometry section, SweepGeometry path, SweepGeometry guide) {
+            var settings = definition.settings();
+            int scale = switch (definition.guide()) {
+                case BodySweep.Rail rail ->
+                    switch (rail.scaling()) {
+                        case NONE -> 0;
+                        case SCALE -> 1;
+                        case STRETCH -> 2;
+                    };
+                case null, default -> 0;
+            };
+            return SweepGeometry.build(
+                    section,
+                    path,
+                    guide,
+                    scale,
+                    settings.orientation() == BodySweep.Orientation.PARALLEL,
+                    sweepAxis(settings.axis()),
+                    settings.taper(),
+                    settings.twist(),
+                    perpendicularExtent(definition));
+        }
+
+        private double[] sweepAxis(BodySweep.Axis selection) {
+            return switch (selection) {
+                case BodySweep.OriginAxis axis ->
+                    switch (axis) {
+                        case X -> new double[] {1, 0, 0};
+                        case Y -> new double[] {0, 1, 0};
+                        case Z -> new double[] {0, 0, 1};
+                    };
+                case BodySweep.DatumAxis axis -> {
+                    if (!(construction.get(axis.id()) instanceof ConstructionGeometry.Axis datum)) {
+                        throw new IllegalArgumentException("The selected sweep datum is no longer an axis");
+                    }
+                    var direction = datum.direction();
+                    yield new double[] {direction.x(), direction.y(), direction.z()};
+                }
+                case null -> new double[0];
+            };
+        }
+
+        private boolean perpendicularExtent(BodySweep definition) {
+            return definition.guide() instanceof BodySweep.Rail rail
+                    && rail.extent() == BodySweep.RailExtent.PERPENDICULAR;
+        }
+
+        private SweepGeometry sweepPath(String id, BodySweep.Path path, BodySweep.Settings settings, double distance) {
+            return switch (path) {
+                case BodySweep.SketchCurve curve -> {
+                    var sketch = sketches.get(curve.sketchId());
+                    if (sketch == null) throw new ModelException(id, "Missing sketch for sweep path");
+                    yield SweepGeometry.sketch(
+                            SweepProfiles.path(sketch, curve.entityId(), settings.tangentChain()),
+                            sketch.plane(),
+                            false,
+                            settings.reversed(),
+                            distance);
+                }
+                case BodySweep.Edge edge ->
+                    sweepSource(id, edge.body())
+                            .sweepEdge(edge.index(), settings.tangentChain(), settings.reversed(), distance);
+            };
+        }
+
+        private Solid sweepSource(String id, Feature.BodyRef ref) {
+            var body = outputs.get(ref);
+            if (body == null) throw new ModelException(id, "Missing sweep body output " + ref);
+            return body.solid();
+        }
+
         private void rebuildJoin(String id, BodyJoin join) {
             var inputs = new ArrayList<Evaluation.Body>();
             for (var ref : join.bodies()) {
@@ -310,6 +453,7 @@ public final class Evaluator {
             owned.add(solid);
             var body = new Evaluation.Body(id + ".body", new Feature.BodyRef(id, "body"), solid);
             if (!join.keepOriginals()) inputs.forEach(input -> active.remove(input.id()));
+            inheritComponent(inputs.getFirst(), body);
             outputs.put(body.output(), body);
             active.put(body.id(), body);
         }
@@ -333,6 +477,7 @@ public final class Evaluator {
             for (var body : copies) {
                 int index = 1 + copyCounts.merge(source.id(), 1, Integer::sum);
                 patternCopies.put(body.id(), new Evaluation.PatternCopy(source.id(), sourceNumber, index));
+                inheritComponent(source, body);
                 outputs.put(body.output(), body);
                 active.put(body.id(), body);
             }
@@ -386,9 +531,15 @@ public final class Evaluator {
                         split.id() + "." + side,
                         new Feature.BodyRef(split.id(), side),
                         side.equals("negative") ? parts.negative() : parts.positive());
+                inheritComponent(input, body);
                 outputs.put(body.output(), body);
                 active.put(body.id(), body);
             }
+        }
+
+        private void inheritComponent(Evaluation.Body source, Evaluation.Body result) {
+            String component = bodyComponents.get(source.id());
+            if (component != null) bodyComponents.put(result.id(), component);
         }
 
         private void modifyTargets(String id, List<Feature.BodyRef> targets, Function<Solid, Solid> operation) {
@@ -482,30 +633,43 @@ public final class Evaluator {
 
     /** The registry lives only on the evaluating thread; results contain engine-owned solids. */
     public static Evaluation evaluate(CadDocument document, Path pluginDirectory) {
+        return evaluate(document, pluginDirectory, false);
+    }
+
+    public static Evaluation evaluate(CadDocument document, Path pluginDirectory, boolean traceSweeps) {
         if (document.features().stream()
                 .noneMatch(f -> f instanceof Feature.Custom
                         && !BodyExtrusion.matches(f)
+                        && !BodySweep.matches(f)
                         && !BodyPattern.matches(f)
                         && !BodyJoin.matches(f)
                         && !CutTargets.through(f))) {
-            return replay(document, custom -> {
-                throw new AssertionError("No custom features");
-            });
+            return replay(
+                    document,
+                    custom -> {
+                        throw new AssertionError("No custom features");
+                    },
+                    traceSweeps);
         }
         Evaluation result = null;
         try (var registry = new FeatureRegistry(pluginDirectory)) {
-            result = replay(document, registry::evaluate);
+            result = replay(document, registry::evaluate, traceSweeps);
             return result;
         } catch (IOException failure) {
             log.warn("Cannot load feature plugins from {}", pluginDirectory, failure);
             if (result != null) result.close();
-            return replay(document, custom -> {
-                throw new ModelException(custom.id(), "Cannot load feature plugins: " + failure.getMessage(), failure);
-            });
+            return replay(
+                    document,
+                    custom -> {
+                        throw new ModelException(
+                                custom.id(), "Cannot load feature plugins: " + failure.getMessage(), failure);
+                    },
+                    traceSweeps);
         }
     }
 
-    private static Evaluation replay(CadDocument document, Function<Feature.Custom, Solid> customEvaluator) {
+    private static Evaluation replay(
+            CadDocument document, Function<Feature.Custom, Solid> customEvaluator, boolean traceSweeps) {
         long started = System.nanoTime();
         log.debug(
                 "Rebuilding document {}: {} features, cursor {}",
@@ -513,7 +677,7 @@ public final class Evaluator {
                 document.features().size(),
                 document.cursor());
         var diagnostics = new ArrayList<Evaluation.Diagnostic>();
-        var geometry = new ReplayGeometry();
+        var geometry = new ReplayGeometry(traceSweeps);
         Map<String, Evaluation.State> states = new LinkedHashMap<>();
         var resolved = new ArrayList<>(document.features());
         Map<String, javax.measure.Quantity<?>> parameterValues;
@@ -580,6 +744,8 @@ public final class Evaluator {
             result.projections(geometry.projections);
             result.indexBodyOutputs(geometry.outputs);
             result.patternCopies(geometry.patternCopies);
+            result.sweepTraces(geometry.sweepTraces);
+            result.bodyComponents(geometry.bodyComponents);
             return result;
         } catch (Throwable failure) {
             geometry.owned.forEach(Solid::close);

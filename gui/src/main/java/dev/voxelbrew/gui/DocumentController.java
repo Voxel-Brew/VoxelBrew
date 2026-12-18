@@ -2,7 +2,9 @@ package dev.voxelbrew.gui;
 
 import dev.voxelbrew.api.model.*;
 import dev.voxelbrew.api.model.mesh.*;
+import dev.voxelbrew.api.model.parameters.ParameterSet;
 import dev.voxelbrew.api.model.sketch.SketchGeometry.Entity;
+import dev.voxelbrew.engine.geometry.SurfaceAnalysis;
 import dev.voxelbrew.engine.model.*;
 import dev.voxelbrew.importer.ImportRuntime;
 import java.nio.file.Path;
@@ -88,6 +90,8 @@ public final class DocumentController implements AutoCloseable {
     private Path path;
 
     private Feature preview;
+    private SweepAnalysis previewAnalysis = SweepAnalysis.NONE;
+    private ParameterSet sweepPreviewParameters = ParameterSet.empty();
 
     private Map<String, String> previewExpressions = Map.of();
 
@@ -133,9 +137,25 @@ public final class DocumentController implements AutoCloseable {
 
         @Override
         public Build apply(CadDocument document) {
-            try (var evaluation = Evaluator.evaluate(document, pluginDirectory)) {
+            return apply(document, "", SweepAnalysis.NONE);
+        }
+
+        Build apply(CadDocument document, String sweep, SweepAnalysis analysis) {
+            try (var evaluation = Evaluator.evaluate(document, pluginDirectory, true)) {
                 if (!evaluation.valid()) {
-                    return new Build(List.of(), evaluation.diagnostics(), false, evaluation.resolvedFeatures());
+                    return new Build(
+                            List.of(),
+                            evaluation.diagnostics(),
+                            false,
+                            evaluation.resolvedFeatures(),
+                            Map.of(),
+                            Map.of(),
+                            Map.of(),
+                            Map.of(),
+                            new BodyLabels(List.of(), Map.of()),
+                            evaluation.sweepTraces(),
+                            Map.of(),
+                            Map.of());
                 }
                 var active = evaluation.resolvedFeatures().subList(0, document.cursor());
                 var reusable = UnchangedGeometry.between(
@@ -157,7 +177,15 @@ public final class DocumentController implements AutoCloseable {
                             b.solid().edgeSamples(),
                             b.solid().bounds());
                 });
-                var result = build(evaluation, bodies);
+                var samples = new LinkedHashMap<String, SurfaceAnalysis>();
+                if (analysis != SweepAnalysis.NONE) {
+                    for (var body : evaluation.bodies()) {
+                        if (body.output().featureId().equals(sweep)) {
+                            samples.put(body.id(), body.solid().surfaceAnalysis(analysis == SweepAnalysis.ISOCURVES));
+                        }
+                    }
+                }
+                var result = build(evaluation, bodies, samples);
                 documentId = document.id();
                 previousFeatures = List.copyOf(active);
                 previousBodies =
@@ -280,7 +308,10 @@ public final class DocumentController implements AutoCloseable {
             Map<ConstructionFeature.Input, Integer> constructionInputs,
             Map<String, List<Entity>> projections,
             Map<Feature.BodyRef, String> bodyIds,
-            BodyLabels labels) {
+            BodyLabels labels,
+            Map<String, Evaluation.SweepTrace> sweepTraces,
+            Map<String, String> bodyComponents,
+            Map<String, SurfaceAnalysis> sweepAnalysis) {
         public Build(
                 List<Body> bodies,
                 List<Evaluation.Diagnostic> diagnostics,
@@ -299,7 +330,10 @@ public final class DocumentController implements AutoCloseable {
                     constructionInputs,
                     projections,
                     bodyIds,
-                    new BodyLabels(bodies, Map.of()));
+                    new BodyLabels(bodies, Map.of()),
+                    Map.of(),
+                    Map.of(),
+                    Map.of());
         }
 
         public Build(
@@ -339,11 +373,21 @@ public final class DocumentController implements AutoCloseable {
             construction = Map.copyOf(construction);
             constructionInputs = java.util.Collections.unmodifiableMap(new LinkedHashMap<>(constructionInputs));
             projections = Map.copyOf(projections);
+            sweepTraces = Map.copyOf(sweepTraces);
+            bodyComponents = Map.copyOf(bodyComponents);
+            sweepAnalysis = Map.copyOf(sweepAnalysis);
             bodyIds = Map.copyOf(bodyIds);
         }
     }
 
-    private record Request(long sequence, long generation, long revision, CadDocument document, boolean preview) {}
+    private record Request(
+            long sequence,
+            long generation,
+            long revision,
+            CadDocument document,
+            boolean preview,
+            String sweep,
+            SweepAnalysis analysis) {}
 
     static CadDocument newDesktopDocument() {
         var document = CadDocument.empty();
@@ -367,7 +411,7 @@ public final class DocumentController implements AutoCloseable {
         return expression.matches("[+-]?(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)(?:[eE][+-]?[0-9]+)?");
     }
 
-    private static Build build(Evaluation evaluation, List<Body> bodies) {
+    private static Build build(Evaluation evaluation, List<Body> bodies, Map<String, SurfaceAnalysis> samples) {
         var inputs = new LinkedHashMap<ConstructionFeature.Input, Integer>();
         var zero = new dev.voxelbrew.api.model.construction.ConstructionGeometry.Vector(0, 0, 0);
         for (var body : evaluation.bodies()) {
@@ -399,7 +443,10 @@ public final class DocumentController implements AutoCloseable {
                 inputs,
                 evaluation.projections(),
                 evaluation.bodyIds(),
-                new BodyLabels(bodies, evaluation.patternCopies()));
+                new BodyLabels(bodies, evaluation.patternCopies()),
+                evaluation.sweepTraces(),
+                evaluation.bodyComponents(),
+                samples);
     }
 
     private static CadDocument withWorkspace(CadDocument document, Map<String, String> settings) {
@@ -580,6 +627,35 @@ public final class DocumentController implements AutoCloseable {
     boolean canCommitExtrusion() {
         return preview != null
                 && (preview instanceof Feature.Extrude || !rebuilding && displayedPreview && build.valid());
+    }
+
+    boolean canCommitSweep() {
+        return preview != null
+                && dev.voxelbrew.engine.model.BodySweep.matches(preview)
+                && !rebuilding
+                && displayedPreview
+                && build.valid();
+    }
+
+    void previewSweep(Feature candidate, boolean replace, SweepAnalysis analysis, ParameterSet parameters) {
+        if (candidate.equals(preview) && previewAnalysis == analysis && sweepPreviewParameters.equals(parameters)) {
+            return;
+        }
+        var temporary = new ModelSession(session.document());
+        if (replace) temporary.replace(candidate, parameters);
+        else temporary.add(candidate, parameters);
+        preview = candidate;
+        previewAnalysis = analysis;
+        sweepPreviewParameters = parameters;
+        previewExpressions = Map.of();
+        schedule(temporary.document(), true);
+    }
+
+    CompletableFuture<Build> sweepInputsBefore(int cursor) {
+        var temporary = new ModelSession(session.document());
+        temporary.setCursor(cursor);
+        var document = temporary.document();
+        return CompletableFuture.supplyAsync(() -> new DisplayEvaluator(pluginDirectory).apply(document), worker);
     }
 
     boolean hasEditableBodies() {
@@ -1259,7 +1335,15 @@ public final class DocumentController implements AutoCloseable {
         rebuilding = true;
         error = "";
         synchronized (queueLock) {
-            pending = new Request(ticket, documentGeneration.get(), session.revision(), document, isPreview);
+            boolean sweep = isPreview && BodySweep.matches(preview);
+            pending = new Request(
+                    ticket,
+                    documentGeneration.get(),
+                    session.revision(),
+                    document,
+                    isPreview,
+                    sweep ? preview.id() : "",
+                    sweep ? previewAnalysis : SweepAnalysis.NONE);
             if (!running) {
                 running = true;
                 worker.execute(this::drain);
@@ -1282,7 +1366,9 @@ public final class DocumentController implements AutoCloseable {
             Build result;
             String message = "";
             try {
-                result = evaluator.apply(request.document());
+                result = evaluator instanceof DisplayEvaluator display && request.analysis() != SweepAnalysis.NONE
+                        ? display.apply(request.document(), request.sweep(), request.analysis())
+                        : evaluator.apply(request.document());
             } catch (RuntimeException | LinkageError failure) {
                 log.error(
                         "Rebuild {} failed for document {}",

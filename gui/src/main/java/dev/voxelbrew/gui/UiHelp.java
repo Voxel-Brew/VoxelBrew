@@ -156,6 +156,9 @@ final class UiHelp {
                 root.getStyleClass().add(dark ? "dark" : "light");
             }
             node.setId(item.getId());
+            if ("sweep".equals(item.getId()) && node.lookup(".label") instanceof Label caption) {
+                KeyboardShortcuts.letter(item.getId()).ifPresent(key -> ShortcutLabels.install(caption, key));
+            }
             // A new popup skin may be created on each opening; do not retain its nodes.
             Object previous = node.getProperties().put(UiHelp.class, text);
             if (!text.equals(previous)) installMenuHover(node, item, text);

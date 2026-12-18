@@ -43,6 +43,8 @@ class GeometryInputs {
                 yield inputs;
             }
             case Feature.Custom custom
+            when BodySweep.matches(custom) -> BodySweep.from(custom).inputs();
+            case Feature.Custom custom
             when CutTargets.through(custom) ->
                 targets(
                         CutTargets.firstThroughCut(custom).profile(),

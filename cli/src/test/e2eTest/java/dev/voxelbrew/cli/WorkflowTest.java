@@ -2,8 +2,12 @@ package dev.voxelbrew.cli;
 
 import static org.assertj.core.api.Assertions.*;
 
+import dev.voxelbrew.api.model.CadDocument;
 import dev.voxelbrew.api.model.Feature;
+import dev.voxelbrew.api.model.Transform;
+import dev.voxelbrew.api.model.sketch.SketchGeometry;
 import dev.voxelbrew.engine.persistence.proto.DocumentProto;
+import dev.voxelbrew.engine.sketch.Sketches;
 import dev.voxelbrew.exporter.DocumentWriter;
 import dev.voxelbrew.importer.DocumentReader;
 import dev.voxelbrew.util.Version;
@@ -13,6 +17,7 @@ import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.List;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -31,6 +36,53 @@ class WorkflowTest {
                 .put(MessageDigest.getInstance("SHA-256").digest(payload))
                 .put(payload)
                 .array();
+    }
+
+    @Test
+    void sweepCreatesAndReplacesTheSavedFeature() throws Exception {
+        Path file = directory.resolve("swept profile.vxb");
+        var section = new Feature.Sketch("section", "circle", Feature.Plane.origin("XY"), new Feature.Circle(0, 0, 4));
+        var line = Sketches.entity("spine", SketchGeometry.Kind.LINE, false, 0, 0, 0, 24);
+        var path = new Feature.Sketch(
+                "path",
+                "path-profile",
+                new Feature.Plane("path-plane", 0, Transform.rotation(90, 0, 0), null),
+                new Feature.Constrained(new SketchGeometry(List.of(line), List.of(), List.of())));
+        DocumentWriter.save(new CadDocument("sweep", List.of(section, path), 2), file, false);
+
+        run(
+                0,
+                "designer",
+                "solid",
+                "sweep",
+                file.toString(),
+                "--id",
+                "swept",
+                "--section",
+                "profile:section:circle",
+                "--path",
+                "sketch:path:spine",
+                "--distance",
+                ".5");
+        assertVolume(48 * Math.PI, run(0, "designer", "inspect", file.toString()));
+        run(
+                0,
+                "designer",
+                "solid",
+                "sweep",
+                file.toString(),
+                "--id",
+                "swept",
+                "--section",
+                "profile:section:circle",
+                "--path",
+                "sketch:path:spine",
+                "--distance",
+                ".25",
+                "--replace");
+
+        assertVolume(24 * Math.PI, run(0, "designer", "inspect", file.toString()));
+        assertThat(DocumentReader.load(file).features()).hasSize(3);
     }
 
     @Test

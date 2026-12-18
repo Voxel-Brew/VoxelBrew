@@ -130,12 +130,39 @@ public final class FeatureDimensions {
             if (extrusion.start() instanceof dev.voxelbrew.engine.model.ExtrusionStart.Offset offset) {
                 length.accept("startOffset", offset.millimeters());
             }
+        } else if (BodySweep.matches(feature)) {
+            sweepDimensions(feature, result);
         } else if (feature instanceof Feature.EdgeFinish f) {
             length.accept("size", f.size());
         } else if (feature instanceof Feature.Shell s) {
             length.accept("thickness", s.thickness());
         } else if (feature instanceof Feature.SplitBody s) {
             length.accept("offset", s.plane().offset());
+        }
+    }
+
+    private static void sweepDimensions(Feature feature, List<Dimension> result) {
+        var sweep = BodySweep.from(feature);
+        var id = feature.id();
+        result.add(new Dimension(
+                new ParameterSet.Target(id, "distance"),
+                ParameterUnit.NUMBER,
+                100 * sweep.settings().distance()));
+        switch (sweep.guide()) {
+            case BodySweep.Rail rail ->
+                result.add(new Dimension(
+                        new ParameterSet.Target(id, "railDistance"), ParameterUnit.NUMBER, 100 * rail.distance()));
+            case BodySweep.Face ignored -> {}
+            case null -> {
+                result.add(new Dimension(
+                        new ParameterSet.Target(id, "taper"),
+                        ParameterUnit.DEG,
+                        sweep.settings().taper()));
+                result.add(new Dimension(
+                        new ParameterSet.Target(id, "twist"),
+                        ParameterUnit.DEG,
+                        sweep.settings().twist()));
+            }
         }
     }
 
@@ -195,6 +222,7 @@ public final class FeatureDimensions {
                             extrusion.end())
                     .feature();
         }
+        if (BodySweep.matches(feature)) return applySweep(feature, changes);
         if (feature instanceof Feature.EdgeFinish f) {
             return new Feature.EdgeFinish(
                     f.id(), f.body(), f.kind(), changes.getOrDefault("size", f.size()), f.edges());
@@ -213,7 +241,10 @@ public final class FeatureDimensions {
                             s.plane().normalZ(),
                             changes.getOrDefault("offset", s.plane().offset())));
         }
-        var s = (Feature.Sketch) feature;
+        return applySketch((Feature.Sketch) feature, changes);
+    }
+
+    private static Feature.Sketch applySketch(Feature.Sketch s, Map<String, Double> changes) {
         var plane =
                 s.plane().withOffset(changes.getOrDefault("offsetZ", s.plane().offsetZ()));
         Feature.Profile profile = s.profile();
@@ -238,6 +269,25 @@ public final class FeatureDimensions {
             profile = new Feature.Constrained(SketchSolver.solve(next).requireSolved());
         }
         return new Feature.Sketch(s.id(), s.profileId(), plane, profile);
+    }
+
+    private static Feature applySweep(Feature feature, Map<String, Double> changes) {
+        var sweep = BodySweep.from(feature);
+        var settings = sweep.settings();
+        var guide = sweep.guide();
+        if (guide instanceof BodySweep.Rail rail && changes.containsKey("railDistance")) {
+            guide = new BodySweep.Rail(rail.path(), changes.get("railDistance") / 100, rail.scaling(), rail.extent());
+        }
+        var updated = new BodySweep.Settings(
+                changes.containsKey("distance") ? changes.get("distance") / 100 : settings.distance(),
+                settings.reversed(),
+                settings.tangentChain(),
+                settings.orientation(),
+                changes.getOrDefault("taper", settings.taper()),
+                changes.getOrDefault("twist", settings.twist()),
+                settings.axis());
+        return new BodySweep(sweep.section(), sweep.path(), guide, updated, sweep.operation(), sweep.targets())
+                .feature(feature.id());
     }
 
     private static int patternCount(double value) {

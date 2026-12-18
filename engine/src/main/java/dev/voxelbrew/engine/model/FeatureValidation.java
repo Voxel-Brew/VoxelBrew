@@ -15,6 +15,8 @@ final class FeatureValidation {
             BodyLoft.from(feature);
         } else if (BodyPattern.matches(feature)) {
             BodyPattern.from(feature);
+        } else if (BodySweep.matches(feature)) {
+            BodySweep.from(feature);
         } else if (BodyJoin.matches(feature)) {
             BodyJoin.from(feature);
         } else if (CutTargets.through(feature)) {
@@ -30,14 +32,18 @@ final class FeatureValidation {
             positive(feature.id(), "thickness", shell.thickness());
             if (shell.removedFace() < 0) throw new ModelException(feature.id(), "removed face must be nonnegative");
         } else if (feature instanceof Feature.SplitBody split) {
-            var p = split.plane();
-            finite(feature.id(), "normalX", p.normalX());
-            finite(feature.id(), "normalY", p.normalY());
-            finite(feature.id(), "normalZ", p.normalZ());
-            finite(feature.id(), "offset", p.offset());
-            if (Math.abs(Math.hypot(Math.hypot(p.normalX(), p.normalY()), p.normalZ()) - 1) > 1e-9) {
-                throw new ModelException(feature.id(), "split plane normal must have unit length");
-            }
+            validateSplit(split);
+        }
+    }
+
+    private static void validateSplit(Feature.SplitBody split) {
+        var plane = split.plane();
+        finite(split.id(), "normalX", plane.normalX());
+        finite(split.id(), "normalY", plane.normalY());
+        finite(split.id(), "normalZ", plane.normalZ());
+        finite(split.id(), "offset", plane.offset());
+        if (Math.abs(Math.hypot(Math.hypot(plane.normalX(), plane.normalY()), plane.normalZ()) - 1) > 1e-9) {
+            throw new ModelException(split.id(), "split plane normal must have unit length");
         }
     }
 

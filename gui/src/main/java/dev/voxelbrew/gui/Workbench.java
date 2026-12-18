@@ -126,6 +126,7 @@ public final class Workbench extends BorderPane implements AutoCloseable {
     private final Button constrainedSketch;
 
     private final Button extrude;
+    private final Button sweep;
 
     private final Button cut;
 
@@ -232,6 +233,10 @@ public final class Workbench extends BorderPane implements AutoCloseable {
 
     private ModelSession.Snapshot planeSnapshot;
     private long draftRevision;
+    private SweepEditor sweepEditor;
+    private DocumentController.Build sweepPickInputs;
+    private DocumentController.Build viewportBodyBuild;
+    private Button sweepApply;
     private long draftGeneration;
 
     private Feature.Sketch planeRepair;
@@ -465,7 +470,9 @@ public final class Workbench extends BorderPane implements AutoCloseable {
         private Viewport.VisibilityKind visibilityKind() {
             var row = getTreeItem();
             if (row == null) return null;
-            if (row == bodyRows || row.getParent() == bodyRows) return Viewport.VisibilityKind.BODY;
+            if (row == bodyRows || row.getValue().body() && row.getValue().id() != null) {
+                return Viewport.VisibilityKind.BODY;
+            }
             if (row == sketchRows || row.getParent() == sketchRows) return Viewport.VisibilityKind.SKETCH;
             if (row == planeRows || row.getParent() == planeRows) return Viewport.VisibilityKind.PLANE;
             return null;
@@ -798,6 +805,7 @@ public final class Workbench extends BorderPane implements AutoCloseable {
                 () -> beginPlaneSelection(null));
         this.extrude =
                 button(translations.tryTranslate("action.extrude").orElseThrow(), "extrude", this::beginExtrusion);
+        this.sweep = button(translations.translate("action.sweep"), "sweep", () -> editSweep(null));
         this.cut = button(translations.tryTranslate("action.cut").orElseThrow(), "cut", this::beginCut);
         this.splitBody =
                 button(translations.tryTranslate("action.split").orElseThrow(), "split-body", this::beginSplit);
@@ -1379,6 +1387,7 @@ public final class Workbench extends BorderPane implements AutoCloseable {
         if (BodyPattern.matches(feature)) {
             return patternName(BodyPattern.from(feature).kind());
         }
+        if (BodySweep.matches(feature)) return translations.translate("action.sweep");
         if (BodyExtrusion.matches(feature)) {
             var operation = BodyExtrusion.from(feature).operation();
             String name = translations.translate("gui.extrude");
@@ -1400,10 +1409,12 @@ public final class Workbench extends BorderPane implements AutoCloseable {
             return translations.translate("action.shell");
         }
         if (feature instanceof Feature.Sketch s) {
-            if (s.profile() instanceof Feature.Circle) {
-                return translations.translate("gui.circle");
-            }
-            return translations.translate(s.profile() instanceof Feature.Constrained ? "gui.sketch" : "gui.rectangle");
+            return translations.translate(
+                    switch (s.profile()) {
+                        case Feature.Circle ignored -> "gui.circle";
+                        case Feature.Constrained ignored -> "gui.sketch";
+                        case Feature.Rectangle ignored -> "gui.rectangle";
+                    });
         }
         return translations.translate(feature instanceof Feature.SplitBody ? "gui.split" : "action.cut");
     }
@@ -1420,7 +1431,6 @@ public final class Workbench extends BorderPane implements AutoCloseable {
         var operations = new ArrayList<TreeItem<Entry>>();
         var sketches = new ArrayList<TreeItem<Entry>>();
         var planes = new ArrayList<TreeItem<Entry>>();
-        var bodies = new ArrayList<TreeItem<Entry>>();
         var diagnostics = new HashMap<String, String>();
         for (var result : controller.build().diagnostics()) {
             if (result.state() != Evaluation.State.OK) {
@@ -1445,21 +1455,10 @@ public final class Workbench extends BorderPane implements AutoCloseable {
                         new Entry(feature.id(), label + diagnostic, false), FeatureTimeline.featureIcon(feature)));
             }
         }
-        for (var body : controller.build().bodies()) {
-            bodies.add(new TreeItem<>(
-                    new Entry(
-                            body.id(),
-                            controller
-                                    .build()
-                                    .labels()
-                                    .label(body.id(), document, i -> translations.translate("feature.body", i)),
-                            true),
-                    OperationIcons.icon("new-body")));
-        }
         operationRows.getChildren().setAll(operations);
         sketchRows.getChildren().setAll(sketches);
         planeRows.getChildren().setAll(planes);
-        bodyRows.getChildren().setAll(bodies);
+        bodyRows.getChildren().setAll(bodyTreeRows(document));
         var groups = tree.getRoot().getChildren();
         if (planes.isEmpty()) {
             groups.remove(planeRows);
@@ -1472,6 +1471,31 @@ public final class Workbench extends BorderPane implements AutoCloseable {
                     .findFirst()
                     .ifPresent(tree.getSelectionModel()::select);
         }
+    }
+
+    private List<TreeItem<Entry>> bodyTreeRows(CadDocument document) {
+        var bodies = new ArrayList<TreeItem<Entry>>();
+        var components = new LinkedHashMap<String, TreeItem<Entry>>();
+        for (int i = 0; i < document.cursor(); i++) {
+            var feature = document.features().get(i);
+            if (BodySweep.matches(feature)
+                    && BodySweep.from(feature).operation() == BodySweep.Operation.NEW_COMPONENT) {
+                var name = document.featureName(feature.id(), translations.translate("sweep.component", i + 1));
+                var component = new TreeItem<>(new Entry(null, name, false), OperationIcons.icon("bodies"));
+                component.setExpanded(true);
+                components.put(feature.id(), component);
+            }
+        }
+        var build = controller.build();
+        for (var body : build.bodies()) {
+            var label = build.labels().label(body.id(), document, i -> translations.translate("feature.body", i));
+            var row = new TreeItem<>(new Entry(body.id(), label, true), OperationIcons.icon("new-body"));
+            var component = components.get(build.bodyComponents().get(body.id()));
+            if (component == null) bodies.add(row);
+            else component.getChildren().add(row);
+        }
+        bodies.addAll(components.values());
+        return bodies;
     }
 
     private void synchronizeTreeSelection() {
@@ -1488,13 +1512,27 @@ public final class Workbench extends BorderPane implements AutoCloseable {
             if (!group.isExpanded()) continue;
             for (var item : group.getChildren()) {
                 if (item.getValue().body() == (selectedBody != null)
-                        && item.getValue().id().equals(id)) {
+                        && id != null
+                        && id.equals(item.getValue().id())) {
                     tree.getSelectionModel().select(item);
                     return;
                 }
+                if (group == bodyRows && selectComponentBody(item)) return;
             }
         }
         tree.getSelectionModel().clearSelection();
+    }
+
+    private boolean selectComponentBody(TreeItem<Entry> component) {
+        if (selectedBody == null) return false;
+        for (var item : component.getChildren()) {
+            if (selectedBody.equals(item.getValue().id())) {
+                component.setExpanded(true);
+                tree.getSelectionModel().select(item);
+                return true;
+            }
+        }
+        return false;
     }
 
     private String bodyLabel(String id) {
@@ -1660,10 +1698,19 @@ public final class Workbench extends BorderPane implements AutoCloseable {
         } else if (BodyPattern.matches(feature)) {
             inspectBodyPattern(feature);
         } else if (feature instanceof Feature.Custom custom) {
-            inspectPlugin(custom);
+            inspectCustomFeature(custom);
         }
         form.getChildren().add(featureDiagnostics);
         updateFeatureDiagnostics();
+    }
+
+    private void inspectCustomFeature(Feature.Custom feature) {
+        if (BodySweep.matches(feature)) {
+            form.getChildren()
+                    .add(button(translations.translate("sweep.edit"), "edit-sweep", () -> editSweep(feature)));
+        } else {
+            inspectPlugin(feature);
+        }
     }
 
     private void inspectBodyJoin(Feature feature) {
@@ -2158,6 +2205,8 @@ public final class Workbench extends BorderPane implements AutoCloseable {
         else if (CutTargets.through(feature)) {
             attempt(() -> beginProfileEdit(
                     feature, CutTargets.firstThroughCut(feature).profile().sketchId()));
+        } else if (BodySweep.matches(feature)) {
+            attempt(() -> editSweep(feature));
         } else if (BodyExtrusion.matches(feature)) {
             attempt(() -> beginProfileEdit(
                     feature, BodyExtrusion.from(feature).extrusion().profile().sketchId()));
@@ -3404,6 +3453,93 @@ public final class Workbench extends BorderPane implements AutoCloseable {
         });
     }
 
+    private void editSweep(Feature original) {
+        var document = controller.snapshot().document();
+        int cursor = original == null ? document.cursor() : document.features().indexOf(original);
+        if (cursor < 0 || original != null && cursor >= document.cursor()) return;
+        cancelTool();
+        if (original == null) {
+            showSweepEditor(null, controller.effectiveFeatures().subList(0, cursor), controller.build());
+            return;
+        }
+        var loading = operationPanel(translations.translate("action.sweep"), "sweep-apply", () -> {});
+        loading.setDisable(true);
+        form.getChildren().setAll(new ProgressIndicator());
+        controller
+                .sweepInputsBefore(cursor)
+                .whenComplete((prior, failure) -> Platform.runLater(() -> {
+                    if (closed
+                            || tool != Tool.OPERATION
+                            || !toolActions.getChildren().contains(loading)) return;
+                    if (failure != null) {
+                        cancelTool();
+                        error.setText(failure.getMessage());
+                        return;
+                    }
+                    showSweepEditor(original, prior.features().subList(0, cursor), prior);
+                }));
+    }
+
+    private void showSweepEditor(Feature original, List<Feature> history, DocumentController.Build inputs) {
+        var document = controller.snapshot().document();
+        String id = original == null ? "sweep-" + document.uuidGenerator().next() : original.id();
+        sweepEditor = new SweepEditor(
+                history,
+                inputs.bodies(),
+                inputs.construction(),
+                original == null ? null : BodySweep.from(original),
+                id,
+                document.parameters(),
+                selectedFeature,
+                this::sketchReferenceName,
+                this::targetLabel,
+                translations,
+                edges -> {
+                    sweepPickInputs = inputs;
+                    controller.cancelPreview();
+                    viewport.clearHandle();
+                    viewport.pickEdges(edges);
+                    sweepApply.setDisable(true);
+                    refresh();
+                });
+        var editor = sweepEditor;
+        viewport.pickSweepSketch((sketch, entity) -> {
+            if (!editor.pickSketch(sketch, entity)) return false;
+            viewport.pickEdges(false);
+            return true;
+        });
+        form.getChildren().setAll(editor);
+        sweepApply = operationPanel(translations.translate("action.sweep"), "sweep-apply", () -> {
+            if (!controller.canCommitSweep()) return;
+            var candidate = editor.definition().feature(id);
+            if (original == null) controller.add(candidate, editor.bindings());
+            else controller.replaceFeature(candidate, editor.bindings());
+            selectedFeature = id;
+            selectedBody = null;
+        });
+        editor.onChange(() -> {
+            boolean wasPicking = sweepPickInputs != null;
+            sweepPickInputs = null;
+            if (wasPicking) viewport.pickEdges(false);
+            sweepApply.setDisable(true);
+            try {
+                var definition = editor.definition();
+                if (definition == null) {
+                    controller.cancelPreview();
+                } else {
+                    controller.previewSweep(
+                            definition.feature(id), original != null, editor.analysis(), editor.bindings());
+                    sweepApply.setDisable(!controller.canCommitSweep());
+                }
+            } catch (IllegalArgumentException failure) {
+                controller.cancelPreview();
+                error.setText(failure.getMessage());
+            } finally {
+                if (wasPicking) refreshViewportBodies();
+            }
+        });
+    }
+
     private void beginSplit() {
         cancelTool();
         var body = new ComboBox<DocumentController.Body>();
@@ -3470,6 +3606,11 @@ public final class Workbench extends BorderPane implements AutoCloseable {
         }
         if (timeline != null) timeline.stop();
         tool = Tool.NONE;
+        sweepEditor = null;
+        sweepPickInputs = null;
+        sweepApply = null;
+        viewport.sweepAnalysis(SweepAnalysis.NONE, Map.of());
+        viewport.pickSweepSketch(null);
         closeJoinEditor();
         loftPick = null;
         modificationFaces.clear();
@@ -4111,7 +4252,7 @@ public final class Workbench extends BorderPane implements AutoCloseable {
     }
 
     private void populateSolidCommands(MenuButton solidCommands) {
-        for (var command : List.of(extrude, cut, fillet, chamfer, shell, splitBody, joinBodies)) {
+        for (var command : List.of(extrude, sweep, cut, fillet, chamfer, shell, splitBody, joinBodies)) {
             var item = menuItem(command.getText(), command.getId(), true, command::fire);
             item.setGraphic(OperationIcons.icon(command.getId()));
             item.disableProperty().bind(disabledProperty().or(command.disabledProperty()));
@@ -4308,6 +4449,7 @@ public final class Workbench extends BorderPane implements AutoCloseable {
 
     private void installViewportSelection() {
         viewport.onSelection((id, face) -> {
+            if (pickSweepBody(id, face, false)) return;
             if (tool == Tool.CONSTRUCTION && constructionEditor != null) {
                 constructionEditor.pick(id, face);
                 return;
@@ -4336,11 +4478,19 @@ public final class Workbench extends BorderPane implements AutoCloseable {
             }
         });
         viewport.onEdgeSelection((id, edge) -> {
-            if (constructionEditor != null) constructionEditor.pickEdge(id, edge);
-            else {
+            if (pickSweepBody(id, edge, true)) return;
+            if (constructionEditor != null) {
+                constructionEditor.pickEdge(id, edge);
+            } else {
                 selectModificationEdge(id, edge);
             }
         });
+    }
+
+    private boolean pickSweepBody(String id, int index, boolean edge) {
+        if (sweepEditor == null || sweepPickInputs != viewportBodyBuild || !sweepEditor.picking()) return false;
+        sweepEditor.pick(id, viewport.displayedBodyOutput(id), index, edge);
+        return true;
     }
 
     private void escape() {
@@ -4420,6 +4570,7 @@ public final class Workbench extends BorderPane implements AutoCloseable {
                     constructionMenu.show();
                 }
                 case "extrude" -> extrude.fire();
+                case "sweep" -> sweep.fire();
                 case "loft" -> fire(loft);
                 case "cut" -> cut.fire();
                 case "split-body" -> splitBody.fire();
@@ -4461,6 +4612,12 @@ public final class Workbench extends BorderPane implements AutoCloseable {
         if ((tool == Tool.EDIT_PROFILE || tool == Tool.OPERATION)
                 && (revision != draftRevision || controller.generation() != draftGeneration)) {
             tool = Tool.NONE;
+            sweepEditor = null;
+            sweepPickInputs = null;
+            sweepApply = null;
+            viewport.sweepAnalysis(SweepAnalysis.NONE, Map.of());
+            viewport.pickSweepSketch(null);
+            viewport.pickEdges(false);
             closeJoinEditor();
             loftPick = null;
             viewport.clearHandle();
@@ -4533,8 +4690,8 @@ public final class Workbench extends BorderPane implements AutoCloseable {
             fitNext = true;
         }
         if (replaced || changed || lastBuild != controller.build()) rebuildTree(document);
+        refreshViewportBodies();
         if (lastBuild != controller.build()) {
-            viewport.showBodies(controller.build().bodies());
             viewport.showConstruction(controller.build().construction(), id -> {
                 if (tool == Tool.PLANE) {
                     chooseConstructionPlane(id);
@@ -4555,6 +4712,13 @@ public final class Workbench extends BorderPane implements AutoCloseable {
                 if (feature != null) selectionLabel.setText(shortName(feature));
             }
         }
+    }
+
+    private void refreshViewportBodies() {
+        var displayed = sweepPickInputs == null ? controller.build() : sweepPickInputs;
+        if (viewportBodyBuild == displayed) return;
+        viewport.showBodies(displayed.bodies());
+        viewportBodyBuild = displayed;
     }
 
     private void refreshCommands(CadDocument document, ModelSession.Snapshot snapshot) {
@@ -4579,7 +4743,44 @@ public final class Workbench extends BorderPane implements AutoCloseable {
         fileBusy.set(controller.ioBusy());
     }
 
+    private void refreshSweepCommand() {
+        if (sweepApply != null) {
+            sweepApply.setDisable(!controller.canCommitSweep());
+            String previewId = controller.extrusionPreviewId();
+            var trace =
+                    previewId == null ? null : controller.build().sweepTraces().get(previewId);
+            var editor = sweepEditor;
+            viewport.sweepAnalysis(
+                    editor.analysis(),
+                    controller.rebuilding() || previewId == null
+                            ? Map.of()
+                            : controller.build().sweepAnalysis());
+            if (trace != null && !editor.picking()) {
+                viewport.sweepHandle(
+                        "sweep-distance-handle",
+                        trace.path(),
+                        editor.handleFraction(false),
+                        javafx.scene.paint.Color.web("#f3ad3d"),
+                        value -> editor.handleFraction(false, value));
+                viewport.sweepHandle(
+                        "sweep-rail-distance-handle",
+                        trace.rail(),
+                        editor.handleFraction(true),
+                        javafx.scene.paint.Color.web("#37adab"),
+                        value -> editor.handleFraction(true, value));
+            } else if (!controller.hasPreview()) {
+                viewport.clearHandle();
+            }
+        }
+        sweep.setDisable(tool != Tool.NONE
+                || controller.rebuilding()
+                || controller.ioBusy()
+                || !controller.build().valid()
+                || controller.snapshot().document().cursor() == 0);
+    }
+
     private void refreshSolidCommands() {
+        refreshSweepCommand();
         if (tool == Tool.EXTRUDE && finish != null) {
             finish.setDisable(
                     !controller.canCommitExtrusion() || !error.getText().isEmpty());
@@ -4662,6 +4863,9 @@ public final class Workbench extends BorderPane implements AutoCloseable {
             return translations.translate("gui.rebuilding");
         }
         if (!diagnostics.isBlank()) return diagnostics;
+        if (sweepEditor != null && controller.hasPreview()) {
+            return translations.translate("sweep.preview");
+        }
         if (controller.hasPreview()) {
             if (tool == Tool.OPERATION) return translations.translate("loft.preview_status");
             return translations.translate("gui.preview_release_or_enter_to_commit_escape_to_cancel");

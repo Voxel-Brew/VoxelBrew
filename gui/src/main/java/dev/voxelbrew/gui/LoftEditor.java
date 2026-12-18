@@ -153,9 +153,13 @@ final class LoftEditor extends VBox {
     }
 
     boolean canApply() {
-        return sections.getItems().size() >= 2
-                && (operation.getValue() == BodyLoft.Operation.NEW_BODY
-                        || !targets.getSelectionModel().isEmpty());
+        if (sections.getItems().size() < 2 || operation.getValue() == null) return false;
+        int selectedTargets = targets.getSelectionModel().getSelectedItems().size();
+        return switch (operation.getValue()) {
+            case NEW_BODY -> true;
+            case JOIN -> selectedTargets == 1;
+            case CUT, INTERSECT -> selectedTargets > 0;
+        };
     }
 
     BodyLoft definition() {

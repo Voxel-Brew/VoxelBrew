@@ -51,6 +51,34 @@ class WorkspaceCommandsTest {
     }
 
     @Test
+    void embossRejectsUnversionedFaceSelectionsWithoutSaving() {
+        var initial = CadDocument.empty();
+        var document = new AtomicReference<>(initial);
+        var saves = new ArrayList<CadDocument>();
+        var errors = new StringWriter();
+        var cli = parser(document, saves);
+        cli.setErr(new PrintWriter(errors));
+        assertThat(cli.execute(
+                        "--document",
+                        "virtual.vxb",
+                        "designer",
+                        "solid",
+                        "emboss",
+                        "--sketch",
+                        "relief",
+                        "--body-feature",
+                        "base",
+                        "--face",
+                        "0",
+                        "--depth",
+                        "1"))
+                .isNotZero();
+        assertThat(errors.toString()).contains("--revision");
+        assertThat(saves).isEmpty();
+        assertThat(document.get()).isEqualTo(initial);
+    }
+
+    @Test
     void disablingSupportsRetainsDefinitionsAndMovingAnInstanceMovesItsAttachments() {
         var owner =
                 new dev.voxelbrew.api.model.BodyInstance("first", "body", dev.voxelbrew.api.model.Transform.IDENTITY);

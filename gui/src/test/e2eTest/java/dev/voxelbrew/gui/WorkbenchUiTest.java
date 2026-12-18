@@ -5906,6 +5906,92 @@ class WorkbenchUiTest {
     }
 
     @Test
+    void embossPicksTheBodyFaceAndSignedDepthSelectsTheEffect() throws Exception {
+        var plane = Feature.Plane.origin("XY");
+        var base = new Feature.Sketch("base", "base-profile", plane, new Feature.Rectangle(0, 0, 25, 20));
+        var solid = new Feature.Extrude("solid", new Feature.ProfileRef("base", "base-profile"), 12);
+        var profile = new Feature.Sketch("profile", "circle", plane, new Feature.Circle(10, 10, 4));
+        var input = directory.resolve("emboss.vxb");
+        DocumentWriter.save(new CadDocument("emboss-face", List.of(base, solid, profile), 3), input, false);
+        fx(() -> workbench.controller().openOriginal(input)).get(20, TimeUnit.SECONDS);
+        ready();
+        fx(() -> {
+            ((Button) node("#history-2")).fire();
+            var operations = (MenuButton) node("#operations-menu");
+            var item = (CustomMenuItem) operations.getItems().stream()
+                    .filter(candidate -> "emboss".equals(candidate.getId()))
+                    .findFirst()
+                    .orElseThrow();
+            var caption = (Label) item.getContent();
+            var graphic = (javafx.scene.layout.HBox) caption.getGraphic();
+            var fragments = (javafx.scene.layout.HBox) graphic.getChildren().getLast();
+            var underlined = (javafx.scene.text.Text) fragments.lookup(".shortcut-key");
+            assertThat(underlined.getText()).isEqualTo("b");
+            assertThat(underlined.isUnderline()).isTrue();
+            caption.setText("Wypukłość");
+            assertThat(fragments.getChildren())
+                    .extracting(fragment -> ((javafx.scene.text.Text) fragment).getText())
+                    .containsExactly("Wypukłość (", "B", ")");
+            assertThat(fragments.lookup(".shortcut-key")).isNull();
+            caption.setText(item.getText());
+            operations.requestFocus();
+            javafx.event.Event.fireEvent(
+                    operations, new KeyEvent(KeyEvent.KEY_PRESSED, "", "", KeyCode.B, false, false, false, false));
+            assertThat(node("#commit-emboss").isDisabled()).isTrue();
+            var body = workbench.controller().build().bodies().getFirst();
+            var top = body.planarFaces().stream()
+                    .filter(face -> face.nz() > .99)
+                    .findFirst()
+                    .orElseThrow();
+            int triangle = java.util.stream.IntStream.range(0, body.mesh().triangleCount())
+                    .filter(index -> body.mesh().faceIndex(index) == top.faceIndex())
+                    .findFirst()
+                    .orElseThrow();
+            var view = findBodyView(workbench.viewport(), "body-" + body.id());
+            assertThat(view).isNotNull();
+            view.fireEvent(new MouseEvent(
+                    view,
+                    view,
+                    MouseEvent.MOUSE_CLICKED,
+                    0,
+                    0,
+                    0,
+                    0,
+                    MouseButton.PRIMARY,
+                    1,
+                    false,
+                    false,
+                    false,
+                    false,
+                    false,
+                    false,
+                    false,
+                    false,
+                    false,
+                    true,
+                    new PickResult(view, Point3D.ZERO, 0, triangle, null)));
+            return null;
+        });
+        ready();
+        fx(() -> {
+            assertThat(node("#commit-emboss").isDisabled()).isFalse();
+            ((TextField) node("#emboss-depth")).setText("-2");
+            assertThat(((ComboBox<?>) node("#emboss-effect"))
+                            .getSelectionModel()
+                            .getSelectedIndex())
+                    .isEqualTo(1);
+            ((Button) node("#commit-emboss")).fire();
+            return null;
+        });
+        ready();
+        var definition =
+                dev.voxelbrew.engine.model.BodyEmboss.from(document().features().getLast());
+        assertThat(definition.depth()).isEqualTo(-2);
+        assertThat(fx(() -> workbench.controller().build().bodies().getFirst().volume()))
+                .isCloseTo(6000 - 8 * Math.PI, within(1e-5));
+    }
+
+    @Test
     void extrusionJoinListsOnlyBodiesThatCanUnionWithItsCurrentOffset() throws Exception {
         var plane = Feature.Plane.origin("XY");
         var lower = new Feature.Sketch("lower-profile", "lower", plane, new Feature.Rectangle(0, 0, 10, 10));

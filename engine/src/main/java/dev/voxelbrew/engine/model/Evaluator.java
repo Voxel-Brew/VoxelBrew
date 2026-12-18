@@ -8,6 +8,7 @@ import dev.voxelbrew.api.model.Feature;
 import dev.voxelbrew.api.model.ModelException;
 import dev.voxelbrew.api.model.Transform;
 import dev.voxelbrew.api.model.construction.ConstructionGeometry;
+import dev.voxelbrew.api.model.geometry.PlanarProfile;
 import dev.voxelbrew.api.model.sketch.SketchGeometry.Entity;
 import dev.voxelbrew.engine.feature.FeatureRegistry;
 import dev.voxelbrew.engine.geometry.GeometryException;
@@ -58,6 +59,8 @@ public final class Evaluator {
                 when BodySweep.matches(custom) -> rebuildSweep(custom.id(), BodySweep.from(custom));
                 case Feature.Custom custom
                 when BodyRevolution.matches(custom) -> rebuildRevolution(custom.id(), BodyRevolution.from(custom));
+                case Feature.Custom custom
+                when BodyEmboss.matches(custom) -> rebuildEmboss(custom.id(), BodyEmboss.from(custom));
                 case Feature.Custom custom
                 when BodyLoft.matches(custom) -> rebuildLoft(custom.id(), BodyLoft.from(custom));
                 case Feature.Custom custom
@@ -254,6 +257,50 @@ public final class Evaluator {
                 outputs.put(additional.output(), additional);
                 active.put(additional.id(), additional);
             }
+        }
+
+        private void rebuildEmboss(String id, BodyEmboss emboss) {
+            var sketch = profile(id, emboss.profile(), sketches);
+            var frame = sketch.plane()
+                    .frame()
+                    .compose(Transform.translation(0, 0, sketch.plane().offsetZ()));
+            var regions = switch (sketch.profile()) {
+                case Feature.Rectangle r -> {
+                    double x = r.x(), y = r.y(), right = x + r.width(), top = y + r.height();
+                    var lines = List.of(
+                                    List.of(x, y, right, y),
+                                    List.of(right, y, right, top),
+                                    List.of(right, top, x, top),
+                                    List.of(x, top, x, y))
+                            .stream()
+                            .map(values -> new PlanarProfile.Segment(PlanarProfile.Kind.LINE, values, false))
+                            .toList();
+                    yield List.of(new PlanarProfile(List.of(lines)));
+                }
+                case Feature.Circle c ->
+                    List.of(new PlanarProfile(List.of(List.of(new PlanarProfile.Segment(
+                            PlanarProfile.Kind.CIRCLE, List.of(c.centerX(), c.centerY(), c.diameter() / 2), false)))));
+                case Feature.Constrained ignored ->
+                    dev.voxelbrew.engine.sketch.SketchProfiles.referencedRegions(
+                                    sketch, emboss.profile().profileId())
+                            .stream()
+                            .map(dev.voxelbrew.engine.sketch.SketchProfiles.Region::profile)
+                            .toList();
+                default -> throw new ModelException(id, "Unsupported emboss profile");
+            };
+            modifyTargets(
+                    id,
+                    List.of(emboss.target()),
+                    input -> input.emboss(
+                            regions,
+                            emboss.resolveFaces(input),
+                            frame,
+                            emboss.depth(),
+                            emboss.horizontal(),
+                            emboss.vertical(),
+                            emboss.angle(),
+                            emboss.flipNormal(),
+                            emboss.tangentChain()));
         }
 
         private void rebuildLoft(String id, BodyLoft loft) {
@@ -730,6 +777,7 @@ public final class Evaluator {
                         && !BodySweep.matches(f)
                         && !BodyRevolution.matches(f)
                         && !BodyLoft.matches(f)
+                        && !BodyEmboss.matches(f)
                         && !BodyPattern.matches(f)
                         && !BodyJoin.matches(f)
                         && !Rib.matches(f)

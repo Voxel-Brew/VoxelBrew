@@ -71,7 +71,10 @@ public final class ModelSession {
     private static Feature withDimension(Feature feature, String field, double value) {
         if (feature instanceof ConstructionFeature c && field.equals("value")) {
             return new ConstructionFeature(c.id(), c.tool(), c.inputs(), value, c.alternate());
-        } else if (BodyExtrusion.matches(feature) || BodyRevolution.matches(feature) || Rib.matches(feature)) {
+        } else if (BodyExtrusion.matches(feature)
+                || BodyRevolution.matches(feature)
+                || Rib.matches(feature)
+                || BodyEmboss.matches(feature)) {
             return dev.voxelbrew.engine.parameters.FeatureDimensions.apply(feature, java.util.Map.of(field, value));
         } else if (feature instanceof Feature.EdgeFinish f && field.equals("size")) {
             return new Feature.EdgeFinish(f.id(), f.body(), f.kind(), value, f.edges());
@@ -93,6 +96,7 @@ public final class ModelSession {
         if (BodyRevolution.matches(feature)) {
             return BodyRevolution.from(feature).targets();
         }
+        if (BodyEmboss.matches(feature)) return List.of(BodyEmboss.from(feature).target());
         if (BodyLoft.matches(feature)) return BodyLoft.from(feature).targets();
         if (BodyExtrusion.modifiesBody(feature)) {
             return BodyExtrusion.from(feature).targets();
@@ -363,6 +367,7 @@ public final class ModelSession {
                 && !BodyExtrusion.matches(feature)
                 && !BodySweep.matches(feature)
                 && !BodyRevolution.matches(feature)
+                && !BodyEmboss.matches(feature)
                 && !BodyPattern.matches(feature)
                 && !Rib.matches(feature)
                 && !BodyJoin.matches(feature)) {

@@ -19,6 +19,16 @@
 #include <BRepBuilderAPI_MakeFace.hxx>
 #include <BRepBuilderAPI_MakeEdge.hxx>
 #include <BRepBuilderAPI_MakeWire.hxx>
+#include <BRepLib.hxx>
+#include <BRepTools.hxx>
+#include <BRepTools_WireExplorer.hxx>
+#include <ElSLib.hxx>
+#include <GeomAPI.hxx>
+#include <Geom2d_BSplineCurve.hxx>
+#include <Geom2d_TrimmedCurve.hxx>
+#include <Geom2dConvert.hxx>
+#include <Geom_CylindricalSurface.hxx>
+#include <Geom_Plane.hxx>
 #include <Geom_BezierCurve.hxx>
 #include <Geom_BSplineCurve.hxx>
 #include <TColStd_Array1OfReal.hxx>
@@ -28,6 +38,8 @@
 #include <TopoDS_Edge.hxx>
 #include <TopoDS_Face.hxx>
 #include <TopoDS_Wire.hxx>
+#include <TopTools_IndexedMapOfShape.hxx>
+#include <TopExp.hxx>
 #include <gp_Circ.hxx>
 #include <BRepBuilderAPI_Copy.hxx>
 #include <BRepBuilderAPI_Transform.hxx>
@@ -83,6 +95,7 @@
 #include <gp_Ax2.hxx>
 #include <gp_Ax1.hxx>
 #include <gp_Dir.hxx>
+#include <gp_Lin.hxx>
 #include <gp_Pnt.hxx>
 #include <gp_Pln.hxx>
 #include <gp_Vec.hxx>
@@ -575,6 +588,239 @@ jlong makeRib(JNIEnv* env, jlong targetId, jintArray types, jintArray loops, jin
     if (after.Mass() <= before.Mass())
         throw std::runtime_error("rib adds no material to target body");
     return own(result);
+}
+
+struct EmbossPlacement {
+    gp_Pnt origin;
+    gp_Vec x;
+    gp_Vec y;
+    gp_Vec normal;
+    double horizontal;
+    double vertical;
+    double angle;
+    bool flip;
+};
+
+struct EmbossMapping {
+    Handle(Geom_Surface) surface;
+    double u;
+    double v;
+    double uScale;
+    double xx;
+    double xy;
+    double yx;
+    double yy;
+};
+
+EmbossMapping embossMapping(const TopoDS_Face& face, const EmbossPlacement& placement) {
+    const BRepAdaptor_Surface support(face);
+    EmbossMapping map{};
+    gp_Pnt center;
+    gp_Vec du, dv;
+    map.uScale = 1;
+    if (support.GetType() == GeomAbs_Plane) {
+        const auto plane = support.Plane();
+        ElSLib::Parameters(plane, placement.origin, map.u, map.v);
+        map.surface = new Geom_Plane(plane);
+    } else if (support.GetType() == GeomAbs_Cylinder) {
+        auto cylinder = support.Cylinder();
+        const auto axis = cylinder.Axis();
+        const gp_Vec axial(axis.Direction());
+        const gp_Vec fromAxis(axis.Location(), placement.origin);
+        gp_Vec radial = placement.normal - axial * placement.normal.Dot(axial);
+        if (radial.SquareMagnitude() <= Precision::SquareConfusion())
+            radial = fromAxis - axial * fromAxis.Dot(axial);
+        if (radial.SquareMagnitude() <= Precision::SquareConfusion()) {
+            double u = (support.FirstUParameter() + support.LastUParameter()) / 2;
+            radial = gp_Vec(axis.Location(), support.Value(u, 0));
+        }
+        if (placement.flip) radial.Reverse();
+        // Center the angular parameter at the sketch to keep a wrapped profile off the seam.
+        cylinder.SetPosition(gp_Ax3(axis.Location(), axis.Direction(), gp_Dir(radial)));
+        map.v = fromAxis.Dot(axial);
+        map.uScale = 1 / cylinder.Radius();
+        map.surface = new Geom_CylindricalSurface(cylinder);
+    } else {
+        throw std::invalid_argument("Emboss supports planar and cylindrical faces");
+    }
+    map.surface->D1(map.u, map.v, center, du, dv);
+    du.Normalize();
+    dv.Normalize();
+    gp_Vec normal = du.Crossed(dv);
+    gp_Vec x = placement.x - normal * placement.x.Dot(normal);
+    if (x.SquareMagnitude() <= Precision::SquareConfusion()) x = placement.y.Crossed(normal);
+    x.Normalize();
+    gp_Vec y = normal.Crossed(x);
+    if (y.Dot(placement.y) < 0) y.Reverse();
+    if (placement.flip && support.GetType() == GeomAbs_Plane) x.Reverse();
+    const double c = std::cos(placement.angle), s = std::sin(placement.angle);
+    const gp_Vec rotatedX = x * c + y * s, rotatedY = y * c - x * s;
+    map.u += map.uScale * (placement.horizontal * x.Dot(du) + placement.vertical * y.Dot(du));
+    map.v += placement.horizontal * x.Dot(dv) + placement.vertical * y.Dot(dv);
+    map.xx = rotatedX.Dot(du) * map.uScale;
+    map.xy = rotatedY.Dot(du) * map.uScale;
+    map.yx = rotatedX.Dot(dv);
+    map.yy = rotatedY.Dot(dv);
+    return map;
+}
+
+TopoDS_Wire embossWire(const TopoDS_Wire& wire, const EmbossMapping& map) {
+    BRepBuilderAPI_MakeWire result;
+    for (BRepTools_WireExplorer edge(wire); edge.More(); edge.Next()) {
+        double first, last;
+        auto curve = BRep_Tool::Curve(edge.Current(), first, last);
+        auto planar = GeomAPI::To2d(curve, gp_Pln(gp::XOY()));
+        Handle(Geom2d_TrimmedCurve) segment = new Geom2d_TrimmedCurve(planar, first, last);
+        auto spline = Geom2dConvert::CurveToBSplineCurve(segment);
+        for (int i = 1; i <= spline->NbPoles(); ++i) {
+            auto p = spline->Pole(i);
+            spline->SetPole(i, gp_Pnt2d(map.u + map.xx * p.X() + map.xy * p.Y(),
+                                        map.v + map.yx * p.X() + map.yy * p.Y()));
+        }
+        BRepBuilderAPI_MakeEdge builder(spline, map.surface);
+        if (!builder.IsDone()) throw std::runtime_error("Could not wrap a profile edge");
+        auto wrapped = builder.Edge();
+        wrapped.Orientation(edge.Current().Orientation());
+        result.Add(wrapped);
+        if (!result.IsDone()) throw std::runtime_error("Wrapped profile is disconnected");
+    }
+    auto wrapped = result.Wire();
+    if (map.xx * map.yy - map.xy * map.yx < 0) wrapped.Reverse();
+    return wrapped;
+}
+
+TopoDS_Face embossPatch(const TopoDS_Face& profile, const EmbossMapping& map) {
+    if (!map.surface->IsUPeriodic()) {
+        gp_Pnt origin;
+        gp_Vec u, v;
+        map.surface->D1(map.u, map.v, origin, u, v);
+        const auto x = u * map.xx + v * map.yx, y = u * map.xy + v * map.yy;
+        const auto z = x.Crossed(y);
+        gp_Trsf transform;
+        transform.SetValues(x.X(), y.X(), z.X(), origin.X(), x.Y(), y.Y(), z.Y(), origin.Y(), x.Z(),
+                            y.Z(), z.Z(), origin.Z());
+        return TopoDS::Face(BRepBuilderAPI_Transform(profile, transform, true).Shape());
+    }
+    const auto outer = BRepTools::OuterWire(profile);
+    BRepBuilderAPI_MakeFace builder(map.surface, embossWire(outer, map), true);
+    for (TopExp_Explorer it(profile, TopAbs_WIRE); it.More(); it.Next()) {
+        if (!it.Current().IsSame(outer)) builder.Add(embossWire(TopoDS::Wire(it.Current()), map));
+    }
+    if (!builder.IsDone()) throw std::runtime_error("Could not build wrapped profile");
+    auto patch = builder.Face();
+    if (!BRepLib::BuildCurves3d(patch) || !BRepCheck_Analyzer(patch).IsValid())
+        throw std::runtime_error("Invalid wrapped profile");
+    double uMin, uMax, vMin, vMax;
+    BRepTools::UVBounds(patch, uMin, uMax, vMin, vMax);
+    if (uMax - uMin >= map.surface->UPeriod() - Precision::PConfusion())
+        throw std::invalid_argument(
+            "Wrapped profile must be narrower than the cylinder circumference");
+    return patch;
+}
+
+bool sameEmbossSurface(const TopoDS_Face& first, const TopoDS_Face& second) {
+    const BRepAdaptor_Surface a(first), b(second);
+    if (a.GetType() != b.GetType()) return false;
+    if (a.GetType() == GeomAbs_Plane) {
+        const auto p = a.Plane(), q = b.Plane();
+        return p.Axis().Direction().IsParallel(q.Axis().Direction(), Precision::Angular()) &&
+               p.Distance(q.Location()) <= Precision::Confusion();
+    }
+    if (a.GetType() == GeomAbs_Cylinder) {
+        const auto p = a.Cylinder(), q = b.Cylinder();
+        return std::abs(p.Radius() - q.Radius()) <= Precision::Confusion() &&
+               p.Axis().Direction().IsParallel(q.Axis().Direction(), Precision::Angular()) &&
+               gp_Lin(p.Axis()).Distance(q.Location()) <= Precision::Confusion();
+    }
+    return false;
+}
+
+std::vector<TopoDS_Face> embossFaces(JNIEnv* env, const TopoDS_Shape& source, jintArray indices,
+                                     bool tangentChain) {
+    std::vector<jint> selected(env->GetArrayLength(indices));
+    env->GetIntArrayRegion(indices, 0, static_cast<jsize>(selected.size()), selected.data());
+    if (env->ExceptionCheck() || selected.empty())
+        throw std::invalid_argument("Select emboss faces");
+    std::vector<TopoDS_Face> all, faces;
+    for (TopExp_Explorer it(source, TopAbs_FACE); it.More(); it.Next())
+        all.push_back(TopoDS::Face(it.Current()));
+    for (auto index : selected) {
+        if (index < 0 || static_cast<size_t>(index) >= all.size())
+            throw std::invalid_argument("Missing emboss face reference");
+        faces.push_back(all[index]);
+    }
+    if (!tangentChain) return faces;
+    // Continue on adjacent patches of the same developable surface.
+    for (size_t i = 0; i < faces.size(); ++i) {
+        TopTools_IndexedMapOfShape edges;
+        TopExp::MapShapes(faces[i], TopAbs_EDGE, edges);
+        for (const auto& candidate : all) {
+            if (std::any_of(faces.begin(), faces.end(),
+                            [&](const auto& face) { return face.IsSame(candidate); }) ||
+                !sameEmbossSurface(faces[i], candidate))
+                continue;
+            for (TopExp_Explorer edge(candidate, TopAbs_EDGE); edge.More(); edge.Next()) {
+                if (!edges.Contains(edge.Current())) continue;
+                faces.push_back(candidate);
+                break;
+            }
+        }
+    }
+    return faces;
+}
+
+template <typename Boolean>
+TopoDS_Shape embossBoolean(const TopoDS_Shape& source, const TopTools_ListOfShape& tools) {
+    Boolean operation;
+    TopTools_ListOfShape arguments;
+    arguments.Append(source);
+    operation.SetArguments(arguments);
+    operation.SetTools(tools);
+    operation.SetNonDestructive(true);
+    operation.Build();
+    if (!operation.IsDone() || operation.HasErrors())
+        throw std::runtime_error("Emboss Boolean operation failed");
+    operation.SimplifyResult();
+    return operation.Shape();
+}
+
+void appendEmbossTools(const TopoDS_Face& profile, const TopoDS_Face& face,
+                       const EmbossPlacement& placement, double depth,
+                       TopTools_ListOfShape& tools) {
+    auto patch = embossPatch(profile, embossMapping(face, placement));
+    TopTools_ListOfShape support;
+    support.Append(face);
+    auto clipped = embossBoolean<BRepAlgoAPI_Common>(patch, support);
+    const BRepAdaptor_Surface surface(face);
+    for (TopExp_Explorer it(clipped, TopAbs_FACE); it.More(); it.Next()) {
+        auto part = TopoDS::Face(it.Current());
+        if (surface.GetType() == GeomAbs_Plane) {
+            const auto plane = surface.Plane();
+            const auto frame = plane.Position();
+            auto normal = gp_Vec(frame.XDirection()).Crossed(gp_Vec(frame.YDirection()));
+            if (face.Orientation() == TopAbs_REVERSED) normal.Reverse();
+            BRepPrimAPI_MakePrism prism(part, normal * depth);
+            prism.Build();
+            if (!prism.IsDone()) throw std::runtime_error("Could not extrude the emboss patch");
+            tools.Append(prism.Shape());
+            continue;
+        }
+        const auto cylinder = surface.Cylinder();
+        const bool reversedCylinder = !cylinder.Direct();
+        part.Orientation((face.Orientation() == TopAbs_REVERSED) != reversedCylinder
+                             ? TopAbs_REVERSED
+                             : TopAbs_FORWARD);
+        requirePositive(cylinder.Radius() +
+                        (part.Orientation() == TopAbs_REVERSED ? -depth : depth));
+        BRepOffsetAPI_MakeThickSolid thick;
+        thick.MakeThickSolidBySimple(part, depth);
+        if (!thick.IsDone() || thick.Shape().ShapeType() != TopAbs_SOLID)
+            throw std::runtime_error("Could not offset emboss to the requested depth");
+        auto solid = TopoDS::Solid(thick.Shape());
+        if (!BRepLib::OrientClosedSolid(solid) || !BRepCheck_Analyzer(solid).IsValid())
+            throw std::runtime_error("Could not close the embossed volume");
+        tools.Append(solid);
+    }
 }
 
 TopoDS_Face loftBodyFace(jlong body, jint index) {
@@ -1569,6 +1815,62 @@ JNIEXPORT jlong JNICALL Java_dev_voxelbrew_engine_geometry_NativeKernel_circlePr
     });
 }
 
+JNIEXPORT jlong JNICALL Java_dev_voxelbrew_engine_geometry_NativeKernel_emboss(
+    JNIEnv* env, jclass, jlong id, jintArray selected, jdoubleArray frame, jdoubleArray alignment,
+    jboolean flip, jboolean tangentChain, jobjectArray types, jobjectArray loops,
+    jobjectArray sizes, jobjectArray parameters) {
+    return guarded<jlong>(env, "emboss", 0, [&] {
+        const auto count = env->GetArrayLength(types);
+        if (count < 1 || env->GetArrayLength(loops) != count ||
+            env->GetArrayLength(sizes) != count || env->GetArrayLength(parameters) != count ||
+            env->GetArrayLength(frame) != 12 || env->GetArrayLength(alignment) != 4)
+            throw std::invalid_argument("Invalid emboss inputs");
+        double m[12], a[4];
+        env->GetDoubleArrayRegion(frame, 0, 12, m);
+        env->GetDoubleArrayRegion(alignment, 0, 4, a);
+        if (env->ExceptionCheck()) throw std::invalid_argument("Invalid emboss placement");
+        for (auto value : m) requireFinite(value);
+        for (auto value : a) requireFinite(value);
+        requirePositive(std::abs(a[0]));
+        EmbossPlacement placement{gp_Pnt(m[3], m[7], m[11]),
+                                  gp_Vec(m[0], m[4], m[8]),
+                                  gp_Vec(m[1], m[5], m[9]),
+                                  gp_Vec(m[2], m[6], m[10]),
+                                  a[1],
+                                  a[2],
+                                  a[3],
+                                  flip == JNI_TRUE};
+        const auto source = lookup(id);
+        const auto faces = embossFaces(env, *source, selected, tangentChain == JNI_TRUE);
+        TopTools_ListOfShape tools;
+        for (jsize i = 0; i < count; ++i) {
+            auto t = static_cast<jintArray>(env->GetObjectArrayElement(types, i));
+            auto l = static_cast<jintArray>(env->GetObjectArrayElement(loops, i));
+            auto s = static_cast<jintArray>(env->GetObjectArrayElement(sizes, i));
+            auto p = static_cast<jdoubleArray>(env->GetObjectArrayElement(parameters, i));
+            if (env->ExceptionCheck()) throw std::runtime_error("Could not read emboss profile");
+            auto profile = profileFace(curveWires(env, t, l, s, p, 0), 0);
+            env->DeleteLocalRef(t);
+            env->DeleteLocalRef(l);
+            env->DeleteLocalRef(s);
+            env->DeleteLocalRef(p);
+            for (const auto& face : faces) appendEmbossTools(profile, face, placement, a[0], tools);
+        }
+        if (tools.IsEmpty())
+            throw std::invalid_argument("Emboss profiles do not overlap the selected faces");
+        auto result = a[0] > 0 ? embossBoolean<BRepAlgoAPI_Fuse>(*source, tools)
+                               : embossBoolean<BRepAlgoAPI_Cut>(*source, tools);
+        GProp_GProps before, after;
+        BRepGProp::VolumeProperties(*source, before);
+        BRepGProp::VolumeProperties(result, after);
+        const double tolerance = Precision::Confusion();
+        if ((after.Mass() - before.Mass()) * (a[0] > 0 ? 1 : -1) <=
+            tolerance * tolerance * tolerance)
+            throw std::runtime_error("Emboss did not change the body volume");
+        return own(result);
+    });
+}
+
 JNIEXPORT jlong JNICALL Java_dev_voxelbrew_engine_geometry_NativeKernel_profilePrism(
     JNIEnv* env, jclass, jintArray types, jintArray loops, jintArray sizes, jdoubleArray parameters,
     jdouble z, jdouble distance) {
@@ -1880,6 +2182,33 @@ Java_dev_voxelbrew_engine_geometry_NativeKernel_planarFaces(JNIEnv* env, jclass,
         auto result = env->NewDoubleArray(static_cast<jsize>(planes.size()));
         if (result)
             env->SetDoubleArrayRegion(result, 0, static_cast<jsize>(planes.size()), planes.data());
+        return result;
+    });
+}
+
+JNIEXPORT jdoubleArray JNICALL
+Java_dev_voxelbrew_engine_geometry_NativeKernel_cylindricalFaces(JNIEnv* env, jclass, jlong id) {
+    return guarded<jdoubleArray>(env, "cylindrical face query", nullptr, [&]() -> jdoubleArray {
+        const auto shape = lookup(id);
+        std::vector<jdouble> cylinders;
+        int index = 0;
+        for (TopExp_Explorer it(*shape, TopAbs_FACE); it.More(); it.Next(), ++index) {
+            const auto face = TopoDS::Face(it.Current());
+            const BRepAdaptor_Surface surface(face);
+            if (surface.GetType() != GeomAbs_Cylinder) continue;
+            const auto cylinder = surface.Cylinder();
+            const auto axis = cylinder.Axis().Direction();
+            const auto location = cylinder.Location().XYZ();
+            const auto closest = location - axis.XYZ() * location.Dot(axis.XYZ());
+            const bool inward = (face.Orientation() == TopAbs_REVERSED) != !cylinder.Direct();
+            cylinders.insert(cylinders.end(),
+                             {static_cast<double>(index), closest.X(), closest.Y(), closest.Z(),
+                              axis.X(), axis.Y(), axis.Z(), cylinder.Radius(), inward ? 1.0 : 0.0});
+        }
+        auto result = env->NewDoubleArray(static_cast<jsize>(cylinders.size()));
+        if (result && !cylinders.empty())
+            env->SetDoubleArrayRegion(result, 0, static_cast<jsize>(cylinders.size()),
+                                      cylinders.data());
         return result;
     });
 }

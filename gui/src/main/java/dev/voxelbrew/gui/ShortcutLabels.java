@@ -27,7 +27,15 @@ final class ShortcutLabels {
         }
     }
 
-    static void install(Labeled label, String key) {
+    static void install(Labeled button, String key) {
+        install(button, key, true);
+    }
+
+    static void installOperationCaption(Labeled label, String key) {
+        install(label, key, false);
+    }
+
+    private static void install(Labeled label, String key, boolean underlineSuffix) {
         if (label.getProperties().putIfAbsent(ShortcutLabels.class, true) != null) return;
         var caption = new HBox();
         caption.getStyleClass().add("shortcut-caption");
@@ -48,11 +56,11 @@ final class ShortcutLabels {
             label.setGraphic(content);
         }
         label.setMinWidth(Region.USE_PREF_SIZE);
-        update(label, caption, key);
-        label.textProperty().addListener((observable, before, after) -> update(label, caption, key));
+        update(label, caption, key, underlineSuffix);
+        label.textProperty().addListener((observable, before, after) -> update(label, caption, key, underlineSuffix));
     }
 
-    private static void update(Labeled label, HBox caption, String key) {
+    private static void update(Labeled label, HBox caption, String key, boolean underlineSuffix) {
         String text = label.getText();
         caption.getChildren().clear();
         if (text == null || text.isEmpty()) return;
@@ -73,7 +81,7 @@ final class ShortcutLabels {
             caption.getChildren()
                     .addAll(
                             fragment(label, text + " (", false),
-                            fragment(label, key, true),
+                            fragment(label, key, underlineSuffix),
                             fragment(label, ")", false));
         }
     }

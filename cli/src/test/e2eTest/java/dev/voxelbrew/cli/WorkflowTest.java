@@ -39,6 +39,82 @@ class WorkflowTest {
     }
 
     @Test
+    void embossSelectsAnInspectedFacePersistsAndEditsSignedDepth() throws Exception {
+        String file = directory.resolve("emboss workflow.vxb").toString();
+        run(0, "document", "new", file);
+        run(0, "designer", "sketch", "rectangle", file, "--id", "stock", "--width", "20", "--height", "20");
+        run(0, "designer", "solid", "extrude", file, "--id", "base", "--sketch", "stock", "--distance", "10");
+        run(
+                0,
+                "designer",
+                "sketch",
+                "rectangle",
+                file,
+                "--id",
+                "relief",
+                "--x",
+                "4",
+                "--y",
+                "4",
+                "--width",
+                "4",
+                "--height",
+                "4");
+        String topology = run(0, "designer", "body", "topology", file, "--body", "base.body", "--cylinders");
+        var top = java.util.regex.Pattern.compile("PlanarFace\\[faceIndex=(\\d+), [^\\r\\n]*nz=1\\.0, offset=10\\.0")
+                .matcher(topology);
+        assertThat(top.find()).as(topology).isTrue();
+        String face = top.group(1);
+        String revision = topology.lines()
+                .filter(line -> line.startsWith("revision="))
+                .findFirst()
+                .orElseThrow()
+                .substring("revision=".length());
+        var before = Files.readAllBytes(Path.of(file));
+        run(
+                1,
+                "designer",
+                "solid",
+                "emboss",
+                file,
+                "--id",
+                "emboss",
+                "--sketch",
+                "relief",
+                "--body-feature",
+                "base",
+                "--face",
+                face,
+                "--depth",
+                "1",
+                "--revision",
+                "stale");
+        assertThat(Files.readAllBytes(Path.of(file))).isEqualTo(before);
+        run(
+                0,
+                "designer",
+                "solid",
+                "emboss",
+                file,
+                "--id",
+                "emboss",
+                "--sketch",
+                "relief",
+                "--body-feature",
+                "base",
+                "--face",
+                face,
+                "--depth",
+                "1 mm",
+                "--revision",
+                revision);
+        assertVolume(4016, run(0, "designer", "inspect", file));
+        assertThat(run(0, "designer", "history", "list", file)).contains("BodyEmboss", "depth=1.0");
+        run(0, "designer", "feature", "set", file, "--feature", "emboss", "--field", "depth", "--value", "-2");
+        assertVolume(3968, run(0, "designer", "inspect", file));
+    }
+
+    @Test
     void sweepCreatesAndReplacesTheSavedFeature() throws Exception {
         Path file = directory.resolve("swept profile.vxb");
         var section = new Feature.Sketch("section", "circle", Feature.Plane.origin("XY"), new Feature.Circle(0, 0, 4));

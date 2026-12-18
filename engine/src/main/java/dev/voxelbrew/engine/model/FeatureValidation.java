@@ -9,10 +9,28 @@ final class FeatureValidation {
     static void validate(Feature feature) {
         if (feature instanceof Feature.Sketch sketch) {
             validateSketch(sketch);
-        } else if (feature instanceof Feature.Custom && BodyExtrusion.matches(feature)) {
-            validate(BodyExtrusion.from(feature).extrusion());
+        } else if (CutTargets.through(feature)) {
+            CutTargets.throughTargets(feature);
+        } else if (feature instanceof Feature.Custom custom) {
+            validateCustom(custom);
+        } else if (feature instanceof Feature.Extrude extrusion) {
+            validateExtrusion(extrusion);
+        } else if (feature instanceof Feature.EdgeFinish finish) {
+            validateFinish(finish);
+        } else if (feature instanceof Feature.Shell shell) {
+            validateShell(shell);
+        } else if (feature instanceof Feature.SplitBody split) {
+            validateSplit(split);
+        }
+    }
+
+    private static void validateCustom(Feature.Custom feature) {
+        if (BodyExtrusion.matches(feature)) {
+            validateExtrusion(BodyExtrusion.from(feature).extrusion());
         } else if (BodyRevolution.matches(feature)) {
             BodyRevolution.from(feature);
+        } else if (BodyEmboss.matches(feature)) {
+            BodyEmboss.from(feature);
         } else if (BodyLoft.matches(feature)) {
             BodyLoft.from(feature);
         } else if (BodyPattern.matches(feature)) {
@@ -23,16 +41,6 @@ final class FeatureValidation {
             BodyJoin.from(feature);
         } else if (Rib.matches(feature)) {
             Rib.from(feature);
-        } else if (CutTargets.through(feature)) {
-            CutTargets.throughTargets(feature);
-        } else if (feature instanceof Feature.Extrude extrusion) {
-            validateExtrusion(extrusion);
-        } else if (feature instanceof Feature.EdgeFinish finish) {
-            validateFinish(finish);
-        } else if (feature instanceof Feature.Shell shell) {
-            validateShell(shell);
-        } else if (feature instanceof Feature.SplitBody split) {
-            validateSplit(split);
         }
     }
 

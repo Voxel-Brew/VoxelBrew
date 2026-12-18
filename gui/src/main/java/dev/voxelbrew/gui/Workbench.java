@@ -890,7 +890,7 @@ public final class Workbench extends BorderPane implements AutoCloseable {
                                 false,
                                 this::configureExportNotificationDuration),
                         menuItem(translations.translate("autosave.title"), "autosave", false, this::configureBackups),
-                        menuItem(translations.translate("action.updates"), "updates", false, this::updates),
+                        menuItem(translations.translate("action.updates"), "updates", false, () -> openUpdates(null)),
                         menuItem(
                                 translations.translate("action.report-bug"),
                                 "report-bug",
@@ -901,9 +901,11 @@ public final class Workbench extends BorderPane implements AutoCloseable {
                                 "support",
                                 false,
                                 () -> SupportDialog.show(stage, translations)),
-                        menuItem(translations.translate("about.title"), "about", false, () -> {
-                            if (about.get().show(stage)) updates();
-                        }),
+                        menuItem(
+                                translations.translate("about.title"),
+                                "about",
+                                false,
+                                () -> about.get().show(stage).ifPresent(this::openUpdates)),
                         new SeparatorMenuItem(),
                         menuItem(
                                 translations.translate("shortcuts.title"),
@@ -4418,12 +4420,8 @@ public final class Workbench extends BorderPane implements AutoCloseable {
                 .suggestDestination(exportSuggestion(FileDialog.projectsFolder(), controller.path()));
     }
 
-    void openUpdates() {
-        updates();
-    }
-
-    private void updates() {
-        if (UpdateDialog.show(stage, updates, this::requestChange)) {
+    void openUpdates(UpdateCheck lookup) {
+        if (UpdateDialog.show(stage, updates, this::requestChange, lookup)) {
             close();
             stage.hide();
             Platform.exit();

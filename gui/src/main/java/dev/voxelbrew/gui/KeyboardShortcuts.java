@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.stream.Collectors;
 import javafx.scene.Node;
 import javafx.scene.control.*;
+import javafx.scene.input.KeyCode;
 import javafx.scene.input.KeyCodeCombination;
 import javafx.scene.input.KeyCombination;
 import javafx.scene.input.KeyEvent;
@@ -68,7 +69,7 @@ final class KeyboardShortcuts {
             binding(Scope.DOCUMENT, "context-help", true, "F1"),
             binding(Scope.DESIGN, "constrained-sketch", false, "K"),
             binding(Scope.DOCUMENT, "command-search", false, "S"),
-            binding(Scope.DOCUMENT, "cancel-tool", true, "Esc"),
+            cancelBinding(Scope.DOCUMENT, "cancel-tool"),
             binding(Scope.DESIGN, "operations-menu", false, "Alt+Shift+O"),
             binding(Scope.DESIGN, "construction-menu", false, "Shift+C"),
             binding(Scope.DESIGN, "extrude", false, "E"),
@@ -96,7 +97,7 @@ final class KeyboardShortcuts {
             binding(Scope.DESIGN, "view-back", false, "Alt+Shift+4"),
             binding(Scope.DESIGN, "view-left", false, "Alt+Shift+5"),
             binding(Scope.DESIGN, "view-bottom", false, "Alt+Shift+6"),
-            binding(Scope.SKETCH, "sketch-tool-select", true, "Esc"),
+            cancelBinding(Scope.SKETCH, "sketch-tool-select"),
             binding(Scope.SKETCH, "sketch-tool-point", false, "N"),
             binding(Scope.SKETCH, "sketch-project", false, "P"),
             binding(Scope.SKETCH, "sketch-tool-line", false, "L"),
@@ -153,6 +154,21 @@ final class KeyboardShortcuts {
             }
         }
         return bindings;
+    }
+
+    private static Binding cancelBinding(Scope scope, String id) {
+        // Escape also cancels gestures while a modifier is held, such as Shift to snap rotation.
+        return new Binding(
+                scope,
+                id,
+                true,
+                List.of(new KeyCodeCombination(
+                        KeyCode.ESCAPE,
+                        KeyCombination.SHIFT_ANY,
+                        KeyCombination.CONTROL_ANY,
+                        KeyCombination.ALT_ANY,
+                        KeyCombination.META_ANY,
+                        KeyCombination.SHORTCUT_ANY)));
     }
 
     private static Binding binding(Scope scope, String id, boolean inText, String... keys) {

@@ -89,6 +89,7 @@ public final class ModelSession {
     }
 
     private static List<Feature.BodyRef> modifiedBodies(Feature feature) {
+        if (BodySweep.matches(feature)) return BodySweep.from(feature).targets();
         if (BodyLoft.matches(feature)) return BodyLoft.from(feature).targets();
         if (BodyExtrusion.modifiesBody(feature)) {
             return BodyExtrusion.from(feature).targets();
@@ -102,6 +103,20 @@ public final class ModelSession {
     }
 
     private static Feature followBody(Feature feature, Feature.BodyRef previous, Feature.BodyRef replacement) {
+        if (BodySweep.matches(feature)) {
+            var sweep = BodySweep.from(feature);
+            var inputs = new ArrayList<>(sweep.targets());
+            if (java.util.Collections.replaceAll(inputs, previous, replacement)) {
+                return new BodySweep(
+                                sweep.section(),
+                                sweep.path(),
+                                sweep.guide(),
+                                sweep.settings(),
+                                sweep.operation(),
+                                inputs)
+                        .feature(feature.id());
+            }
+        }
         if (BodyLoft.matches(feature)) {
             var loft = BodyLoft.from(feature);
             var targets = new ArrayList<>(loft.targets());
@@ -311,6 +326,7 @@ public final class ModelSession {
         Feature feature = features.get(index(featureId));
         if (feature instanceof Feature.Custom custom
                 && !BodyExtrusion.matches(feature)
+                && !BodySweep.matches(feature)
                 && !BodyPattern.matches(feature)
                 && !BodyJoin.matches(feature)) {
             try (var registry = new dev.voxelbrew.engine.feature.FeatureRegistry(pluginDirectory)) {

@@ -81,10 +81,12 @@ final class FeatureTimeline extends HBox implements AutoCloseable {
     private static boolean opensEditorOnDoubleClick(Feature feature) {
         return feature instanceof Feature.Sketch
                 || BodyExtrusion.matches(feature)
+                || dev.voxelbrew.engine.model.BodySweep.matches(feature)
                 || dev.voxelbrew.engine.model.CutTargets.through(feature);
     }
 
     static Node featureIcon(Feature feature) {
+        if (dev.voxelbrew.engine.model.BodySweep.matches(feature)) return OperationIcons.icon("sweep");
         if (dev.voxelbrew.engine.model.BodyJoin.matches(feature)) return OperationIcons.icon("join");
         if (dev.voxelbrew.engine.model.BodyPattern.matches(feature)) {
             return OperationIcons.icon(dev.voxelbrew.engine.model.BodyPattern.from(feature)

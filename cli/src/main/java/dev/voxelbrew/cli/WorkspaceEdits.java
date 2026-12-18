@@ -101,6 +101,7 @@ final class WorkspaceEdits {
         registerJobList(root);
         registerGeometryQueries(root);
         registerBodyPatterns(root);
+        SweepArguments.register(edit(root, "designer solid sweep", this::sweep));
         registerArrangement(root);
         registerPlateSettings(root);
         registerPlates(root);
@@ -451,6 +452,26 @@ final class WorkspaceEdits {
             session.invalidateGcode();
             return save(s, session);
         });
+    }
+
+    private int sweep(CommandSpec spec) throws Exception {
+        var definition = SweepArguments.definition(spec);
+        var session = session(spec);
+        String id = value(spec, "--id");
+        var feature = definition.feature(id);
+        if ((boolean) value(spec, "--replace")) {
+            if (session.document().features().stream().noneMatch(f -> f.id().equals(id) && BodySweep.matches(f))) {
+                throw new IllegalArgumentException("Unknown sweep " + id);
+            }
+            var parameters = session.document().parameters();
+            for (var field : List.of("distance", "railDistance", "taper", "twist")) {
+                parameters = parameters.bind(new dev.voxelbrew.api.model.parameters.ParameterSet.Target(id, field), "");
+            }
+            session.replace(feature, parameters);
+        } else {
+            session.add(feature);
+        }
+        return save(spec, session);
     }
 
     private void registerBodyPatterns(CommandLine root) {

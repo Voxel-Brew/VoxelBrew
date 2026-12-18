@@ -10910,6 +10910,281 @@ class WorkbenchUiTest {
     }
 
     @Test
+    void sweepPreviewsCommitsAndEditsItsDistance() throws Exception {
+        var circle = Sketches.entity("curve", SketchGeometry.Kind.CIRCLE, false, 0, 0, 2);
+        var section = new Feature.Sketch(
+                "section",
+                "profile",
+                Feature.Plane.origin("XY"),
+                new Feature.Constrained(new SketchGeometry(List.of(circle), List.of(), List.of("curve"))));
+        var line = Sketches.entity("spine", SketchGeometry.Kind.LINE, false, 0, 0, 0, 24);
+        var path = new Feature.Sketch(
+                "path",
+                "path-profile",
+                new Feature.Plane("path-plane", 0, Transform.rotation(90, 0, 0), null),
+                new Feature.Constrained(new SketchGeometry(List.of(line), List.of(), List.of())));
+        Path input = directory.resolve("sweep.vxb");
+        DocumentWriter.save(new CadDocument("sweep-test", List.of(section, path), 2), input, false);
+        fx(() -> workbench.controller().openOriginal(input)).get(20, TimeUnit.SECONDS);
+        ready();
+        fx(() -> {
+            ((MenuButton) node("#operations-menu")).show();
+            return null;
+        });
+        fx(() -> {
+            var hint = (javafx.scene.text.Text) node("#sweep").lookup(".shortcut-key");
+            assertThat(hint).isNotNull();
+            assertThat(hint.getText()).isEqualTo("p");
+            assertThat(hint.isUnderline()).isTrue();
+            ((MenuButton) node("#operations-menu")).hide();
+            workbench.viewport().requestFocus();
+            workbench
+                    .viewport()
+                    .fireEvent(new KeyEvent(KeyEvent.KEY_PRESSED, "", "", KeyCode.P, false, false, false, false));
+            stage.getScene().getRoot().applyCss();
+            stage.getScene().getRoot().layout();
+            return null;
+        });
+        fx(() -> {
+            ((ComboBox<?>) sweepField("#sweep-section")).getSelectionModel().selectFirst();
+            var pathField = (ComboBox<?>) sweepField("#sweep-path");
+            pathField
+                    .getSelectionModel()
+                    .select(pathField.getItems().indexOf(new BodySweep.SketchCurve("path", "spine")));
+            sweepDistance().setText("50");
+            return null;
+        });
+        ready();
+        assertThat(document().features()).hasSize(2);
+        assertThat(fx(() -> workbench.viewport().handleScreenPosition())).isNotNull();
+        fx(() -> {
+            sweepDistance().setText("50.0");
+            assertThat(node("#sweep-apply").isDisabled()).isFalse();
+            assertSweepFormulaBounds();
+            sweepDistance().setText("= 25 * 2");
+            return null;
+        });
+        ready();
+        fx(() -> {
+            Screenshot.save(stage.getScene(), Path.of(System.getProperty("voxelbrew.ui.artifacts"), "sweep.png"));
+            return null;
+        });
+        applySweep();
+        ready();
+        assertThat(BodySweep.from(document().features().getLast()).settings().distance())
+                .isEqualTo(.5);
+        var selectedProfile = (BodySweep.Profile)
+                BodySweep.from(document().features().getLast()).section();
+        assertThat(selectedProfile.ref().profileId()).startsWith("profile/region/");
+        var distanceTarget =
+                new ParameterSet.Target(document().features().getLast().id(), "distance");
+        assertThat(document().parameters().binding(distanceTarget)).isEqualTo("= 25 * 2");
+        assertThat(volume()).isCloseTo(48 * Math.PI, within(.001));
+        Path saved = directory.resolve("saved sweep.vxb");
+        DocumentWriter.save(document(), saved, false);
+        fx(() -> workbench.controller().openOriginal(saved)).get(20, TimeUnit.SECONDS);
+        ready();
+        fx(() -> {
+            ((Button) node("#history-2")).fire();
+            ((Button) node("#edit-sweep")).fire();
+            return null;
+        });
+        var deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        while (fx(() -> stage.getScene().lookup("#sweep-tabs")) == null && System.nanoTime() < deadline) {
+            Thread.sleep(40);
+        }
+        fx(() -> {
+            assertThat(sweepDistance().getText()).isEqualTo("= 25 * 2");
+            sweepDistance().setText("25%");
+            return null;
+        });
+        ready();
+        applySweep();
+        ready();
+        assertThat(document().features()).hasSize(3);
+        assertThat(document().parameters().binding(distanceTarget)).isEmpty();
+        assertThat(volume()).isCloseTo(24 * Math.PI, within(.001));
+    }
+
+    private FormulaField sweepDistance() {
+        return (FormulaField) sweepField("#sweep-distance");
+    }
+
+    private void assertSweepFormulaBounds() {
+        var distance = sweepDistance();
+        var rail = (FormulaField) sweepField("#sweep-railDistance");
+        var taper = (FormulaField) sweepField("#sweep-taper");
+        var twist = (FormulaField) sweepField("#sweep-twist");
+        assertThat(distance.bounds()).isEqualTo(new NumericFieldBounds(0, false, 100, true));
+        assertThat(rail.bounds()).isEqualTo(distance.bounds());
+        assertThat(taper.bounds()).isEqualTo(new NumericFieldBounds(-90, false, 90, false));
+        assertThat(twist.bounds()).isEqualTo(new NumericFieldBounds(-3600, true, 3600, true));
+        taper.setText("90 deg");
+        assertThatThrownBy(taper::value).isInstanceOf(IllegalArgumentException.class);
+        assertThat(node("#sweep-apply").isDisabled()).isTrue();
+        taper.setExpression("0");
+        twist.setText("= pi / 2 rad");
+        assertThat(twist.value()).isCloseTo(90, within(1e-8));
+        twist.setExpression("0");
+    }
+
+    private Node sweepField(String selector) {
+        var tabs = (TabPane) node("#sweep-tabs");
+        var input = tabs.getTabs().getFirst().getContent().lookup(selector);
+        assertThat(input).as(selector).isNotNull();
+        return input;
+    }
+
+    private void startSweep() throws Exception {
+        fx(() -> {
+            var menu = (MenuButton) node("#operations-menu");
+            var command = menu.getItems().stream()
+                    .filter(item -> "sweep".equals(item.getId()))
+                    .findFirst()
+                    .orElseThrow();
+            assertThat(command.isDisable()).isFalse();
+            command.fire();
+            return null;
+        });
+    }
+
+    private void applySweep() throws Exception {
+        fx(() -> {
+            var apply = (Button) node("#sweep-apply");
+            assertThat(apply.isDisabled()).isFalse();
+            apply.fire();
+            return null;
+        });
+    }
+
+    @Test
+    void sweepShowsEachAnalysisAndCommitsANewComponent() throws Exception {
+        var section = new Feature.Sketch("section", "circle", Feature.Plane.origin("XY"), new Feature.Circle(0, 0, 4));
+        var curve = Sketches.entity("spine", SketchGeometry.Kind.LINE, false, 0, 0, 0, 24);
+        var path = new Feature.Sketch(
+                "path",
+                "path-profile",
+                new Feature.Plane("path-plane", 0, Transform.rotation(90, 0, 0), null),
+                new Feature.Constrained(new SketchGeometry(List.of(curve), List.of(), List.of())));
+        Path input = directory.resolve("sweep-analysis.vxb");
+        DocumentWriter.save(new CadDocument("sweep-analysis-test", List.of(section, path), 2), input, false);
+        fx(() -> workbench.controller().openOriginal(input)).get(20, TimeUnit.SECONDS);
+        ready();
+        startSweep();
+        fx(() -> {
+            ((ComboBox<?>) sweepField("#sweep-section")).getSelectionModel().selectFirst();
+            ((ComboBox<?>) sweepField("#sweep-path")).getSelectionModel().selectFirst();
+            ((ComboBox<?>) sweepField("#sweep-operation"))
+                    .getSelectionModel()
+                    .select(BodySweep.Operation.NEW_COMPONENT.ordinal());
+            ((TabPane) node("#sweep-tabs")).getSelectionModel().select(1);
+            return null;
+        });
+        for (var mode : List.of(SweepAnalysis.ZEBRA, SweepAnalysis.CURVATURE, SweepAnalysis.ISOCURVES)) {
+            fx(() -> {
+                var tabs = (TabPane) node("#sweep-tabs");
+                var analysis = (ComboBox<?>) tabs.getTabs().get(1).getContent().lookup("#sweep-analysis");
+                analysis.getSelectionModel().select(mode.ordinal());
+                return null;
+            });
+            ready();
+            assertThat(fx(() -> workbench.controller().build().sweepAnalysis())).hasSize(1);
+            assertThat(document().features()).hasSize(2);
+            if (mode == SweepAnalysis.ZEBRA) assertZebraChangesWithView();
+            fx(() -> {
+                Screenshot.save(
+                        stage.getScene(),
+                        Path.of(
+                                System.getProperty("voxelbrew.ui.artifacts"),
+                                "sweep-" + mode.name().toLowerCase(Locale.ROOT) + ".png"));
+                return null;
+            });
+        }
+        applySweep();
+        ready();
+        var definition = BodySweep.from(document().features().getLast());
+        assertThat(definition.operation()).isEqualTo(BodySweep.Operation.NEW_COMPONENT);
+        String id = document().features().getLast().id();
+        assertThat(fx(() -> workbench.controller().build().bodyComponents())).containsEntry(id + ".body", id);
+        assertThat(fx(() -> workbench.controller().build().sweepAnalysis())).isEmpty();
+    }
+
+    private void assertZebraChangesWithView() throws Exception {
+        fx(() -> {
+            var scene = (SubScene) node("#viewport-scene");
+            var group = (Group) scene.getRoot().lookup("#sweep-analysis-result");
+            assertThat(group).isNotNull();
+            var view = (javafx.scene.shape.MeshView) group.getChildren().getFirst();
+            var mesh = (javafx.scene.shape.TriangleMesh) view.getMesh();
+            var before = mesh.getTexCoords().toArray(null);
+            var bands = new HashSet<Integer>();
+            for (int i = 0; i < before.length; i += 2) bands.add((int) (before[i] * 32));
+            assertThat(bands).hasSizeGreaterThan(2);
+            workbench.viewport().standardView("Right");
+            workbench.viewport().layout();
+            assertThat(mesh.getTexCoords().toArray(null)).isNotEqualTo(before);
+            return null;
+        });
+    }
+
+    @Test
+    void sweepEditingPicksTheBodyBeforeALaterFillet() throws Exception {
+        var plane = Feature.Plane.origin("XY");
+        var rectangle = new Feature.Sketch("base", "profile", plane, new Feature.Rectangle(12, 0, 10, 10));
+        var box = new Feature.Extrude("box", new Feature.ProfileRef("base", "profile"), 10);
+        var source = new Feature.BodyRef("box", "body");
+        var section = new Feature.Sketch("section", "circle", plane, new Feature.Circle(0, 0, 4));
+        var line = Sketches.entity("spine", SketchGeometry.Kind.LINE, false, 0, 0, 0, 10);
+        var path = new Feature.Sketch(
+                "path",
+                "path-profile",
+                new Feature.Plane("path-plane", 0, Transform.rotation(90, 0, 0), null),
+                new Feature.Constrained(new SketchGeometry(List.of(line), List.of(), List.of())));
+        var sweep = new BodySweep(
+                        new BodySweep.Profile(new Feature.ProfileRef("section", "circle")),
+                        new BodySweep.SketchCurve("path", "spine"),
+                        null,
+                        new BodySweep.Settings(1, false, false, BodySweep.Orientation.PERPENDICULAR, 0, 0),
+                        BodySweep.Operation.NEW_BODY,
+                        List.of())
+                .feature("sweep");
+        var fillet = new Feature.EdgeFinish("fillet", source, Feature.EdgeFinish.Kind.FILLET, 1, List.of(1));
+        var file = directory.resolve("sweep-before-fillet.vxb");
+        DocumentWriter.save(
+                new CadDocument("sweep-before-fillet", List.of(rectangle, box, section, path, sweep, fillet), 6),
+                file,
+                false);
+        fx(() -> workbench.controller().openOriginal(file)).get(20, TimeUnit.SECONDS);
+        ready();
+        var finished = new Feature.BodyRef("fillet", "body");
+        assertThat(fx(() -> workbench.viewport().displayedBodyOutput("box.body")))
+                .isEqualTo(finished);
+        fx(() -> {
+            ((Button) node("#history-4")).fire();
+            ((Button) node("#edit-sweep")).fire();
+            return null;
+        });
+        awaitPrinterControl("#sweep-tabs");
+        ready();
+        fx(() -> {
+            var tabs = (TabPane) node("#sweep-tabs");
+            ((Button) tabs.getTabs().getFirst().getContent().lookup("#sweep-path-pick")).fire();
+            assertThat(workbench.viewport().displayedBodyOutput("box.body")).isEqualTo(source);
+            return null;
+        });
+        ready();
+        assertThat(fx(() -> workbench.viewport().displayedBodyOutput("box.body")))
+                .isEqualTo(source);
+        fx(() -> {
+            ((Button) node("#cancel-tool")).fire();
+            return null;
+        });
+        ready();
+        assertThat(fx(() -> workbench.viewport().displayedBodyOutput("box.body")))
+                .isEqualTo(finished);
+    }
+
+    @Test
     void loftPreviewsOrderedSketchSectionsAndCommitsOnlyOnApply() throws Exception {
         var loft = fx(() -> ((MenuButton) node("#operations-menu"))
                 .getItems().stream()

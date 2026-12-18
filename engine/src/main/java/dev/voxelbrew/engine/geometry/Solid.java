@@ -174,7 +174,7 @@ public final class Solid implements AutoCloseable {
         return handles;
     }
 
-    private Solid(long token) {
+    Solid(long token) {
         if (token == 0) {
             throw new GeometryException("Kernel returned an empty solid handle");
         }
@@ -210,6 +210,32 @@ public final class Solid implements AutoCloseable {
         synchronized (lock) {
             requireOpen();
             return new Solid(NativeKernel.intersect(token, handles));
+        }
+    }
+
+    public SweepGeometry sweepFace(int index) {
+        return sweepSelection(index, 0, false, false, 1);
+    }
+
+    public SurfaceAnalysis surfaceAnalysis(boolean comb) {
+        synchronized (lock) {
+            requireOpen();
+            return NativeKernel.surfaceAnalysis(token, comb);
+        }
+    }
+
+    public SweepGeometry sweepBody() {
+        return sweepSelection(-1, 0, false, false, 1);
+    }
+
+    public SweepGeometry sweepEdge(int index, boolean chain, boolean reverse, double distance) {
+        return sweepSelection(-1, index, chain, reverse, distance);
+    }
+
+    private SweepGeometry sweepSelection(int face, int edge, boolean chain, boolean reverse, double distance) {
+        synchronized (lock) {
+            requireOpen();
+            return new SweepGeometry(NativeKernel.sweepBodyShape(token, face, edge, chain, reverse, distance));
         }
     }
 

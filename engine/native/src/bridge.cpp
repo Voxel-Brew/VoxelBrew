@@ -11,7 +11,10 @@
 #include <BRepFilletAPI_MakeFillet.hxx>
 #include <BRepFilletAPI_MakeChamfer.hxx>
 #include <BRepOffsetAPI_MakeThickSolid.hxx>
+#include <BRepOffsetAPI_MakePipeShell.hxx>
 #include <BRepOffsetAPI_ThruSections.hxx>
+#include <BRepTools.hxx>
+#include <BRepTools_WireExplorer.hxx>
 #include <BRepBndLib.hxx>
 #include <BRepBuilderAPI_MakeFace.hxx>
 #include <BRepBuilderAPI_MakeEdge.hxx>
@@ -28,6 +31,12 @@
 #include <gp_Circ.hxx>
 #include <BRepBuilderAPI_Copy.hxx>
 #include <BRepBuilderAPI_Transform.hxx>
+#include <BRepBuilderAPI_GTransform.hxx>
+#include <GeomAPI_ProjectPointOnCurve.hxx>
+#include <GeomAPI_ProjectPointOnSurf.hxx>
+#include <GeomAPI_IntCS.hxx>
+#include <Geom_Plane.hxx>
+#include <Geom_TrimmedCurve.hxx>
 #include <BRepAdaptor_Surface.hxx>
 #include <BRepAdaptor_Curve.hxx>
 #include <GCPnts_AbscissaPoint.hxx>
@@ -36,6 +45,9 @@
 #include <gp_Sphere.hxx>
 #include <gp_Torus.hxx>
 #include <gp_Trsf.hxx>
+#include <gp_Lin.hxx>
+#include <gp_Quaternion.hxx>
+#include <gp_GTrsf.hxx>
 #include <BRepMesh_IncrementalMesh.hxx>
 #include <BRepMesh_Context.hxx>
 #include <BRepMesh_FaceDiscret.hxx>
@@ -48,13 +60,15 @@
 #include <Poly_Triangulation.hxx>
 #include <Precision.hxx>
 #include <ShapeFix_Shape.hxx>
+#include <ShapeFix_Edge.hxx>
 #include <ShapeUpgrade_UnifySameDomain.hxx>
-#include <BRepTools.hxx>
 #include <TopoDS.hxx>
 #include <TopLoc_Location.hxx>
 #include <BRepBuilderAPI_MakePolygon.hxx>
 #include <BRepCheck_Analyzer.hxx>
 #include <BRepClass3d_SolidClassifier.hxx>
+#include <BRepClass_FaceClassifier.hxx>
+#include <BRepLProp_SLProps.hxx>
 #include <BRepGProp.hxx>
 #include <BRepPrimAPI_MakeCylinder.hxx>
 #include <BRepPrimAPI_MakePrism.hxx>
@@ -66,6 +80,7 @@
 #include <TopTools_ListOfShape.hxx>
 #include <TopoDS_Shape.hxx>
 #include <gp_Ax2.hxx>
+#include <gp_Ax1.hxx>
 #include <gp_Dir.hxx>
 #include <gp_Pnt.hxx>
 #include <gp_Pln.hxx>
@@ -167,17 +182,21 @@ TopoDS_Shape booleanShape(JNIEnv* env, const TopoDS_Shape& source, jlongArray id
     return operation.Shape();
 }
 
+jlong registerShape(const TopoDS_Shape& shape) {
+    auto owned = std::make_shared<const TopoDS_Shape>(shape);
+    std::lock_guard<std::mutex> lock(registryMutex);
+    const jlong id = nextId++;
+    registry.emplace(id, std::move(owned));
+    return id;
+}
+
 jlong ownValidBRep(const TopoDS_Shape& shape) {
     int solids = 0;
     for (TopExp_Explorer it(shape, TopAbs_SOLID); it.More(); it.Next()) ++solids;
     if (solids != 1)
         throw std::runtime_error("operation must produce exactly one solid; got " +
                                  std::to_string(solids));
-    auto owned = std::make_shared<const TopoDS_Shape>(shape);
-    std::lock_guard<std::mutex> lock(registryMutex);
-    const jlong id = nextId++;
-    registry.emplace(id, std::move(owned));
-    return id;
+    return registerShape(shape);
 }
 
 jlong own(const TopoDS_Shape& shape) {
@@ -200,8 +219,8 @@ Bnd_Box exactBounds(const TopoDS_Shape& shape) {
     return box;
 }
 
-TopoDS_Face profileFace(JNIEnv* env, jintArray typeArray, jintArray loopArray, jintArray sizeArray,
-                        jdoubleArray parameterArray, double z) {
+std::vector<TopoDS_Wire> curveWires(JNIEnv* env, jintArray typeArray, jintArray loopArray,
+                                    jintArray sizeArray, jdoubleArray parameterArray, double z) {
     requireFinite(z);
     if (!typeArray || !loopArray || !sizeArray || !parameterArray)
         throw std::invalid_argument("profile arrays are required");
@@ -342,11 +361,14 @@ TopoDS_Face profileFace(JNIEnv* env, jintArray typeArray, jintArray loopArray, j
                 throw std::runtime_error(
                     "disconnected profile; constrain adjacent endpoints to be coincident");
         }
-        auto result = wire.Wire();
-        if (!BRep_Tool::IsClosed(result))
-            throw std::runtime_error("profile boundary must be closed");
-        wires.push_back(result);
+        wires.push_back(wire.Wire());
     }
+    return wires;
+}
+
+TopoDS_Face profileFace(const std::vector<TopoDS_Wire>& wires, double z) {
+    for (const auto& wire : wires)
+        if (!BRep_Tool::IsClosed(wire)) throw std::runtime_error("profile boundary must be closed");
     BRepBuilderAPI_MakeFace face(gp_Pln(gp_Pnt(0, 0, z), gp_Dir(0, 0, 1)), wires.front(), true);
     for (size_t i = 1; i < wires.size(); ++i) face.Add(wires[i]);
     face.Build();
@@ -356,12 +378,14 @@ TopoDS_Face profileFace(JNIEnv* env, jintArray typeArray, jintArray loopArray, j
     return face.Face();
 }
 
-TopoDS_Shape profilePrism(JNIEnv* env, jintArray types, jintArray loops, jintArray sizes,
-                          jdoubleArray parameters, double z, double distance) {
+TopoDS_Shape profilePrism(JNIEnv* env, jintArray typeArray, jintArray loopArray,
+                          jintArray sizeArray, jdoubleArray parameterArray, double z,
+                          double distance) {
     requirePositive(std::abs(distance));
     requireFinite(z + distance);
-    BRepPrimAPI_MakePrism prism(profileFace(env, types, loops, sizes, parameters, z),
-                                gp_Vec(0, 0, distance));
+    BRepPrimAPI_MakePrism prism(
+        profileFace(curveWires(env, typeArray, loopArray, sizeArray, parameterArray, z), z),
+        gp_Vec(0, 0, distance));
     prism.Build();
     if (!prism.IsDone()) throw std::runtime_error("profile extrusion failed");
     return prism.Shape();
@@ -388,6 +412,512 @@ gp_Trsf rigidTransform(JNIEnv* env, jdoubleArray values) {
     gp_Trsf transform;
     transform.SetValues(m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7], m[8], m[9], m[10], m[11]);
     return transform;
+}
+
+TopoDS_Shape subshape(const TopoDS_Shape& shape, TopAbs_ShapeEnum type, int index) {
+    for (TopExp_Explorer it(shape, type); it.More(); it.Next(), --index)
+        if (index == 0) return it.Current();
+    throw std::invalid_argument("Selected sweep geometry no longer exists");
+}
+
+struct End {
+    gp_Pnt point;
+    gp_Vec direction;
+};
+
+End curveEnd(const TopoDS_Edge& edge, bool end) {
+    BRepAdaptor_Curve curve(edge);
+    const bool reversed = edge.Orientation() == TopAbs_REVERSED;
+    End result;
+    curve.D1(end != reversed ? curve.LastParameter() : curve.FirstParameter(), result.point,
+             result.direction);
+    if (reversed) result.direction.Reverse();
+    return result;
+}
+
+std::vector<TopoDS_Edge> orderedEdges(const TopoDS_Wire& wire) {
+    std::vector<TopoDS_Edge> edges;
+    for (BRepTools_WireExplorer it(wire); it.More(); it.Next()) edges.push_back(it.Current());
+    if (edges.empty()) throw std::invalid_argument("Sweep path has no edges");
+    return edges;
+}
+
+TopoDS_Wire buildWire(const std::vector<TopoDS_Edge>& edges) {
+    BRepBuilderAPI_MakeWire wire;
+    for (const auto& edge : edges) {
+        wire.Add(edge);
+        if (!wire.IsDone()) throw std::runtime_error("Sweep path is disconnected");
+    }
+    return wire.Wire();
+}
+
+void extendChain(std::vector<TopoDS_Edge>& edges, std::vector<TopoDS_Edge>& candidates, bool end) {
+    while (!candidates.empty()) {
+        const auto tip = curveEnd(end ? edges.back() : edges.front(), end);
+        const auto other = curveEnd(end ? edges.front() : edges.back(), !end);
+        if (tip.point.Distance(other.point) <= Precision::Confusion()) return;
+        auto match = candidates.end();
+        TopoDS_Edge next;
+        for (auto it = candidates.begin(); it != candidates.end(); ++it) {
+            for (bool reverse : {false, true}) {
+                auto edge = *it;
+                if (reverse) edge.Reverse();
+                const auto endpoint = curveEnd(edge, !end);
+                if (endpoint.point.Distance(tip.point) > Precision::Confusion() ||
+                    endpoint.direction.SquareMagnitude() <= Precision::SquareConfusion() ||
+                    tip.direction.SquareMagnitude() <= Precision::SquareConfusion() ||
+                    endpoint.direction.Angle(tip.direction) > 1e-4)
+                    continue;
+                if (match != candidates.end()) return;
+                match = it;
+                next = edge;
+            }
+        }
+        if (match == candidates.end()) return;
+        if (end)
+            edges.push_back(next);
+        else
+            edges.insert(edges.begin(), next);
+        candidates.erase(match);
+    }
+}
+
+TopoDS_Wire sweepPath(std::vector<TopoDS_Edge> edges, std::vector<TopoDS_Edge> candidates,
+                      bool reverse, double fraction) {
+    extendChain(edges, candidates, true);
+    extendChain(edges, candidates, false);
+    if (reverse) {
+        std::reverse(edges.begin(), edges.end());
+        for (auto& edge : edges) edge.Reverse();
+    }
+    if (fraction == 1) return buildWire(edges);
+    std::vector<double> lengths;
+    double length = 0;
+    for (const auto& edge : edges) {
+        const double segment = GCPnts_AbscissaPoint::Length(BRepAdaptor_Curve(edge));
+        lengths.push_back(segment);
+        length += segment;
+    }
+    double remaining = fraction * length;
+    requirePositive(remaining);
+    std::vector<TopoDS_Edge> trimmed;
+    for (size_t i = 0; i < edges.size() && remaining > Precision::Confusion(); ++i) {
+        const auto& edge = edges[i];
+        if (remaining >= lengths[i] - Precision::Confusion()) {
+            trimmed.push_back(edge);
+            remaining -= lengths[i];
+            continue;
+        }
+        BRepAdaptor_Curve curve(edge);
+        const bool reversed = edge.Orientation() == TopAbs_REVERSED;
+        double start = reversed ? curve.LastParameter() : curve.FirstParameter();
+        GCPnts_AbscissaPoint stop(curve, reversed ? -remaining : remaining, start);
+        if (!stop.IsDone()) throw std::runtime_error("Could not locate sweep end along path");
+        double first, last;
+        const auto geometry = BRep_Tool::Curve(edge, first, last);
+        BRepBuilderAPI_MakeEdge partial(geometry, std::min(start, stop.Parameter()),
+                                        std::max(start, stop.Parameter()));
+        auto result = partial.Edge();
+        if (reversed) result.Reverse();
+        trimmed.push_back(result);
+        break;
+    }
+    return buildWire(trimmed);
+}
+
+struct PathStations {
+    std::vector<TopoDS_Edge> edges;
+    std::vector<double> lengths;
+    double length = 0;
+
+    explicit PathStations(const TopoDS_Wire& wire) : edges(orderedEdges(wire)) {
+        for (const auto& edge : edges) {
+            double span = GCPnts_AbscissaPoint::Length(BRepAdaptor_Curve(edge));
+            lengths.push_back(span);
+            length += span;
+        }
+        requirePositive(length);
+    }
+
+    End at(double fraction) const {
+        double remaining = fraction * length;
+        for (size_t i = 0; i < edges.size(); ++i) {
+            if (remaining <= Precision::Confusion()) return curveEnd(edges[i], false);
+            if (remaining > lengths[i] + Precision::Confusion()) {
+                remaining -= lengths[i];
+                continue;
+            }
+            if (remaining >= lengths[i] - Precision::Confusion()) return curveEnd(edges[i], true);
+            BRepAdaptor_Curve curve(edges[i]);
+            const bool reversed = edges[i].Orientation() == TopAbs_REVERSED;
+            GCPnts_AbscissaPoint point(curve, reversed ? -remaining : remaining,
+                                       reversed ? curve.LastParameter() : curve.FirstParameter());
+            if (!point.IsDone()) throw std::runtime_error("Could not evaluate sweep station");
+            End station;
+            curve.D1(point.Parameter(), station.point, station.direction);
+            if (reversed) station.direction.Reverse();
+            return station;
+        }
+        return curveEnd(edges.back(), true);
+    }
+
+    double perpendicularFraction(const gp_Pnt& point) const {
+        double best = std::numeric_limits<double>::infinity(), fraction = 0, offset = 0;
+        for (size_t i = 0; i < edges.size(); ++i) {
+            const auto& edge = edges[i];
+            double first, last;
+            const auto geometry = BRep_Tool::Curve(edge, first, last);
+            GeomAPI_ProjectPointOnCurve projection(point, geometry, first, last);
+            for (int p = 1; p <= projection.NbPoints(); ++p) {
+                auto parameter = projection.Parameter(p);
+                if (parameter < first || parameter > last || projection.Distance(p) >= best)
+                    continue;
+                const bool reversed = edge.Orientation() == TopAbs_REVERSED;
+                BRepAdaptor_Curve curve(edge);
+                double fromStart = reversed ? GCPnts_AbscissaPoint::Length(curve, parameter, last)
+                                            : GCPnts_AbscissaPoint::Length(curve, first, parameter);
+                double candidate = (offset + fromStart) / length;
+                if (candidate > Precision::Confusion()) {
+                    best = projection.Distance(p);
+                    fraction = std::min(candidate, 1.0);
+                }
+            }
+            offset += lengths[i];
+        }
+        if (fraction == 0)
+            throw std::invalid_argument("Guide end has no perpendicular point on the sweep path");
+        return fraction;
+    }
+
+    gp_Pnt atPlane(const End& station, double reference) const {
+        Handle(Geom_Plane) plane = new Geom_Plane(station.point, gp_Dir(station.direction));
+        auto expected = at(reference).point;
+        double best = std::numeric_limits<double>::infinity();
+        gp_Pnt point;
+        for (const auto& edge : edges) {
+            double first, last;
+            const auto geometry = BRep_Tool::Curve(edge, first, last);
+            Handle(Geom_TrimmedCurve) trimmed = new Geom_TrimmedCurve(geometry, first, last);
+            GeomAPI_IntCS crossing(trimmed, plane);
+            if (!crossing.IsDone()) continue;
+            for (int i = 1; i <= crossing.NbPoints(); ++i) {
+                const auto hit = crossing.Point(i);
+                double gap = hit.SquareDistance(expected);
+                if (gap < best) {
+                    point = hit;
+                    best = gap;
+                }
+            }
+        }
+        if (!std::isfinite(best))
+            throw std::invalid_argument("Section plane does not meet the sweep guide rail");
+        return point;
+    }
+};
+
+TopoDS_Shape joinSweep(const TopoDS_Shape& left, const TopoDS_Shape& right, bool cut) {
+    TopTools_ListOfShape arguments, tools;
+    arguments.Append(left);
+    tools.Append(right);
+    BRepAlgoAPI_Cut difference;
+    BRepAlgoAPI_Fuse unionOp;
+    auto& operation = cut ? static_cast<BRepAlgoAPI_BooleanOperation&>(difference)
+                          : static_cast<BRepAlgoAPI_BooleanOperation&>(unionOp);
+    operation.SetArguments(arguments);
+    operation.SetTools(tools);
+    operation.SetNonDestructive(true);
+    operation.Build();
+    if (!operation.IsDone() || operation.HasErrors())
+        throw std::runtime_error("Sweep boolean failed");
+    operation.SimplifyResult();
+    return operation.Shape();
+}
+
+TopoDS_Shape sweepBody(const TopoDS_Shape& body, const gp_Vec& delta) {
+    TopoDS_Shape result = body;
+    for (TopExp_Explorer it(body, TopAbs_FACE); it.More(); it.Next()) {
+        const auto face = TopoDS::Face(it.Current());
+        BRepAdaptor_Surface surface(face);
+        if (surface.GetType() != GeomAbs_Plane)
+            throw std::invalid_argument("Solid sweep requires a body with planar faces");
+        gp_Vec normal(surface.Plane().Axis().Direction());
+        if (face.Orientation() == TopAbs_REVERSED) normal.Reverse();
+        if (normal.Dot(delta) > Precision::Confusion())
+            result = joinSweep(result, BRepPrimAPI_MakePrism(face, delta).Shape(), false);
+    }
+    return result;
+}
+
+bool planarBody(const TopoDS_Shape& body) {
+    for (TopExp_Explorer it(body, TopAbs_FACE); it.More(); it.Next())
+        if (BRepAdaptor_Surface(TopoDS::Face(it.Current())).GetType() != GeomAbs_Plane)
+            return false;
+    return true;
+}
+
+gp_Vec axisProjection(const gp_Vec& direction, const gp_Vec& axis) {
+    return direction - axis * direction.Dot(axis);
+}
+
+TopoDS_Shape sweepMovingBody(const TopoDS_Shape& body, const PathStations& path, bool parallel,
+                             const gp_Vec& alignment, double taper, double twist) {
+    const auto start = path.at(0);
+    auto axis = alignment;
+    bool aligned = axis.SquareMagnitude() > Precision::SquareConfusion();
+    if (aligned) axis.Normalize();
+    double x1, y1, z1, x2, y2, z2;
+    exactBounds(body).Get(x1, y1, z1, x2, y2, z2);
+    double width = std::min({x2 - x1, y2 - y1, z2 - z1});
+    requirePositive(width);
+    auto radius = std::max(start.point.Distance(gp_Pnt(x1, y1, z1)),
+                           start.point.Distance(gp_Pnt(x2, y2, z2)));
+    radius = std::max(radius, gp_Pnt(x1, y1, z1).Distance(gp_Pnt(x2, y2, z2)));
+    double endScale = 1 - path.length * std::tan(taper * std::acos(-1.0) / 180) / radius;
+    if (endScale <= Precision::Confusion())
+        throw std::invalid_argument("Sweep taper collapses the solid");
+    // Fuse overlapping poses. Bound distance and angular change independently so small bodies
+    // and tight bends get more poses; fail explicitly if the requested travel cannot be resolved.
+    double travel = path.length / (0.25 * width * std::min(1.0, endScale));
+    double turn = std::abs(twist) / 4;
+    const auto initial = gp_Dir(start.direction);
+    auto previous = initial;
+    for (int i = 1; i <= 32 && !parallel; ++i) {
+        auto current = gp_Dir(path.at(static_cast<double>(i) / 32).direction);
+        turn += previous.Angle(current) * 180 / std::acos(-1.0) / 4;
+        previous = current;
+    }
+    double requested = std::max({1.0, std::ceil(travel), std::ceil(turn)});
+    if (requested > 160)
+        throw std::invalid_argument(
+            "Solid sweep requires too many poses; shorten the path or reduce the angles");
+    const int steps = static_cast<int>(requested);
+    previous = initial;
+    auto projected = aligned ? axisProjection(start.direction.Normalized(), axis) : gp_Vec();
+    double alignedAngle = 0;
+    gp_Quaternion transport;
+    TopTools_ListOfShape arguments, poses;
+    arguments.Append(body);
+    for (int i = 1; i <= steps; ++i) {
+        const double t = static_cast<double>(i) / steps;
+        const auto station = path.at(t);
+        const gp_Dir tangent(station.direction);
+        if (aligned) {
+            auto next = axisProjection(gp_Vec(tangent), axis);
+            if (next.SquareMagnitude() > 1e-12) {
+                if (projected.SquareMagnitude() > 1e-12)
+                    alignedAngle +=
+                        std::atan2(axis.Dot(projected.Crossed(next)), projected.Dot(next));
+                projected = next;
+            }
+            transport.SetVectorAndAngle(axis, alignedAngle);
+        } else if (!parallel) {
+            gp_Quaternion turnToTangent{gp_Vec(previous), gp_Vec(tangent)};
+            transport = turnToTangent * transport;
+            previous = tangent;
+        }
+        gp_Trsf orientation, spin, resize, move;
+        orientation.SetRotation(transport);
+        orientation.SetTranslationPart(
+            gp_Vec(start.point.XYZ() - transport.Multiply(gp_Vec(start.point.XYZ())).XYZ()));
+        auto twistAxis = aligned ? gp_Dir(axis) : parallel ? initial : tangent;
+        spin.SetRotation(gp_Ax1(start.point, twistAxis), t * twist * std::acos(-1.0) / 180);
+        resize.SetScale(start.point, 1 + t * (endScale - 1));
+        move.SetTranslation(gp_Vec(start.point, station.point));
+        poses.Append(
+            BRepBuilderAPI_Transform(body, move * spin * orientation * resize, true).Shape());
+    }
+    BRepAlgoAPI_Fuse fuse;
+    fuse.SetArguments(arguments);
+    fuse.SetTools(poses);
+    fuse.SetNonDestructive(true);
+    fuse.Build();
+    if (!fuse.IsDone() || fuse.HasErrors())
+        throw std::runtime_error("Could not unite the solid sweep poses");
+    fuse.SimplifyResult();
+    return fuse.Shape();
+}
+
+TopoDS_Wire pathOnSurface(const TopoDS_Wire& path, const TopoDS_Face& face) {
+    auto copy = TopoDS::Wire(BRepBuilderAPI_Copy(path).Shape());
+    const auto surface = BRep_Tool::Surface(face);
+    for (const auto& edge : orderedEdges(copy)) {
+        BRepAdaptor_Curve curve(edge);
+        for (int i = 0; i <= 8; ++i) {
+            double u =
+                curve.FirstParameter() + (curve.LastParameter() - curve.FirstParameter()) * i / 8;
+            GeomAPI_ProjectPointOnSurf projection(curve.Value(u), surface);
+            if (!projection.IsDone() || projection.NbPoints() == 0 ||
+                projection.LowerDistance() > 1e-5)
+                throw std::invalid_argument("Sweep path must lie on the guide surface");
+        }
+        ShapeFix_Edge fix;
+        fix.FixAddPCurve(edge, face, false, 1e-5);
+        double first, last;
+        if (BRep_Tool::CurveOnSurface(edge, face, first, last).IsNull())
+            throw std::invalid_argument("Could not place sweep path on the guide surface");
+    }
+    return copy;
+}
+
+TopoDS_Shape sweepLoop(const TopoDS_Wire& boundary, const gp_Pln& plane, const TopoDS_Wire& path,
+                       const TopoDS_Shape& guide, bool parallel, bool perpendicularRail) {
+    const auto spine = !guide.IsNull() && guide.ShapeType() == TopAbs_FACE
+                           ? pathOnSurface(path, TopoDS::Face(guide))
+                           : path;
+    BRepOffsetAPI_MakePipeShell pipe(spine);
+    if (!guide.IsNull() && guide.ShapeType() == TopAbs_WIRE) {
+        pipe.SetMode(TopoDS::Wire(guide), !perpendicularRail, BRepFill_NoContact);
+    } else if (!guide.IsNull()) {
+        if (!pipe.SetMode(guide))
+            throw std::invalid_argument("Sweep path must lie on the guide surface");
+    } else if (parallel) {
+        pipe.SetMode(plane.Position().Ax2());
+    }
+    pipe.SetTransitionMode(BRepBuilderAPI_RightCorner);
+    pipe.Add(boundary, false, !parallel && guide.IsNull());
+    pipe.Build();
+    if (!pipe.IsDone() || !pipe.MakeSolid())
+        throw std::runtime_error("Could not sweep the selected section");
+    return pipe.Shape();
+}
+
+TopoDS_Shape sweepScaledRail(const TopoDS_Wire& boundary, const gp_Pln& plane,
+                             const PathStations& path, const PathStations& rail, bool stretch,
+                             bool perpendicularRail) {
+    const auto start = path.at(0);
+    const auto railStart = rail.at(0).point;
+    const gp_Dir normal(plane.Axis().Direction());
+    if (plane.Distance(railStart) > Precision::Confusion())
+        throw std::invalid_argument("The guide rail must start in the sweep section plane");
+    const gp_Vec initialX(start.point, railStart);
+    requirePositive(initialX.Magnitude());
+    const gp_Ax3 initial(start.point, normal, gp_Dir(initialX));
+    BRepOffsetAPI_ThruSections loft(true, false);
+    loft.CheckCompatibility(false);
+    constexpr int steps = 32;
+    for (int i = 0; i <= steps; ++i) {
+        const double t = static_cast<double>(i) / steps;
+        const auto station = path.at(t);
+        gp_Vec z{gp_Dir(station.direction)};
+        if (normal.Dot(gp_Dir(start.direction)) < 0) z.Reverse();
+        const auto railPoint = perpendicularRail ? rail.atPlane(station, t) : rail.at(t).point;
+        const gp_Vec separation(station.point, railPoint);
+        const auto x = separation - z * separation.Dot(z);
+        requirePositive(x.Magnitude());
+        double ratio = x.Magnitude() / initialX.Magnitude();
+        gp_Trsf move;
+        move.SetDisplacement(initial, gp_Ax3(station.point, gp_Dir(z), gp_Dir(x)));
+        TopoDS_Shape section = boundary;
+        if (i != 0) {
+            if (stretch) {
+                gp_GTrsf affinity;
+                affinity.SetAffinity(gp_Ax2(start.point, initial.XDirection()), ratio);
+                section = BRepBuilderAPI_GTransform(boundary, affinity, true).Shape();
+            } else {
+                gp_Trsf scale;
+                scale.SetScale(start.point, ratio);
+                section = BRepBuilderAPI_Transform(boundary, scale, true).Shape();
+            }
+            section = BRepBuilderAPI_Transform(section, move, true).Shape();
+        }
+        loft.AddWire(TopoDS::Wire(section));
+    }
+    loft.Build();
+    if (!loft.IsDone())
+        throw std::runtime_error("Could not scale the sweep section along the guide rail");
+    return loft.Shape();
+}
+
+TopoDS_Shape sweepVariableLoop(const TopoDS_Wire& boundary, const gp_Pnt& start,
+                               const gp_Vec& delta, const gp_Dir& axis, double scale,
+                               double twist) {
+    BRepOffsetAPI_ThruSections loft(true, false);
+    loft.CheckCompatibility(false);
+    const int steps = std::max(1, static_cast<int>(std::ceil(std::abs(twist) / 10)));
+    for (int i = 0; i <= steps; ++i) {
+        const double t = static_cast<double>(i) / steps;
+        gp_Trsf rotation, scaling, translation;
+        rotation.SetRotation(gp_Ax1(start, axis), t * twist * std::acos(-1.0) / 180);
+        scaling.SetScale(start, 1 + t * (scale - 1));
+        translation.SetTranslation(delta * t);
+        loft.AddWire(TopoDS::Wire(
+            BRepBuilderAPI_Transform(boundary, translation * rotation * scaling, true).Shape()));
+    }
+    loft.Build();
+    if (!loft.IsDone()) throw std::runtime_error("Could not build tapered or twisted sweep");
+    return loft.Shape();
+}
+
+bool straightSweepPath(const std::vector<TopoDS_Edge>& edges, const End& start) {
+    if (BRepAdaptor_Curve(edges.front()).GetType() != GeomAbs_Line) return false;
+    const gp_Dir direction(start.direction);
+    for (const auto& edge : edges) {
+        BRepAdaptor_Curve curve(edge);
+        if (curve.GetType() != GeomAbs_Line) return false;
+        const auto next = curveEnd(edge, false);
+        if (!gp_Dir(next.direction).IsEqual(direction, Precision::Angular()) ||
+            gp_Lin(start.point, direction).Distance(next.point) > Precision::Confusion())
+            return false;
+    }
+    return true;
+}
+
+TopoDS_Shape sweepSection(const TopoDS_Shape& section, const TopoDS_Wire& path,
+                          const TopoDS_Shape& guide, int scale, bool parallel, const gp_Vec& axis,
+                          double taper, double twist, bool perpendicularRail) {
+    const auto edges = orderedEdges(path);
+    const auto start = curveEnd(edges.front(), false);
+    const bool straight = straightSweepPath(edges, start);
+    const gp_Vec delta(start.point, curveEnd(edges.back(), true).point);
+    if (section.ShapeType() != TopAbs_FACE) {
+        if (straight && taper == 0 && twist == 0 && planarBody(section))
+            return sweepBody(section, delta);
+        return sweepMovingBody(section, PathStations(path), parallel, axis, taper, twist);
+    }
+    const auto face = TopoDS::Face(section);
+    BRepAdaptor_Surface surface(face);
+    if (surface.GetType() != GeomAbs_Plane)
+        throw std::invalid_argument("Sweep section face must be planar");
+    const auto plane = surface.Plane();
+    if (plane.Distance(start.point) > Precision::Confusion())
+        throw std::invalid_argument("The start of the sweep path must lie in the section plane");
+    const auto outer = BRepTools::OuterWire(face);
+    const bool variable = taper != 0 || twist != 0;
+    double endScale = 1;
+    if (variable) {
+        if (!straight || !gp_Dir(start.direction).IsParallel(plane.Axis().Direction(), 1e-7))
+            throw std::invalid_argument(
+                "Taper and twist require a straight path normal to the section");
+        double radius = 0;
+        for (const auto& edge : orderedEdges(outer)) {
+            BRepAdaptor_Curve curve(edge);
+            for (int i = 0; i <= 32; ++i) {
+                const auto u = curve.FirstParameter() +
+                               (curve.LastParameter() - curve.FirstParameter()) * i / 32;
+                radius = std::max(radius, start.point.Distance(curve.Value(u)));
+            }
+        }
+        endScale -= delta.Magnitude() * std::tan(taper * std::acos(-1.0) / 180) / radius;
+        if (endScale <= Precision::Confusion())
+            throw std::invalid_argument("Sweep taper collapses the section");
+    }
+    auto sweep = [&](const TopoDS_Wire& wire) {
+        if (variable)
+            return sweepVariableLoop(wire, start.point, delta, gp_Dir(start.direction), endScale,
+                                     twist);
+        if (scale != 0)
+            return sweepScaledRail(wire, plane, PathStations(path),
+                                   PathStations(TopoDS::Wire(guide)), scale == 2,
+                                   perpendicularRail);
+        return sweepLoop(wire, plane, path, guide, parallel, perpendicularRail);
+    };
+    auto solid = sweep(TopoDS::Wire(outer.Oriented(TopAbs_FORWARD)));
+    for (TopExp_Explorer it(face, TopAbs_WIRE); it.More(); it.Next()) {
+        if (!it.Current().IsSame(outer))
+            solid =
+                joinSweep(solid, sweep(TopoDS::Wire(it.Current().Oriented(TopAbs_FORWARD))), true);
+    }
+    return solid;
 }
 
 TopoDS_Shape loftLoop(const std::vector<std::vector<TopoDS_Wire>>& sections, size_t loop) {
@@ -491,6 +1021,187 @@ TopoDS_Shape solidLoft(const std::vector<TopoDS_Face>& faces, bool mergeEdges) {
 }  // namespace
 
 extern "C" {
+JNIEXPORT jlong JNICALL Java_dev_voxelbrew_engine_geometry_NativeKernel_sweepSketchShape(
+    JNIEnv* env, jclass, jintArray types, jintArray groups, jintArray sizes,
+    jdoubleArray parameters, jdouble z, jdoubleArray placement, jboolean section, jboolean reverse,
+    jdouble fraction) {
+    return guarded<jlong>(env, "sweep sketch geometry", 0, [&] {
+        const auto wires = curveWires(env, types, groups, sizes, parameters, z);
+        TopoDS_Shape shape;
+        if (section) {
+            shape = profileFace(wires, z);
+        } else {
+            auto edges = orderedEdges(wires.front());
+            std::vector<TopoDS_Edge> candidates;
+            for (size_t i = 1; i < wires.size(); ++i) {
+                const auto group = orderedEdges(wires[i]);
+                candidates.insert(candidates.end(), group.begin(), group.end());
+            }
+            shape = sweepPath(std::move(edges), std::move(candidates), reverse, fraction);
+        }
+        return registerShape(
+            BRepBuilderAPI_Transform(shape, rigidTransform(env, placement), true).Shape());
+    });
+}
+
+JNIEXPORT jlong JNICALL Java_dev_voxelbrew_engine_geometry_NativeKernel_sweepBodyShape(
+    JNIEnv* env, jclass, jlong token, jint face, jint edge, jboolean chain, jboolean reverse,
+    jdouble fraction) {
+    return guarded<jlong>(env, "sweep body geometry", 0, [&] {
+        const auto source = lookup(token);
+        if (face >= 0) return registerShape(subshape(*source, TopAbs_FACE, face));
+        if (edge < 1) return registerShape(*source);
+        const auto seed = TopoDS::Edge(subshape(*source, TopAbs_EDGE, edge - 1));
+        std::vector<TopoDS_Edge> candidates;
+        if (chain) {
+            for (TopExp_Explorer it(*source, TopAbs_EDGE); it.More(); it.Next()) {
+                const auto candidate = TopoDS::Edge(it.Current());
+                if (!candidate.IsSame(seed) && !BRep_Tool::Degenerated(candidate) &&
+                    std::none_of(candidates.begin(), candidates.end(),
+                                 [&](const auto& known) { return known.IsSame(candidate); }))
+                    candidates.push_back(candidate);
+            }
+        }
+        return registerShape(sweepPath({seed}, std::move(candidates), reverse, fraction));
+    });
+}
+
+JNIEXPORT jlong JNICALL Java_dev_voxelbrew_engine_geometry_NativeKernel_sweep(
+    JNIEnv* env, jclass, jlong section, jlong path, jlong guide, jint scale, jboolean parallel,
+    jdoubleArray alignment, jdouble taper, jdouble twist, jboolean perpendicularRail) {
+    return guarded<jlong>(env, "sweep", 0, [&] {
+        const auto guideShape = guide == 0 ? TopoDS_Shape() : *lookup(guide);
+        double direction[3]{};
+        if (env->GetArrayLength(alignment) == 3)
+            env->GetDoubleArrayRegion(alignment, 0, 3, direction);
+        return own(sweepSection(*lookup(section), TopoDS::Wire(*lookup(path)), guideShape, scale,
+                                parallel, gp_Vec(direction[0], direction[1], direction[2]), taper,
+                                twist, perpendicularRail));
+    });
+}
+
+JNIEXPORT jlong JNICALL Java_dev_voxelbrew_engine_geometry_NativeKernel_trimSweepPath(
+    JNIEnv* env, jclass, jlong token, jlong rail, jdouble fraction) {
+    return guarded<jlong>(env, "sweep extent", 0, [&] {
+        const auto path = TopoDS::Wire(*lookup(token));
+        if (rail != 0) {
+            const auto railEnd = curveEnd(orderedEdges(TopoDS::Wire(*lookup(rail))).back(), true);
+            fraction *= PathStations(path).perpendicularFraction(railEnd.point);
+        }
+        return registerShape(fraction == 1 ? path
+                                           : sweepPath(orderedEdges(path), {}, false, fraction));
+    });
+}
+
+JNIEXPORT jdoubleArray JNICALL
+Java_dev_voxelbrew_engine_geometry_NativeKernel_sweepPathTrace(JNIEnv* env, jclass, jlong token) {
+    return guarded<jdoubleArray>(env, "sweep path trace", nullptr, [&] {
+        PathStations path(TopoDS::Wire(*lookup(token)));
+        constexpr int count = 65;
+        std::vector<jdouble> coordinates;
+        coordinates.reserve(count * 3);
+        for (int i = 0; i < count; ++i) {
+            const auto point = path.at(static_cast<double>(i) / (count - 1)).point;
+            coordinates.insert(coordinates.end(), {point.X(), point.Y(), point.Z()});
+        }
+        auto result = env->NewDoubleArray(static_cast<jsize>(coordinates.size()));
+        if (result)
+            env->SetDoubleArrayRegion(result, 0, static_cast<jsize>(coordinates.size()),
+                                      coordinates.data());
+        return result;
+    });
+}
+JNIEXPORT jobject JNICALL Java_dev_voxelbrew_engine_geometry_NativeKernel_surfaceAnalysis(
+    JNIEnv* env, jclass, jlong token, jboolean withComb) {
+    return guarded<jobject>(env, "surface analysis", nullptr, [&]() -> jobject {
+        auto shape = BRepBuilderAPI_Copy(*lookup(token), true, false).Shape();
+        BRepMesh_IncrementalMesh mesher(shape, 0.04, false, 0.15);
+        if (!mesher.IsDone()) throw std::runtime_error("Could not mesh the sweep for analysis");
+        std::vector<jdouble> vertices, comb;
+        std::vector<jint> triangles;
+        for (TopExp_Explorer it(shape, TopAbs_FACE); it.More(); it.Next()) {
+            const auto face = TopoDS::Face(it.Current());
+            BRepAdaptor_Surface surface(face);
+            BRepLProp_SLProps properties(surface, 2, Precision::Confusion());
+            TopLoc_Location location;
+            auto mesh = BRep_Tool::Triangulation(face, location);
+            if (mesh.IsNull() || !mesh->HasUVNodes()) continue;
+            if (vertices.size() / 9 + mesh->NbNodes() > 500000)
+                throw std::runtime_error("Sweep analysis mesh exceeds the preview limit");
+            const double u0 = surface.FirstUParameter(), u1 = surface.LastUParameter();
+            const double v0 = surface.FirstVParameter(), v1 = surface.LastVParameter();
+            const bool backwards = face.Orientation() == TopAbs_REVERSED;
+            const auto base = static_cast<jint>(vertices.size() / 9);
+            for (int n = 1; n <= mesh->NbNodes(); ++n) {
+                const auto point = mesh->Node(n).Transformed(location.Transformation());
+                const auto uv = mesh->UVNode(n);
+                properties.SetParameters(uv.X(), uv.Y());
+                gp_Vec normal;
+                if (properties.IsNormalDefined()) normal = gp_Vec(properties.Normal());
+                if (backwards) normal.Reverse();
+                double curvature = properties.IsCurvatureDefined()
+                                       ? std::max(std::abs(properties.MaxCurvature()),
+                                                  std::abs(properties.MinCurvature()))
+                                       : 0;
+                vertices.insert(
+                    vertices.end(),
+                    {point.X(), point.Y(), point.Z(), normal.X(), normal.Y(), normal.Z(), curvature,
+                     (uv.X() - u0) / (u1 - u0), (uv.Y() - v0) / (v1 - v0)});
+            }
+            for (int n = 1; n <= mesh->NbTriangles(); ++n) {
+                int a, b, c;
+                mesh->Triangle(n).Get(a, b, c);
+                if (backwards) std::swap(b, c);
+                triangles.insert(triangles.end(), {base + a - 1, base + b - 1, base + c - 1});
+            }
+            if (!withComb) continue;
+            for (int direction = 0; direction < 2; ++direction) {
+                for (int line = 1; line <= 3; ++line) {
+                    for (int step = 1; step < 16; ++step) {
+                        double across = line / 4.0, along = step / 16.0;
+                        double u = u0 + (u1 - u0) * (direction == 0 ? along : across);
+                        double v = v0 + (v1 - v0) * (direction == 0 ? across : along);
+                        BRepClass_FaceClassifier classifier(face, gp_Pnt2d(u, v),
+                                                            Precision::Confusion());
+                        if (classifier.State() != TopAbs_IN) continue;
+                        gp_Pnt point;
+                        gp_Vec du, dv, duu, dvv, duv;
+                        surface.D2(u, v, point, du, dv, duu, dvv, duv);
+                        auto normal = du.Crossed(dv);
+                        double speed = (direction == 0 ? du : dv).SquareMagnitude();
+                        if (normal.SquareMagnitude() <= Precision::SquareConfusion() ||
+                            speed <= Precision::SquareConfusion())
+                            continue;
+                        normal.Normalize();
+                        const auto acceleration = direction == 0 ? duu : dvv;
+                        double length =
+                            std::min(5.0, 5 * std::abs(acceleration.Dot(normal)) / speed);
+                        if (length < 0.01) continue;
+                        const auto tip = point.Translated(normal * (backwards ? -length : length));
+                        comb.insert(comb.end(),
+                                    {point.X(), point.Y(), point.Z(), tip.X(), tip.Y(), tip.Z()});
+                    }
+                }
+            }
+        }
+        const auto points = env->NewDoubleArray(static_cast<jsize>(vertices.size()));
+        const auto faces = env->NewIntArray(static_cast<jsize>(triangles.size()));
+        const auto teeth = env->NewDoubleArray(static_cast<jsize>(comb.size()));
+        if (!points || !faces || !teeth) return nullptr;
+        if (!vertices.empty())
+            env->SetDoubleArrayRegion(points, 0, static_cast<jsize>(vertices.size()),
+                                      vertices.data());
+        if (!triangles.empty())
+            env->SetIntArrayRegion(faces, 0, static_cast<jsize>(triangles.size()),
+                                   triangles.data());
+        if (!comb.empty())
+            env->SetDoubleArrayRegion(teeth, 0, static_cast<jsize>(comb.size()), comb.data());
+        const auto type = env->FindClass("dev/voxelbrew/engine/geometry/SurfaceAnalysis");
+        const auto ctor = type ? env->GetMethodID(type, "<init>", "([D[I[D)V") : nullptr;
+        return ctor ? env->NewObject(type, ctor, points, faces, teeth) : nullptr;
+    });
+}
+
 JNIEXPORT jstring JNICALL Java_dev_voxelbrew_engine_geometry_NativeKernel_version(JNIEnv* env,
                                                                                   jclass) {
     return env->NewStringUTF(OCC_VERSION_COMPLETE);
@@ -698,7 +1409,7 @@ JNIEXPORT jlong JNICALL Java_dev_voxelbrew_engine_geometry_NativeKernel_loft(
             auto m = static_cast<jdoubleArray>(env->GetObjectArrayElement(placements, i));
             if (env->ExceptionCheck())
                 throw std::runtime_error("could not read loft sketch section");
-            auto face = profileFace(env, t, l, s, p, 0);
+            auto face = profileFace(curveWires(env, t, l, s, p, 0), 0);
             BRepBuilderAPI_Transform placement(face, rigidTransform(env, m), true);
             if (!placement.IsDone())
                 throw std::runtime_error("could not place loft sketch section");

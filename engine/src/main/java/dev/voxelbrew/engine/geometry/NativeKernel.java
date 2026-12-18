@@ -95,6 +95,36 @@ final class NativeKernel {
 
     static native long intersect(long body, long[] tools);
 
+    static native long sweepSketchShape(
+            int[] types,
+            int[] groups,
+            int[] sizes,
+            double[] parameters,
+            double z,
+            double[] placement,
+            boolean section,
+            boolean reverse,
+            double fraction);
+
+    static native long sweepBodyShape(long body, int face, int edge, boolean chain, boolean reverse, double fraction);
+
+    static native long sweep(
+            long section,
+            long path,
+            long guide,
+            int scale,
+            boolean parallel,
+            double[] axis,
+            double taper,
+            double twist,
+            boolean perpendicularRail);
+
+    static native long trimSweepPath(long path, long rail, double distance);
+
+    static native double[] sweepPathTrace(long path);
+
+    static native SurfaceAnalysis surfaceAnalysis(long body, boolean comb);
+
     static native long join(long body, long[] tools);
 
     static native long[] split(long body, double nx, double ny, double nz, double offset);

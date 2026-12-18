@@ -399,6 +399,70 @@ message PrintSetup {
   // False preserves legacy behavior. Definitions are retained while disabled.
   bool supports_disabled = 20;
 }
+// Payload of the built-in sweep in the versioned CustomFeature envelope.
+message Sweep {
+  enum Operation {
+    NEW_BODY = 0;
+    JOIN = 1;
+    CUT = 2;
+    INTERSECT = 3;
+    NEW_COMPONENT = 4;
+  }
+  enum Orientation {
+    PERPENDICULAR = 0;
+    PARALLEL = 1;
+    ALIGNED = 2;
+  }
+  enum RailScaling {
+    NONE = 0;
+    SCALE = 1;
+    STRETCH = 2;
+  }
+  enum RailExtent {
+    FULL = 0;
+    RAIL_PERPENDICULAR = 1;
+  }
+  message Topology {
+    BodyRef body = 1;
+    int32 index = 2;
+  }
+  message SketchCurve {
+    string sketch_id = 1;
+    string entity_id = 2;
+  }
+  message Path {
+    oneof source {
+      SketchCurve curve = 1;
+      Topology edge = 2;
+    }
+  }
+  oneof section {
+    ProfileRef profile = 1;
+    Topology face = 2;
+    BodyRef solid = 3;
+  }
+  Path path = 4;
+  double distance = 5;
+  bool reversed = 6;
+  bool tangent_chain = 7;
+  Orientation orientation = 8;
+  Operation operation = 9;
+  repeated BodyRef targets = 10;
+  oneof guide {
+    Path rail = 11;
+    Topology surface = 12;
+  }
+  double rail_distance = 13;
+  RailScaling rail_scaling = 14;
+  double taper = 15;
+  double twist = 16;
+  RailExtent rail_extent = 17;
+  oneof axis {
+    uint32 origin_axis = 18;
+    string datum_axis = 19;
+  }
+}
+
 message CustomFeature {
   string provider_id = 1;
   string type = 2;

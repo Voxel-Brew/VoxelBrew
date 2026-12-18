@@ -49,7 +49,7 @@ class KeyboardShortcutsTest {
                     .as(id)
                     .isTrue();
         }
-        for (var id : List.of("extrude", "loft", "cut", "split-body")) {
+        for (var id : List.of("extrude", "sweep", "loft", "cut", "split-body")) {
             assertThat(KeyboardShortcuts.menuAccelerator(id).orElseThrow()).isEqualTo(KeyboardShortcuts.primary(id));
         }
     }
@@ -80,6 +80,8 @@ class KeyboardShortcutsTest {
         assertThat(match(KeyCode.T, false, false, true)).isNull();
         assertThat(match(KeyCode.C, false, false, false)).isEqualTo("construction-menu");
         assertThat(match(KeyCode.O, false, false, false)).isEqualTo("operations-menu");
+        assertThat(match(KeyCode.P, false, false, false)).isEqualTo("sweep");
+        assertThat(match(KeyCode.P, false, true, false)).isNull();
         assertThat(match(KeyCode.O, false, true, false)).isNull();
         assertThat(match(KeyCode.C, false, true, false)).isNull();
         assertThat(match(KeyCode.C, false, true, true)).isNull();

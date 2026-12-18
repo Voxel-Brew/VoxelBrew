@@ -354,6 +354,70 @@ class WorkflowTest {
     }
 
     @Test
+    void revolvesAProfileAndReplacesTheOperationAcrossProcesses() throws Exception {
+        String file = directory.resolve("revolution profile.vxb").toString();
+        run(0, "document", "new", file);
+        run(0, "designer", "sketch", "rectangle", file, "--id", "section", "--x", "2", "--width", "2", "--height", "3");
+        run(
+                0,
+                "designer",
+                "solid",
+                "revolve",
+                file,
+                "--id",
+                "revolution",
+                "--sketch",
+                "section",
+                "--axis",
+                "Y",
+                "--extent",
+                "one-side",
+                "--angle",
+                "=45+45");
+        assertVolume(9 * Math.PI, run(0, "designer", "inspect", file));
+        var document = DocumentReader.load(Path.of(file));
+        assertThat(document.parameters()
+                        .binding(new dev.voxelbrew.api.model.parameters.ParameterSet.Target("revolution", "angle")))
+                .isEqualTo("=45+45");
+        var original = Files.readAllBytes(Path.of(file));
+        run(
+                1,
+                "designer",
+                "solid",
+                "revolve",
+                file,
+                "--id",
+                "revolution",
+                "--replace",
+                "--sketch",
+                "section",
+                "--axis",
+                "Y",
+                "--extent",
+                "one-side",
+                "--angle",
+                "0");
+        assertThat(Files.readAllBytes(Path.of(file))).containsExactly(original);
+        run(
+                0,
+                "--document",
+                file,
+                "designer",
+                "solid",
+                "revolve",
+                "--id",
+                "revolution",
+                "--replace",
+                "--sketch",
+                "section",
+                "--axis",
+                "Y");
+        assertVolume(36 * Math.PI, run(0, "designer", "inspect", file));
+        assertThat(run(0, "designer", "history", "list", file)).contains("BodyRevolution", "extent=FULL");
+        assertThat(DocumentReader.load(Path.of(file)).parameters().bindings()).isEmpty();
+    }
+
+    @Test
     void namedParametersAndVariantsPersistAcrossProcessesAndExport() throws Exception {
         String file = directory.resolve("parameter configurations.vxb").toString();
         run(0, "document", "new", file);

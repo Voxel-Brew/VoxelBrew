@@ -5400,6 +5400,259 @@ class WorkbenchUiTest {
     }
 
     @Test
+    void revolvesASketchFromTheSolidMenuAndEditsTheAngleInHistory() throws Exception {
+        var sketch =
+                new Feature.Sketch("profile", "section", Feature.Plane.origin("XY"), new Feature.Rectangle(2, 0, 2, 3));
+        var input = directory.resolve("revolution.vxb");
+        DocumentWriter.save(new CadDocument("revolution", List.of(sketch), 1), input, false);
+        open(input);
+        click("history-0");
+        click("operations-menu");
+        fx(() -> {
+            assertThat(revolveMenuItem().isDisable()).isFalse();
+            var hint = (javafx.scene.text.Text) node("#revolve").lookup(".shortcut-key");
+            assertThat(hint).isNotNull();
+            assertThat(hint.getText()).isEqualTo("R");
+            assertThat(hint.isUnderline()).isTrue();
+            return null;
+        });
+        key(KeyCode.ESCAPE);
+        key(KeyCode.R);
+        ready();
+        assertThat(awaitRevolutionPreview()).hasSize(1);
+        assertThat(document().features()).containsExactly(sketch);
+        fx(() -> {
+            assertThat(((ComboBox<?>) node("#revolve-axis")).getItems())
+                    .noneMatch(item -> item instanceof BodyRevolution.AxisReference ref
+                            && ref.input().index() == 2);
+            ((ComboBox<?>) node("#revolve-extent")).getSelectionModel().select(1);
+            return null;
+        });
+        text("revolve-angle", "90");
+        var partial = awaitRevolutionPreview().getFirst();
+        assertThat(fx(() -> partial.getBoundsInLocal().getWidth())).isCloseTo(4, within(1e-4));
+        assertThat(document().features()).containsExactly(sketch);
+        fx(() -> {
+            Screenshot.save(stage.getScene(), Path.of(System.getProperty("voxelbrew.ui.artifacts"), "revolve.png"));
+            return null;
+        });
+        click("revolve-apply");
+        ready();
+        assertThat(fx(() -> revolutionPreview().getChildren().isEmpty())).isTrue();
+        var created = document().features().getLast();
+        assertThat(BodyRevolution.from(created).angle()).isEqualTo(90);
+        assertThat(volume()).isCloseTo(9 * Math.PI, within(1e-6));
+
+        click("history-1");
+        click("edit-revolution");
+        awaitRevolutionEditor();
+        text("revolve-angle", "180");
+        var editedPreview = awaitRevolutionPreview().getFirst();
+        assertThat(fx(() -> editedPreview.getBoundsInLocal().getWidth())).isCloseTo(8, within(1e-4));
+        assertThat(document().features().getLast()).isEqualTo(created);
+        click("cancel-tool");
+        assertThat(fx(() -> revolutionPreview().getChildren().isEmpty())).isTrue();
+        assertThat(document().features().getLast()).isEqualTo(created);
+        click("edit-revolution");
+        awaitRevolutionEditor();
+        text("revolve-angle", "180");
+        awaitRevolutionPreview();
+        click("revolve-apply");
+        ready();
+        var edited = document().features().getLast();
+        assertThat(edited.id()).isEqualTo(created.id());
+        assertThat(BodyRevolution.from(edited).angle()).isEqualTo(180);
+        assertThat(volume()).isCloseTo(18 * Math.PI, within(1e-6));
+    }
+
+    @Test
+    void revolveRejectsAZeroVolumeAxisPickedFromAnotherSketch() throws Exception {
+        var profile =
+                new Feature.Sketch("profile", "section", Feature.Plane.origin("XY"), new Feature.Rectangle(2, 0, 2, 3));
+        var line = new SketchGeometry.Entity("line", SketchGeometry.Kind.LINE, List.of(1d, 0d, 1d, 6d), true);
+        var axis = new Feature.Sketch(
+                "axis",
+                "axis",
+                Feature.Plane.origin("XZ"),
+                new Feature.Constrained(new SketchGeometry(List.of(line), List.of(), List.of())));
+        var file = directory.resolve("zero-volume-axis.vxb");
+        DocumentWriter.save(new CadDocument("zero-volume", List.of(profile, axis), 2), file, false);
+        fx(() -> workbench.controller().openOriginal(file)).get(20, TimeUnit.SECONDS);
+        ready();
+        fx(() -> {
+            ((Button) workbench.lookup("#history-0")).fire();
+            assertThat(revolveMenuItem().isDisable()).isFalse();
+            revolveMenuItem().fire();
+            return null;
+        });
+        awaitRevolutionPreview();
+        var invalid = new BodyRevolution.SketchLine("axis", "line");
+        fx(() -> {
+            var choices = (ComboBox<?>) workbench.lookup("#revolve-axis");
+            int index = choices.getItems().indexOf(invalid);
+            assertThat(index).isNotNegative();
+            choices.getSelectionModel().select(index);
+            assertThat(workbench.lookup("#revolve-apply").isDisabled()).isTrue();
+            return null;
+        });
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+        while (System.nanoTime() < deadline
+                && fx(() -> workbench.lookup("#revolve-preview-error") == null
+                        || !workbench.lookup("#revolve-preview-error").isVisible())) {
+            Thread.sleep(25);
+        }
+        fx(() -> {
+            var choices = (ComboBox<?>) workbench.lookup("#revolve-axis");
+            assertThat(choices.getValue()).isNull();
+            assertThat(choices.getItems().stream().anyMatch(invalid::equals)).isFalse();
+            assertThat(((Label) workbench.lookup("#revolve-preview-error")).getText())
+                    .contains("zero volume");
+            assertThat(workbench.lookup("#revolve-apply").isDisabled()).isTrue();
+            Screenshot.save(
+                    stage.getScene(), Path.of(System.getProperty("voxelbrew.ui.artifacts"), "revolve-zero-volume.png"));
+            return null;
+        });
+        assertThat(document().features()).containsExactly(profile, axis);
+    }
+
+    @Test
+    void editsRevolutionUsingBodiesAndEdgesFromBeforeLaterModifiers() throws Exception {
+        var plane = Feature.Plane.origin("XY");
+        var block = new Feature.BodyRef("block", "body");
+        var section = new Feature.ProfileRef("section", "profile");
+        var y = new BodyRevolution.AxisReference(new dev.voxelbrew.api.model.ConstructionFeature.Input(
+                dev.voxelbrew.api.model.ConstructionFeature.Selection.ORIGIN_AXIS,
+                "",
+                "",
+                1,
+                new dev.voxelbrew.api.model.construction.ConstructionGeometry.Vector(0, 0, 0)));
+        var revolution = new BodyRevolution(
+                new BodyRevolution.SketchProfile(section),
+                y,
+                false,
+                BodyRevolution.Extent.FULL,
+                0,
+                0,
+                BodyRevolution.Operation.NEW_BODY,
+                List.of());
+        var document = new CadDocument(
+                "historical-revolution",
+                List.of(
+                        new Feature.Sketch("base", "profile", plane, new Feature.Rectangle(-5, -2, 10, 10)),
+                        new Feature.Extrude("block", new Feature.ProfileRef("base", "profile"), 6),
+                        new Feature.Sketch("section", "profile", plane, new Feature.Rectangle(0, 0, 2, 3)),
+                        revolution.feature("revolution"),
+                        new Feature.EdgeFinish("round", block, Feature.EdgeFinish.Kind.FILLET, .25, List.of(1))),
+                5);
+        var file = directory.resolve("historical-revolution.vxb");
+        DocumentWriter.save(document, file, false);
+        open(file);
+        var historical = fx(() -> {
+                    assertThat(workbench.controller().build().bodies())
+                            .extracting(DocumentController.Body::output)
+                            .contains(new Feature.BodyRef("round", "body"))
+                            .doesNotContain(block);
+                    return workbench.controller().buildBefore(document, "revolution");
+                })
+                .get(20, TimeUnit.SECONDS);
+        click("history-3");
+        click("edit-revolution");
+        awaitRevolutionEditor();
+        fx(() -> {
+            var axis = (ComboBox<?>) node("#revolve-axis");
+            var edge = axis.getItems().stream()
+                    .filter(item -> item instanceof BodyRevolution.AxisReference ref
+                            && ref.input().selection() == dev.voxelbrew.api.model.ConstructionFeature.Selection.EDGE
+                            && ref.input().source().equals("block")
+                            && ref.input().index() == 0)
+                    .findFirst()
+                    .orElseThrow();
+            var body = historical.bodies().getFirst();
+            pickFirstRevolutionEdge(body);
+            assertThat(axis.getValue()).isEqualTo(edge);
+            axis.getSelectionModel().select(axis.getItems().indexOf(y));
+            ((ComboBox<?>) node("#revolve-operation"))
+                    .getSelectionModel()
+                    .select(BodyRevolution.Operation.CUT.ordinal());
+            assertThat(((ComboBox<?>) node("#revolve-target")).getValue()).isEqualTo(block);
+            return null;
+        });
+        var cutPreview = awaitRevolutionPreview();
+        assertThat(cutPreview).extracting(Node::getId).containsExactly("revolution-preview-block.body");
+        assertThat(BodyRevolution.from(document().features().get(3)).operation())
+                .isEqualTo(BodyRevolution.Operation.NEW_BODY);
+        click("revolve-apply");
+        ready();
+        var edited = BodyRevolution.from(document().features().get(3));
+        assertThat(edited.operation()).isEqualTo(BodyRevolution.Operation.CUT);
+        assertThat(edited.targets()).containsExactly(block);
+        assertThat(document().cursor()).isEqualTo(5);
+        fx(() -> {
+            workbench.controller().cursor(4);
+            return null;
+        });
+        ready();
+        assertThat(volume()).isCloseTo(600 - 6 * Math.PI, within(1e-6));
+    }
+
+    private void pickFirstRevolutionEdge(DocumentController.Body body) {
+        var view = findBodyView(workbench.viewport(), "body-" + body.id());
+        assertThat(view).isNotNull();
+        var mesh = body.mesh();
+        int triangle = java.util.stream.IntStream.range(0, mesh.triangleCount())
+                .filter(index -> body.edgesOnFace(mesh.faceIndex(index)).contains(1))
+                .findFirst()
+                .orElseThrow();
+        double[] samples = body.edgeSamples();
+        assertThat(samples[16]).isEqualTo(1);
+        var sample = workbench.viewport().modelToScreen(new Point3D(samples[17], samples[18], samples[19]));
+        var pick = new PickResult(view, Point3D.ZERO, 0, triangle, null);
+        view.fireEvent(new MouseEvent(
+                MouseEvent.MOUSE_CLICKED,
+                0,
+                0,
+                sample.getX(),
+                sample.getY(),
+                MouseButton.PRIMARY,
+                1,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                true,
+                pick));
+    }
+
+    private void awaitRevolutionEditor() throws Exception {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+        while (System.nanoTime() < deadline) {
+            if (fx(() -> workbench.lookup("#revolve-axis") != null)) return;
+            Thread.sleep(25);
+        }
+        fail("The revolution editor did not finish loading its historical inputs");
+    }
+
+    private Group revolutionPreview() {
+        return (Group)
+                ((SubScene) workbench.lookup("#viewport-scene")).getRoot().lookup("#revolution-preview");
+    }
+
+    private List<Node> awaitRevolutionPreview() throws Exception {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+        while (System.nanoTime() < deadline) {
+            var results = fx(() -> List.copyOf(revolutionPreview().getChildren()));
+            if (!results.isEmpty()) return results;
+            Thread.sleep(25);
+        }
+        throw new AssertionError("Missing revolution preview");
+    }
+
+    @Test
     void extrusionOffersPlanarBodyFacesAndPicksTheClickedFace() throws Exception {
         var plane = Feature.Plane.origin("XY");
         var base = new Feature.Sketch("base", "base-profile", plane, new Feature.Rectangle(0, 0, 25, 20));
@@ -12608,6 +12861,9 @@ class WorkbenchUiTest {
         click("operations-menu");
         fx(() -> {
             var menu = (MenuButton) node("#operations-menu");
+            assertThat(revolveMenuItem().isDisable())
+                    .as("Revolve requires a profile or planar face")
+                    .isTrue();
             for (var id : List.of("extrude", "split-body")) {
                 var item = menu.getItems().stream()
                         .filter(value -> id.equals(value.getId()))
@@ -12621,6 +12877,8 @@ class WorkbenchUiTest {
             return null;
         });
         key(KeyCode.ESCAPE);
+        key(KeyCode.R);
+        assertThat(fx(() -> workbench.lookup("#revolve-profile"))).isNull();
         click("menu-fit");
         key(KeyCode.E);
         assertThat(fx(() -> workbench.lookup("#extrude-distance")))
@@ -12638,11 +12896,11 @@ class WorkbenchUiTest {
         assertThat(fx(() -> workbench.lookup("#rectangle"))).isNull();
         assertThat(fx(() -> workbench.lookup("#circle"))).isNull();
         var empty = fx(() -> workbench.controller().snapshot());
-        key(KeyCode.R);
+        key(KeyCode.B);
         key(KeyCode.C);
         assertThat(fx(() -> workbench.controller().snapshot())).isEqualTo(empty);
         assertThat(fx(workbench::isDisabled))
-                .as("R/C cannot open a standalone design tool")
+                .as("B/C on an empty document keep the workbench enabled")
                 .isFalse();
         key(KeyCode.K);
         click("choose-plane-xy");
@@ -12860,6 +13118,14 @@ class WorkbenchUiTest {
                     .isTrue();
             return null;
         });
+    }
+
+    private MenuItem revolveMenuItem() {
+        return ((MenuButton) node("#operations-menu"))
+                .getItems().stream()
+                        .filter(item -> "revolve".equals(item.getId()))
+                        .findFirst()
+                        .orElseThrow();
     }
 
     private void saveShortcutLabels(String languageAndPalette) throws Exception {

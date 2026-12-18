@@ -1,10 +1,13 @@
 package dev.voxelbrew.gui;
 
 import javafx.geometry.Pos;
+import javafx.scene.Node;
 import javafx.scene.control.ButtonBase;
 import javafx.scene.control.ContentDisplay;
+import javafx.scene.control.Label;
 import javafx.scene.control.Labeled;
 import javafx.scene.control.MenuButton;
+import javafx.scene.control.MenuItem;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Region;
 import javafx.scene.text.Text;
@@ -16,6 +19,12 @@ final class ShortcutLabels {
     static void install(ButtonBase button) {
         if (button.getGraphic() != null && !(button instanceof MenuButton)) return;
         KeyboardShortcuts.letter(button.getId()).ifPresent(key -> install(button, key));
+    }
+
+    static void installMenuCaption(MenuItem item, Node row) {
+        if (item.getAccelerator() == null && row.lookup(".label") instanceof Label label) {
+            KeyboardShortcuts.letter(item.getId()).ifPresent(key -> install(label, key));
+        }
     }
 
     static void install(Labeled label, String key) {

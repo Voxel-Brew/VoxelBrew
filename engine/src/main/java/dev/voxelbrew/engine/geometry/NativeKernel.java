@@ -125,6 +125,11 @@ final class NativeKernel {
 
     static native SurfaceAnalysis surfaceAnalysis(long body, boolean comb);
 
+    static native long revolveProfile(
+            int[] types, int[] loops, int[] sizes, double[] parameters, double[] axis, double start, double sweep);
+
+    static native long revolveFace(long body, int index, double[] axis, double start, double sweep);
+
     static native long join(long body, long[] tools);
 
     static native long[] split(long body, double nx, double ny, double nz, double offset);

@@ -1,9 +1,11 @@
 package dev.voxelbrew.engine.model;
 
 import dev.voxelbrew.api.model.ConstructionFeature;
+import dev.voxelbrew.api.model.ConstructionFeature.Input;
 import dev.voxelbrew.api.model.Feature;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.stream.Stream;
 import lombok.experimental.UtilityClass;
 
 /** Direct inputs used by replay. An empty output name identifies a sketch or construction datum. */
@@ -12,14 +14,7 @@ class GeometryInputs {
     static List<Feature.BodyRef> of(Feature feature) {
         return switch (feature) {
             case ConstructionFeature c ->
-                c.inputs().stream()
-                        .flatMap(input -> switch (input.selection()) {
-                            case FACE, EDGE, VERTEX ->
-                                java.util.stream.Stream.of(new Feature.BodyRef(input.source(), input.output()));
-                            case DATUM -> java.util.stream.Stream.of(definition(input.source()));
-                            default -> java.util.stream.Stream.empty();
-                        })
-                        .toList();
+                c.inputs().stream().flatMap(GeometryInputs::constructionInput).toList();
             case Feature.Sketch s -> {
                 var plane = s.plane();
                 if (!plane.constructionSupport().isEmpty()) yield List.of(definition(plane.constructionSupport()));
@@ -44,6 +39,8 @@ class GeometryInputs {
             }
             case Feature.Custom custom
             when BodySweep.matches(custom) -> BodySweep.from(custom).inputs();
+            case Feature.Custom custom
+            when BodyRevolution.matches(custom) -> revolutionInputs(BodyRevolution.from(custom));
             case Feature.Custom custom
             when CutTargets.through(custom) ->
                 targets(
@@ -72,6 +69,29 @@ class GeometryInputs {
             case Feature.SplitBody split -> List.of(split.body());
             case Feature.EdgeFinish finish -> List.of(finish.body());
             case Feature.Shell shell -> List.of(shell.body());
+        };
+    }
+
+    private static List<Feature.BodyRef> revolutionInputs(BodyRevolution revolution) {
+        var source = switch (revolution.source()) {
+            case BodyRevolution.SketchProfile sketch ->
+                Stream.of(definition(sketch.profile().sketchId()));
+            case BodyRevolution.PlanarFace face -> constructionInput(face.input());
+        };
+        var axis = switch (revolution.axis()) {
+            case BodyRevolution.SketchLine line -> Stream.of(definition(line.sketchId()));
+            case BodyRevolution.AxisReference reference -> constructionInput(reference.input());
+        };
+        return Stream.concat(Stream.concat(source, axis), revolution.targets().stream())
+                .distinct()
+                .toList();
+    }
+
+    private static Stream<Feature.BodyRef> constructionInput(Input input) {
+        return switch (input.selection()) {
+            case FACE, EDGE, VERTEX -> Stream.of(new Feature.BodyRef(input.source(), input.output()));
+            case DATUM -> Stream.of(definition(input.source()));
+            default -> Stream.empty();
         };
     }
 

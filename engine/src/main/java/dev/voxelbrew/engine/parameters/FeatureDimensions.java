@@ -122,6 +122,18 @@ public final class FeatureDimensions {
                         new ParameterSet.Target(feature.id(), "rows"), ParameterUnit.NUMBER, p.secondCount()));
                 length.accept("spacing", p.secondStep());
             }
+        } else if (BodyRevolution.matches(feature)) {
+            var revolution = BodyRevolution.from(feature);
+            if (revolution.extent() != BodyRevolution.Extent.FULL) {
+                result.add(new Dimension(
+                        new ParameterSet.Target(feature.id(), "angle"), ParameterUnit.DEG, revolution.angle()));
+            }
+            if (revolution.extent() == BodyRevolution.Extent.TWO_SIDES) {
+                result.add(new Dimension(
+                        new ParameterSet.Target(feature.id(), "oppositeAngle"),
+                        ParameterUnit.DEG,
+                        revolution.oppositeAngle()));
+            }
         } else if (BodyExtrusion.matches(feature)) {
             var extrusion = BodyExtrusion.from(feature);
             if (extrusion.end() == null) {
@@ -187,6 +199,19 @@ public final class FeatureDimensions {
                             patternCount(changes.getOrDefault("rows", (double) p.secondCount())),
                             changes.getOrDefault("step", p.firstStep()),
                             changes.getOrDefault("spacing", p.secondStep()))
+                    .feature(feature.id());
+        }
+        if (BodyRevolution.matches(feature)) {
+            var r = BodyRevolution.from(feature);
+            return new BodyRevolution(
+                            r.source(),
+                            r.axis(),
+                            r.projectAxis(),
+                            r.extent(),
+                            changes.getOrDefault("angle", r.angle()),
+                            changes.getOrDefault("oppositeAngle", r.oppositeAngle()),
+                            r.operation(),
+                            r.targets())
                     .feature(feature.id());
         }
         if (feature instanceof ConstructionFeature c) {

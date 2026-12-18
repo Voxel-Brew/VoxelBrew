@@ -74,7 +74,9 @@ class KeyboardShortcutsTest {
     @Test
     void modelingKeysRequireExactModifiersAndDoNotHijackCopyOrAltGr() {
         assertThat(match(KeyCode.K, false, false, false)).isEqualTo("constrained-sketch");
-        assertThat(match(KeyCode.R, false, false, false)).isNull();
+        assertThat(match(KeyCode.R, false, false, false)).isEqualTo("revolve");
+        assertThat(match(KeyCode.R, false, true, false)).isNull();
+        assertThat(match(KeyCode.R, false, false, true)).isNull();
         assertThat(match(KeyCode.T, false, false, false)).isEqualTo("loft");
         assertThat(match(KeyCode.T, false, true, false)).isNull();
         assertThat(match(KeyCode.T, false, false, true)).isNull();

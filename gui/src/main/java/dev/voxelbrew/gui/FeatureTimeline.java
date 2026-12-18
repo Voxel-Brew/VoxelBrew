@@ -4,6 +4,7 @@ import dev.voxelbrew.api.i18n.TranslationService;
 import dev.voxelbrew.api.model.CadDocument;
 import dev.voxelbrew.api.model.Feature;
 import dev.voxelbrew.engine.model.BodyExtrusion;
+import dev.voxelbrew.engine.model.BodyRevolution;
 import dev.voxelbrew.engine.model.Evaluation;
 import java.util.List;
 import java.util.Objects;
@@ -82,11 +83,13 @@ final class FeatureTimeline extends HBox implements AutoCloseable {
         return feature instanceof Feature.Sketch
                 || BodyExtrusion.matches(feature)
                 || dev.voxelbrew.engine.model.BodySweep.matches(feature)
+                || BodyRevolution.matches(feature)
                 || dev.voxelbrew.engine.model.CutTargets.through(feature);
     }
 
     static Node featureIcon(Feature feature) {
         if (dev.voxelbrew.engine.model.BodySweep.matches(feature)) return OperationIcons.icon("sweep");
+        if (BodyRevolution.matches(feature)) return OperationIcons.icon("revolve");
         if (dev.voxelbrew.engine.model.BodyJoin.matches(feature)) return OperationIcons.icon("join");
         if (dev.voxelbrew.engine.model.BodyPattern.matches(feature)) {
             return OperationIcons.icon(dev.voxelbrew.engine.model.BodyPattern.from(feature)

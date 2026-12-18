@@ -46,6 +46,7 @@ public final class Viewport extends StackPane {
             outlines = new Group(),
             sketches = new Group(),
             aids = new Group(),
+            revolutionPreview = new Group(),
             world = new Group();
     private final Rotate tilt = new Rotate(ViewOrientation.HOME.tilt(), Rotate.X_AXIS);
     private final Rotate orbit = new Rotate(ViewOrientation.HOME.orbit(), Rotate.Y_AXIS);
@@ -124,6 +125,7 @@ public final class Viewport extends StackPane {
     private BiConsumer<String, Integer> selection = (id, face) -> {};
 
     private BiConsumer<String, Integer> edgeSelection = (id, edge) -> {};
+    private java.util.function.BiPredicate<String, String> sketchEntitySelection = (id, entity) -> false;
 
     private boolean edgePickEnabled;
 
@@ -370,6 +372,7 @@ public final class Viewport extends StackPane {
                         bodies,
                         analysisOverlay,
                         outlines,
+                        revolutionPreview,
                         profileHighlights,
                         sketches,
                         handle,
@@ -379,6 +382,8 @@ public final class Viewport extends StackPane {
                         construction,
                         constructionPreview);
         outlines.setMouseTransparent(true);
+        revolutionPreview.setMouseTransparent(true);
+        revolutionPreview.setId("revolution-preview");
         outlines.setDepthTest(DepthTest.ENABLE);
         faceHighlight.setMouseTransparent(true);
         faceHighlight.setDepthTest(DepthTest.DISABLE);
@@ -469,10 +474,10 @@ public final class Viewport extends StackPane {
             if (point != null) planeClick.accept(point);
             e.consume();
         } else if (pressedSketch != null) {
-            var pick = pressedSketch;
+            var picked = pressedSketch;
             pressedSketch = null;
-            if (sweepSketchPick == null || !sweepSketchPick.test(pick.featureId(), pick.entityId())) {
-                selection.accept(pick.featureId(), -1);
+            if (!pickSketchEntity(picked.featureId(), picked.entityId())) {
+                selection.accept(picked.featureId(), -1);
             }
             e.consume();
         }
@@ -530,7 +535,7 @@ public final class Viewport extends StackPane {
     private SketchPick nearbySketch(double x, double y) {
         if (sketches.isMouseTransparent() || !sketches.isVisible()) return null;
         double nearest = 4 * 4; // logical screen pixels, independent of zoom and CAD millimeters
-        SketchPick feature = null;
+        SketchPick picked = null;
         for (var candidate : sketchPicks) {
             if (!inFrontOfCamera(candidate.a()) || !inFrontOfCamera(candidate.b())) continue;
             var a = modelToScreen(candidate.a());
@@ -545,10 +550,10 @@ public final class Viewport extends StackPane {
             double squared = px * px + py * py;
             if (squared < nearest) {
                 nearest = squared;
-                feature = candidate;
+                picked = candidate;
             }
         }
-        return feature;
+        return picked;
     }
 
     private boolean inFrontOfCamera(Point3D model) {
@@ -566,6 +571,10 @@ public final class Viewport extends StackPane {
 
     void pickSweepSketch(java.util.function.BiPredicate<String, String> picker) {
         sweepSketchPick = picker;
+    }
+
+    void onSketchEntitySelection(java.util.function.BiPredicate<String, String> listener) {
+        sketchEntitySelection = listener;
     }
 
     public void pickEdges(boolean enabled) {
@@ -616,6 +625,22 @@ public final class Viewport extends StackPane {
 
     public void previewConstruction(dev.voxelbrew.api.model.construction.ConstructionGeometry.Datum value) {
         constructionPreview.preview(value);
+    }
+
+    void showRevolutionPreview(Map<String, MeshData> results) {
+        var visible = results.entrySet().stream()
+                .filter(entry -> !hiddenBodies.contains(entry.getKey()))
+                .map(entry -> {
+                    var view = meshView(entry.getValue());
+                    view.setId("revolution-preview-" + entry.getKey());
+                    view.setMaterial(new PhongMaterial(Color.web("#efb865")));
+                    return view;
+                })
+                .toList();
+        revolutionPreview.getChildren().setAll(visible);
+        // Keep the source topology pickable while showing the result in its place.
+        bodyViews.forEach((id, view) -> view.setOpacity(results.containsKey(id) ? 0 : 1));
+        edgeViews.forEach((id, view) -> view.setOpacity(results.containsKey(id) ? 0 : 1));
     }
 
     void showConstructionTargets(IntPredicate planes, IntPredicate axis, IntConsumer pickPlane, IntConsumer pickAxis) {
@@ -1093,26 +1118,26 @@ public final class Viewport extends StackPane {
                 var view = meshView(SketchStrokes.mesh(segments, sketch.plane().offsetZ() + .04, chosen ? .14 : .075));
                 view.getStyleClass().add("sketch-curves");
                 view.setMaterial(new PhongMaterial(Color.web(chosen ? "#dc8d18" : stroke)));
-                view.setOnMouseClicked(event -> pickSweepCurve(event, sketch.id(), entity.id()));
+                view.setUserData(entity.id());
                 group.getChildren().add(view);
             }
         }
-        group.setOnMouseClicked(e -> {
-            if (e.getButton() == MouseButton.PRIMARY && e.isStillSincePress()) {
-                selection.accept(sketch.id(), -1);
-                e.consume();
-            }
-        });
+        group.setOnMouseClicked(e -> selectSketchGeometry(e, sketch.id()));
         return new SketchOverlay(group, List.copyOf(picks));
     }
 
-    private void pickSweepCurve(MouseEvent event, String sketch, String entity) {
-        if (sweepSketchPick != null
-                && event.getButton() == MouseButton.PRIMARY
-                && event.isStillSincePress()
-                && sweepSketchPick.test(sketch, entity)) {
-            event.consume();
+    private void selectSketchGeometry(MouseEvent event, String sketchId) {
+        if (event.getButton() != MouseButton.PRIMARY || !event.isStillSincePress()) return;
+        var target = event.getPickResult().getIntersectedNode();
+        if (target == null || !(target.getUserData() instanceof String entity) || !pickSketchEntity(sketchId, entity)) {
+            selection.accept(sketchId, -1);
         }
+        event.consume();
+    }
+
+    private boolean pickSketchEntity(String sketch, String entity) {
+        return (sweepSketchPick != null && sweepSketchPick.test(sketch, entity))
+                || sketchEntitySelection.test(sketch, entity);
     }
 
     private Path profileOutline(Path path, Feature.Plane plane, String stroke) {

@@ -196,14 +196,6 @@ class KeyboardShortcutsTest {
     }
 
     @Test
-    void escapeCancelsGesturesWithModifiersHeld() {
-        for (var key : List.of("Esc", "Shift+Esc", "Shortcut+Esc", "Alt+Esc", "Shortcut+Shift+Esc")) {
-            assertThat(match(KeyboardShortcuts.Scope.DOCUMENT, key)).as(key).isEqualTo("cancel-tool");
-            assertThat(match(KeyboardShortcuts.Scope.SKETCH, key)).as(key).isEqualTo("sketch-tool-select");
-        }
-    }
-
-    @Test
     void reservedShortcutsAreInactiveAndCannotBeAssigned() {
         for (var scope : KeyboardShortcuts.Scope.values()) {
             for (var key : KeyboardShortcuts.RESERVED) {

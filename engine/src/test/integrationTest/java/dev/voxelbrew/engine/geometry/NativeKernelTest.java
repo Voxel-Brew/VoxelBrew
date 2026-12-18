@@ -2,6 +2,7 @@ package dev.voxelbrew.engine.geometry;
 
 import static org.assertj.core.api.Assertions.*;
 
+import dev.voxelbrew.api.model.Transform;
 import dev.voxelbrew.api.model.geometry.Bounds;
 import dev.voxelbrew.api.model.geometry.PlanarProfile;
 import dev.voxelbrew.api.model.mesh.MeshOptions;
@@ -25,6 +26,53 @@ class NativeKernelTest {
                 .containsExactly(new double[] {
                     expected.minX(), expected.minY(), expected.minZ(), expected.maxX(), expected.maxY(), expected.maxZ()
                 });
+    }
+
+    private static List<PlanarProfile.Segment> circleLoop(double x, double y, double radius, boolean reversed) {
+        return List.of(new PlanarProfile.Segment(PlanarProfile.Kind.CIRCLE, List.of(x, y, radius), reversed));
+    }
+
+    @Test
+    void loftMatchesReorderedHolesAndRejectsAmbiguousPairings() {
+        var outer = circleLoop(0, 0, 10, false);
+        var left = circleLoop(-4, 0, 1, true);
+        var right = circleLoop(4, 0, 1, true);
+        var from = new Solid.LoftSection.Sketch(new PlanarProfile(List.of(outer, left, right)), Transform.IDENTITY);
+        var end = Transform.translation(0, 0, 20);
+        var to = new Solid.LoftSection.Sketch(new PlanarProfile(List.of(outer, right, left)), end);
+        try (Solid loft = Solid.loft(List.of(from, to), false)) {
+            assertThat(loft.volume()).isCloseTo(1960 * Math.PI, within(VOLUME_TOLERANCE_MM3));
+            assertThat(loft.contains(0, 0, 10)).isTrue();
+            assertThat(loft.contains(-4, 0, 10)).isFalse();
+            assertThat(loft.contains(4, 0, 10)).isFalse();
+        }
+        var ambiguous = new Solid.LoftSection.Sketch(
+                new PlanarProfile(List.of(outer, circleLoop(0, -4, 1, true), circleLoop(0, 4, 1, true))), end);
+        assertThatThrownBy(() -> Solid.loft(List.of(from, ambiguous), false))
+                .isInstanceOf(GeometryException.class)
+                .hasMessageContaining("ambiguous loft hole correspondence");
+    }
+
+    @Test
+    void loftPreservesHolesAndRejectsMismatchedSectionTopology() {
+        var exterior = List.of(new PlanarProfile.Segment(PlanarProfile.Kind.CIRCLE, List.of(0.0, 0.0, 10.0), false));
+        var interior = List.of(new PlanarProfile.Segment(PlanarProfile.Kind.CIRCLE, List.of(0.0, 0.0, 4.0), true));
+        var profile = new PlanarProfile(List.of(exterior, interior));
+        var from = new Solid.LoftSection.Sketch(profile, dev.voxelbrew.api.model.Transform.IDENTITY);
+        var to = new Solid.LoftSection.Sketch(profile, dev.voxelbrew.api.model.Transform.translation(0, 0, 20));
+        int before = NativeKernel.liveHandles();
+        try (Solid loft = Solid.loft(List.of(from, to), false)) {
+            assertThat(loft.volume())
+                    .isCloseTo(1680 * Math.PI, org.assertj.core.data.Offset.offset(VOLUME_TOLERANCE_MM3));
+            assertThat(loft.contains(0, 0, 10)).isFalse();
+            assertThat(loft.contains(7, 0, 10)).isTrue();
+        }
+        var withoutHole = new Solid.LoftSection.Sketch(
+                new PlanarProfile(List.of(exterior)), dev.voxelbrew.api.model.Transform.translation(0, 0, 20));
+        assertThatThrownBy(() -> Solid.loft(List.of(from, withoutHole), true))
+                .isInstanceOf(GeometryException.class)
+                .hasMessageContaining("same number of holes");
+        assertThat(NativeKernel.liveHandles()).isEqualTo(before);
     }
 
     @Test

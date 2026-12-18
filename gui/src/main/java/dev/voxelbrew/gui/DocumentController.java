@@ -12,6 +12,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.IntFunction;
+import java.util.function.UnaryOperator;
 import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.NonNull;
@@ -23,6 +24,8 @@ import lombok.experimental.Accessors;
 @lombok.extern.slf4j.Slf4j
 @RequiredArgsConstructor(access = AccessLevel.PACKAGE)
 public final class DocumentController implements AutoCloseable {
+    static final String MODEL_TREE_SETTINGS = "designer.modelTree.";
+
     @NonNull
     private final Consumer<Runnable> dispatch;
 
@@ -59,6 +62,10 @@ public final class DocumentController implements AutoCloseable {
     private ModelSession session = new ModelSession(newDesktopDocument());
 
     private CadDocument saved = session.document();
+
+    @Getter
+    @Accessors(fluent = true)
+    private Map<String, String> savedWorkspace = saved.printSetup().workspaceSettings();
 
     private volatile boolean unsavedImport;
 
@@ -114,6 +121,8 @@ public final class DocumentController implements AutoCloseable {
 
     private java.util.function.Supplier<java.util.Map<String, String>> printWorkspace =
             () -> session.document().printSetup().workspaceSettings();
+
+    private UnaryOperator<Map<String, String>> modelTreeWorkspace = UnaryOperator.identity();
 
     @RequiredArgsConstructor
     static final class DisplayEvaluator implements Function<CadDocument, Build> {
@@ -393,6 +402,21 @@ public final class DocumentController implements AutoCloseable {
                 new BodyLabels(bodies, evaluation.patternCopies()));
     }
 
+    private static CadDocument withWorkspace(CadDocument document, Map<String, String> settings) {
+        if (settings.equals(document.printSetup().workspaceSettings())) return document;
+        return new CadDocument(
+                document.id(),
+                document.features(),
+                document.cursor(),
+                document.printSetup().withWorkspaceSettings(settings),
+                document.parameters(),
+                document.bodyStyles(),
+                document.bodyNames(),
+                document.featureNames(),
+                document.gcode(),
+                document.printArtifacts());
+    }
+
     public DocumentController(Consumer<Runnable> dispatch) {
         this(dispatch, dev.voxelbrew.engine.feature.FeatureRegistry.defaultDirectory());
     }
@@ -436,7 +460,7 @@ public final class DocumentController implements AutoCloseable {
     }
 
     Map<String, String> backupWorkspace() {
-        return Map.copyOf(printWorkspace.get());
+        return Map.copyOf(workspaceSettings());
     }
 
     CompletableFuture<Void> backup(Path destination, CadDocument document, Map<String, String> workspace) {
@@ -512,6 +536,19 @@ public final class DocumentController implements AutoCloseable {
         printWorkspace = capture;
     }
 
+    void modelTreeWorkspace(UnaryOperator<Map<String, String>> capture) {
+        modelTreeWorkspace = capture;
+    }
+
+    private CadDocument withModelTreeWorkspace(CadDocument document) {
+        return withWorkspace(
+                document, modelTreeWorkspace.apply(document.printSetup().workspaceSettings()));
+    }
+
+    private Map<String, String> workspaceSettings() {
+        return modelTreeWorkspace.apply(printWorkspace.get());
+    }
+
     private void capturePrintWorkspace() {
         var setup = session.document().printSetup();
         var settings = printWorkspace.get();
@@ -525,13 +562,11 @@ public final class DocumentController implements AutoCloseable {
     }
 
     public boolean dirty() {
-        return dirty(session.document(), printWorkspace.get());
+        return dirty(session.document(), workspaceSettings());
     }
 
     boolean dirty(CadDocument document, Map<String, String> workspace) {
-        return unsavedImport
-                || !document.equals(saved)
-                || !workspace.equals(document.printSetup().workspaceSettings());
+        return unsavedImport || !document.equals(saved) || !workspace.equals(savedWorkspace);
     }
 
     public boolean hasPreview() {
@@ -577,8 +612,12 @@ public final class DocumentController implements AutoCloseable {
     private void replace(CadDocument document, Path source, boolean recovered, Runnable installed) {
         if (ioBusy) throw new IllegalStateException("Wait for the current file operation");
         onDocumentEnd.run();
-        session = new ModelSession(document);
-        saved = document;
+        savedWorkspace = document.printSetup().workspaceSettings();
+        var modelWorkspace = new HashMap<>(savedWorkspace);
+        modelWorkspace.keySet().removeIf(key -> key.startsWith(MODEL_TREE_SETTINGS));
+        // Designer settings belong to the file, outside the model's undo history.
+        saved = withWorkspace(document, modelWorkspace);
+        session = new ModelSession(saved);
         unsavedImport = recovered;
         lastSaveSucceeded = false;
         path = source;
@@ -586,7 +625,7 @@ public final class DocumentController implements AutoCloseable {
         documentGeneration.incrementAndGet();
         installed.run();
         build = new Build(List.of(), List.of(), true);
-        schedule(document, false);
+        schedule(saved, false);
     }
 
     public void add(Feature feature) {
@@ -828,6 +867,16 @@ public final class DocumentController implements AutoCloseable {
         previewExtrusion(sketch, profileId, value, operation, target, additionalTargets, start, end, expressions);
     }
 
+    void previewFeature(Feature feature, boolean replace) {
+        if (feature.equals(preview)) return;
+        var temporary = new ModelSession(session.document());
+        if (replace) temporary.replace(feature);
+        else temporary.add(feature);
+        preview = feature;
+        previewExpressions = Map.of();
+        schedule(temporary.document(), true);
+    }
+
     public void commitPreview() {
         if (preview == null) return;
         var feature = preview;
@@ -895,13 +944,14 @@ public final class DocumentController implements AutoCloseable {
         lastSaveSucceeded = false;
         capturePrintWorkspace();
         var captured = session.document();
+        var published = withModelTreeWorkspace(captured);
         long generation = documentGeneration.get();
         ioBusy = true;
         onChanged.run();
         var result = new CompletableFuture<Void>();
         io.execute(() -> {
             try {
-                documentWriter.save(captured, destination, overwrite);
+                documentWriter.save(published, destination, overwrite);
                 dispatch.accept(() -> {
                     if (closed) {
                         result.cancel(false);
@@ -910,6 +960,7 @@ public final class DocumentController implements AutoCloseable {
                     ioBusy = false;
                     if (documentGeneration.get() == generation) {
                         saved = captured;
+                        savedWorkspace = published.printSetup().workspaceSettings();
                         unsavedImport = false;
                         path = destination.toAbsolutePath();
                         lastSaveSucceeded = true;
@@ -938,14 +989,16 @@ public final class DocumentController implements AutoCloseable {
                             document, destination.path().toAbsolutePath().normalize(), destination.overwrite());
                     return selected;
                 };
-        return exportDocument(exporter, "vxb", true, parent, captureExportDocument(true));
+        var captured = captureExportDocument(true);
+        return exportDocument(exporter, "vxb", true, parent, captured, withModelTreeWorkspace(captured));
     }
 
     public CompletableFuture<Void> exportDocument(
             dev.voxelbrew.api.exporter.ExporterProvider<?> provider, dev.voxelbrew.api.exporter.ExportWindow parent) {
         String id = provider.descriptor().id();
         var exporter = provider.create();
-        var captured = captureExportDocument(id.equals("vxb"));
+        boolean savesDocument = id.equals("vxb");
+        var captured = captureExportDocument(savesDocument);
         if (id.equals("3mf") && captured.printSetup().instances().isEmpty()) {
             return CompletableFuture.failedFuture(
                     new java.io.IOException("No objects on the active plate; place a model in the Slicer first"));
@@ -954,7 +1007,8 @@ public final class DocumentController implements AutoCloseable {
             return CompletableFuture.failedFuture(
                     new java.io.IOException("No G-code for the active plate; slice it first"));
         }
-        return exportDocument(exporter, id, id.equals("vxb"), parent, captured);
+        var published = savesDocument ? withModelTreeWorkspace(captured) : captured;
+        return exportDocument(exporter, id, savesDocument, parent, captured, published);
     }
 
     private CadDocument captureExportDocument(boolean savesDocument) {
@@ -969,7 +1023,8 @@ public final class DocumentController implements AutoCloseable {
             String exporterId,
             boolean savesDocument,
             dev.voxelbrew.api.exporter.ExportWindow parent,
-            CadDocument captured) {
+            CadDocument captured,
+            CadDocument published) {
         long generation = documentGeneration.get();
         ioBusy = true;
         onChanged.run();
@@ -1012,7 +1067,7 @@ public final class DocumentController implements AutoCloseable {
             CompletableFuture.supplyAsync(
                             () -> {
                                 try {
-                                    return exporter.export(captured, trackingWindow);
+                                    return exporter.export(published, trackingWindow);
                                 } catch (Exception failure) {
                                     throw new CompletionException(failure);
                                 }
@@ -1050,6 +1105,7 @@ public final class DocumentController implements AutoCloseable {
                             Path savedPath = selectedPath.get();
                             if (savesDocument && savedPath != null && documentGeneration.get() == generation) {
                                 saved = captured;
+                                savedWorkspace = published.printSetup().workspaceSettings();
                                 unsavedImport = false;
                                 path = savedPath;
                                 lastSaveSucceeded = true;

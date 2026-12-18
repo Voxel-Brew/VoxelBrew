@@ -77,6 +77,82 @@ class WorkspaceIntegrationTest {
     }
 
     @Test
+    void loftCreatesFromAFaceAndReplacesInPlaceWithoutWritingOnFailure() throws Exception {
+        var path = part("loft example");
+        var file = path.toString();
+        var session = new ModelSession(DocumentReader.load(path));
+        session.add(new Feature.Sketch(
+                "top", "top.profile", new Feature.Plane("top.plane", 18), new Feature.Rectangle(10, 10, 40, 20)));
+        DocumentWriter.save(session.document(), path, true);
+        int face;
+        try (var evaluation = session.evaluate()) {
+            face = evaluation.bodies().getFirst().solid().planarFaces().stream()
+                    .filter(candidate -> candidate.nz() > 0.99)
+                    .findFirst()
+                    .orElseThrow()
+                    .faceIndex();
+        }
+        String selection = "face:solid:body:" + face;
+        byte[] before = Files.readAllBytes(path);
+        assertThat(run("designer", "solid", "loft", file, "--section", selection, "--section", "top"))
+                .isNotZero();
+        assertThat(output).contains("Face sections require --revision");
+        assertThat(Files.readAllBytes(path)).containsExactly(before);
+        assertThat(run(
+                        "--document",
+                        file,
+                        "designer",
+                        "solid",
+                        "loft",
+                        "--id",
+                        "transition",
+                        "--section",
+                        selection,
+                        "--section",
+                        "top",
+                        "--revision",
+                        DocumentCodec.fingerprint(session.document())))
+                .as(output)
+                .isZero();
+        var created = DocumentReader.load(path);
+        assertThat(BodyLoft.from(created.features().getLast()).sections())
+                .hasSize(2)
+                .first()
+                .isInstanceOf(BodyLoft.FaceSection.class);
+        assertThat(run("designer", "history", "list", file)).isZero();
+        assertThat(output).contains("transition BodyLoft[");
+
+        assertThat(run(
+                        "designer",
+                        "solid",
+                        "loft",
+                        file,
+                        "--replace",
+                        "--id",
+                        "transition",
+                        "--section",
+                        "outline:outline.profile",
+                        "--section",
+                        "top",
+                        "--operation",
+                        "intersect",
+                        "--target",
+                        "solid",
+                        "--keep-edges"))
+                .as(output)
+                .isZero();
+        var edited = DocumentReader.load(path);
+        assertThat(edited.features()).hasSameSizeAs(created.features());
+        var loft = BodyLoft.from(edited.features().getLast());
+        assertThat(loft.operation()).isEqualTo(BodyLoft.Operation.INTERSECT);
+        assertThat(loft.mergeEdges()).isFalse();
+        try (var evaluation = Evaluator.evaluate(edited)) {
+            assertThat(evaluation.requireCompleteDocument()).hasSize(1);
+            assertThat(evaluation.bodies().getFirst().id()).isEqualTo("solid.body");
+        }
+    }
+
+    @Test
     void editsJoinedExtrusionToBlindCutWithoutMovingItsHistoryEntry() throws Exception {
         var file = part("blind").toString();
         assertThat(run(

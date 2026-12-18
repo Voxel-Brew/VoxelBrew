@@ -5,11 +5,13 @@
 #include <sstream>
 #include <limits>
 #include <BRepAlgoAPI_Cut.hxx>
+#include <BRepAlgoAPI_Common.hxx>
 #include <BRepAlgoAPI_Fuse.hxx>
 #include <BRepAlgoAPI_Splitter.hxx>
 #include <BRepFilletAPI_MakeFillet.hxx>
 #include <BRepFilletAPI_MakeChamfer.hxx>
 #include <BRepOffsetAPI_MakeThickSolid.hxx>
+#include <BRepOffsetAPI_ThruSections.hxx>
 #include <BRepBndLib.hxx>
 #include <BRepBuilderAPI_MakeFace.hxx>
 #include <BRepBuilderAPI_MakeEdge.hxx>
@@ -46,6 +48,8 @@
 #include <Poly_Triangulation.hxx>
 #include <Precision.hxx>
 #include <ShapeFix_Shape.hxx>
+#include <ShapeUpgrade_UnifySameDomain.hxx>
+#include <BRepTools.hxx>
 #include <TopoDS.hxx>
 #include <TopLoc_Location.hxx>
 #include <BRepBuilderAPI_MakePolygon.hxx>
@@ -196,12 +200,9 @@ Bnd_Box exactBounds(const TopoDS_Shape& shape) {
     return box;
 }
 
-TopoDS_Shape profilePrism(JNIEnv* env, jintArray typeArray, jintArray loopArray,
-                          jintArray sizeArray, jdoubleArray parameterArray, double z,
-                          double distance) {
+TopoDS_Face profileFace(JNIEnv* env, jintArray typeArray, jintArray loopArray, jintArray sizeArray,
+                        jdoubleArray parameterArray, double z) {
     requireFinite(z);
-    requirePositive(std::abs(distance));
-    requireFinite(z + distance);
     if (!typeArray || !loopArray || !sizeArray || !parameterArray)
         throw std::invalid_argument("profile arrays are required");
     const int count = env->GetArrayLength(typeArray), loopCount = env->GetArrayLength(loopArray);
@@ -352,10 +353,140 @@ TopoDS_Shape profilePrism(JNIEnv* env, jintArray typeArray, jintArray loopArray,
     if (!face.IsDone() || !BRepCheck_Analyzer(face.Face()).IsValid())
         throw std::runtime_error(
             "profile must be a valid non-self-intersecting region with interior holes");
-    BRepPrimAPI_MakePrism prism(face.Face(), gp_Vec(0, 0, distance));
+    return face.Face();
+}
+
+TopoDS_Shape profilePrism(JNIEnv* env, jintArray types, jintArray loops, jintArray sizes,
+                          jdoubleArray parameters, double z, double distance) {
+    requirePositive(std::abs(distance));
+    requireFinite(z + distance);
+    BRepPrimAPI_MakePrism prism(profileFace(env, types, loops, sizes, parameters, z),
+                                gp_Vec(0, 0, distance));
     prism.Build();
     if (!prism.IsDone()) throw std::runtime_error("profile extrusion failed");
     return prism.Shape();
+}
+
+TopoDS_Face loftBodyFace(jlong body, jint index) {
+    const auto source = lookup(body);
+    TopExp_Explorer it(*source, TopAbs_FACE);
+    for (int i = 0; i < index && it.More(); ++i) it.Next();
+    if (index < 0 || !it.More()) throw std::invalid_argument("loft face is unavailable");
+    const auto face = TopoDS::Face(it.Current());
+    if (BRepAdaptor_Surface(face).GetType() != GeomAbs_Plane)
+        throw std::invalid_argument("loft face must be planar");
+    return face;
+}
+
+gp_Trsf rigidTransform(JNIEnv* env, jdoubleArray values) {
+    if (!values || env->GetArrayLength(values) != 12)
+        throw std::invalid_argument("rigid transform requires 12 values");
+    jdouble m[12];
+    env->GetDoubleArrayRegion(values, 0, 12, m);
+    if (env->ExceptionCheck()) throw std::runtime_error("could not read rigid transform");
+    for (double value : m) requireFinite(value);
+    gp_Trsf transform;
+    transform.SetValues(m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7], m[8], m[9], m[10], m[11]);
+    return transform;
+}
+
+TopoDS_Shape loftLoop(const std::vector<std::vector<TopoDS_Wire>>& sections, size_t loop) {
+    BRepOffsetAPI_ThruSections loft(true);
+    loft.SetMutableInput(false);
+    loft.CheckCompatibility(true);
+    for (const auto& section : sections) loft.AddWire(section[loop]);
+    loft.Build();
+    if (!loft.IsDone() || loft.Shape().IsNull() || loft.Shape().ShapeType() != TopAbs_SOLID ||
+        !BRepCheck_Analyzer(loft.Shape()).IsValid())
+        throw std::runtime_error("could not build a valid loft through the selected sections");
+    return loft.Shape();
+}
+
+gp_Pnt wireCenter(const TopoDS_Wire& wire) {
+    GProp_GProps properties;
+    BRepGProp::LinearProperties(wire, properties);
+    return properties.CentreOfMass();
+}
+
+std::vector<gp_Pnt> holeCenters(const std::vector<TopoDS_Wire>& wires) {
+    const auto origin = wireCenter(wires.front());
+    std::vector<gp_Pnt> centers;
+    for (size_t i = 1; i < wires.size(); ++i)
+        centers.emplace_back(gp_Vec(origin, wireCenter(wires[i])).XYZ());
+    return centers;
+}
+
+size_t closestHole(const gp_Pnt& center, const std::vector<gp_Pnt>& candidates) {
+    size_t best = 0;
+    double nearest = std::numeric_limits<double>::infinity();
+    double runnerUp = nearest;
+    for (size_t i = 0; i < candidates.size(); ++i) {
+        const double distance = center.Distance(candidates[i]);
+        if (distance < nearest) {
+            runnerUp = nearest;
+            nearest = distance;
+            best = i;
+        } else if (distance < runnerUp) {
+            runnerUp = distance;
+        }
+    }
+    if (runnerUp - nearest <= Precision::Confusion())
+        throw std::invalid_argument("ambiguous loft hole correspondence between adjacent sections");
+    return best;
+}
+
+void matchLoftHoles(const std::vector<TopoDS_Wire>& previous, std::vector<TopoDS_Wire>& next) {
+    if (next.size() <= 2) return;
+    // Compare relative positions so translating the entire next section does not swap its holes.
+    // A match must be the unique nearest neighbor in both directions.
+    const auto from = holeCenters(previous);
+    const auto to = holeCenters(next);
+    std::vector<TopoDS_Wire> ordered{next.front()};
+    for (size_t i = 0; i < from.size(); ++i) {
+        const auto match = closestHole(from[i], to);
+        if (closestHole(to[match], from) != i)
+            throw std::invalid_argument(
+                "ambiguous loft hole correspondence between adjacent sections");
+        ordered.push_back(next[match + 1]);
+    }
+    next = std::move(ordered);
+}
+
+TopoDS_Shape solidLoft(const std::vector<TopoDS_Face>& faces, bool mergeEdges) {
+    std::vector<std::vector<TopoDS_Wire>> sections;
+    for (const auto& source : faces) {
+        const auto face = TopoDS::Face(source.Oriented(TopAbs_FORWARD));
+        const auto outer = BRepTools::OuterWire(face);
+        if (outer.IsNull()) throw std::runtime_error("loft section has no outside boundary");
+        std::vector<TopoDS_Wire> wires{outer};
+        for (TopExp_Explorer it(face, TopAbs_WIRE); it.More(); it.Next()) {
+            if (!it.Current().IsSame(outer)) wires.push_back(TopoDS::Wire(it.Current()));
+        }
+        if (!sections.empty()) {
+            if (sections.back().size() != wires.size())
+                throw std::invalid_argument("loft sections must have the same number of holes");
+            matchLoftHoles(sections.back(), wires);
+        }
+        sections.push_back(std::move(wires));
+    }
+    auto shape = loftLoop(sections, 0);
+    for (size_t hole = 1; hole < sections.front().size(); ++hole) {
+        BRepAlgoAPI_Cut cut(shape, loftLoop(sections, hole));
+        if (!cut.IsDone() || cut.HasErrors())
+            throw std::runtime_error("could not cut the loft hole");
+        shape = cut.Shape();
+    }
+    TopExp_Explorer solids(shape, TopAbs_SOLID);
+    if (!solids.More()) throw std::runtime_error("loft has no solid volume");
+    auto solid = solids.Current();
+    solids.Next();
+    if (solids.More()) throw std::runtime_error("loft must result in one solid");
+    if (mergeEdges) {
+        ShapeUpgrade_UnifySameDomain unify(solid, true, true, true);
+        unify.Build();
+        solid = unify.Shape();
+    }
+    return solid;
 }
 }  // namespace
 
@@ -476,6 +607,16 @@ JNIEXPORT jlong JNICALL Java_dev_voxelbrew_engine_geometry_NativeKernel_join(JNI
     });
 }
 
+JNIEXPORT jlong JNICALL Java_dev_voxelbrew_engine_geometry_NativeKernel_intersect(JNIEnv* env,
+                                                                                  jclass, jlong id,
+                                                                                  jlongArray ids) {
+    return guarded<jlong>(env, "intersect bodies", 0, [&] {
+        const auto source = lookup(id);
+        BRepAlgoAPI_Common common;
+        return own(booleanShape(env, *source, ids, common, "boolean intersection failed"));
+    });
+}
+
 JNIEXPORT jlong JNICALL Java_dev_voxelbrew_engine_geometry_NativeKernel_cutThroughCircle(
     JNIEnv* env, jclass, jlong id, jdouble x, jdouble y, jdouble diameter) {
     return guarded<jlong>(env, "through-all circle cut", 0, [&] {
@@ -528,6 +669,47 @@ JNIEXPORT jlong JNICALL Java_dev_voxelbrew_engine_geometry_NativeKernel_profileP
     jdouble z, jdouble distance) {
     return guarded<jlong>(env, "constrained profile extrusion", 0, [&] {
         return own(profilePrism(env, types, loops, sizes, parameters, z, distance));
+    });
+}
+
+JNIEXPORT jlong JNICALL Java_dev_voxelbrew_engine_geometry_NativeKernel_loft(
+    JNIEnv* env, jclass, jobjectArray types, jobjectArray loops, jobjectArray sizes,
+    jobjectArray parameters, jobjectArray placements, jlongArray bodies, jintArray faceIndices,
+    jboolean mergeEdges) {
+    return guarded<jlong>(env, "solid loft", 0, [&] {
+        int count = env->GetArrayLength(bodies);
+        if (count < 2 || count > 64) throw std::invalid_argument("invalid number of loft sections");
+        std::vector<jlong> sources(count);
+        std::vector<jint> indices(count);
+        env->GetLongArrayRegion(bodies, 0, count, sources.data());
+        env->GetIntArrayRegion(faceIndices, 0, count, indices.data());
+        if (env->ExceptionCheck()) throw std::runtime_error("could not read loft section IDs");
+        std::vector<TopoDS_Face> sections;
+        sections.reserve(count);
+        for (int i = 0; i < count; ++i) {
+            if (sources[i] != 0) {
+                sections.push_back(loftBodyFace(sources[i], indices[i]));
+                continue;
+            }
+            auto t = static_cast<jintArray>(env->GetObjectArrayElement(types, i));
+            auto l = static_cast<jintArray>(env->GetObjectArrayElement(loops, i));
+            auto s = static_cast<jintArray>(env->GetObjectArrayElement(sizes, i));
+            auto p = static_cast<jdoubleArray>(env->GetObjectArrayElement(parameters, i));
+            auto m = static_cast<jdoubleArray>(env->GetObjectArrayElement(placements, i));
+            if (env->ExceptionCheck())
+                throw std::runtime_error("could not read loft sketch section");
+            auto face = profileFace(env, t, l, s, p, 0);
+            BRepBuilderAPI_Transform placement(face, rigidTransform(env, m), true);
+            if (!placement.IsDone())
+                throw std::runtime_error("could not place loft sketch section");
+            sections.push_back(TopoDS::Face(placement.Shape()));
+            env->DeleteLocalRef(t);
+            env->DeleteLocalRef(l);
+            env->DeleteLocalRef(s);
+            env->DeleteLocalRef(p);
+            env->DeleteLocalRef(m);
+        }
+        return own(solidLoft(sections, mergeEdges));
     });
 }
 
@@ -743,15 +925,7 @@ JNIEXPORT jdouble JNICALL Java_dev_voxelbrew_engine_geometry_NativeKernel_volume
 JNIEXPORT jlong JNICALL Java_dev_voxelbrew_engine_geometry_NativeKernel_transform(
     JNIEnv* env, jclass, jlong id, jdoubleArray values) {
     return guarded<jlong>(env, "rigid transform", 0, [&] {
-        if (!values || env->GetArrayLength(values) != 12)
-            throw std::invalid_argument("rigid transform requires 12 values");
-        jdouble m[12];
-        env->GetDoubleArrayRegion(values, 0, 12, m);
-        for (double value : m) requireFinite(value);
-        gp_Trsf transform;
-        transform.SetValues(m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7], m[8], m[9], m[10],
-                            m[11]);
-        BRepBuilderAPI_Transform operation(*lookup(id), transform, true);
+        BRepBuilderAPI_Transform operation(*lookup(id), rigidTransform(env, values), true);
         if (!operation.IsDone()) throw std::runtime_error("rigid transform failed");
         return own(operation.Shape());
     });

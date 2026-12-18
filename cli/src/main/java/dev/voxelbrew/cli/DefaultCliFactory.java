@@ -49,6 +49,7 @@ public final class DefaultCliFactory implements CliComponent.Factory {
             commands.put(VoxelBrew.Rectangle.class, () -> voxelBrewRectangle());
             commands.put(VoxelBrew.Circle.class, () -> voxelBrewCircle());
             commands.put(VoxelBrew.Extrude.class, () -> voxelBrewExtrude());
+            commands.put(RevolveCommand.class, () -> new RevolveCommand(files.source(), files.sink()));
             commands.put(LoftCommand.class, () -> new LoftCommand(files.source(), files.sink()));
             commands.put(VoxelBrew.Cut.class, () -> voxelBrewCut());
             commands.put(VoxelBrew.Edit.class, () -> voxelBrewEdit());

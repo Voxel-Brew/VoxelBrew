@@ -56,6 +56,8 @@ public final class Evaluator {
                 case Feature.Custom custom
                 when BodySweep.matches(custom) -> rebuildSweep(custom.id(), BodySweep.from(custom));
                 case Feature.Custom custom
+                when BodyRevolution.matches(custom) -> rebuildRevolution(custom.id(), BodyRevolution.from(custom));
+                case Feature.Custom custom
                 when BodyLoft.matches(custom) -> rebuildLoft(custom.id(), BodyLoft.from(custom));
                 case Feature.Custom custom
                 when BodyPattern.matches(custom) -> rebuildPattern(custom.id(), BodyPattern.from(custom));
@@ -438,6 +440,60 @@ public final class Evaluator {
             return body.solid();
         }
 
+        private void rebuildRevolution(String id, BodyRevolution definition) {
+            var axis = switch (definition.axis()) {
+                case BodyRevolution.SketchLine line ->
+                    RevolutionGeometry.sketchAxis(sketches.get(line.sketchId()), line.entityId());
+                case BodyRevolution.AxisReference reference ->
+                    dev.voxelbrew.engine.construction.ConstructionEvaluator.revolutionAxis(
+                            reference.input(),
+                            construction,
+                            ref -> outputs.containsKey(ref) ? outputs.get(ref).solid() : null);
+            };
+            var bodies = new ArrayList<Evaluation.Body>();
+            switch (definition.source()) {
+                case BodyRevolution.PlanarFace face -> {
+                    var input = face.input();
+                    var source = outputs.get(new Feature.BodyRef(input.source(), input.output()));
+                    if (source == null) throw new ModelException(id, "Missing body output for revolution face");
+                    bodies.add(revolutionBody(
+                            id, "body", RevolutionGeometry.revolveFace(source.solid(), input, axis, definition)));
+                }
+                case BodyRevolution.SketchProfile source -> {
+                    var ref = source.profile();
+                    var sketch = profile(id, ref, sketches);
+                    var placement = sketch.plane().placement();
+                    var local = RevolutionGeometry.localAxis(axis, placement, definition.projectAxis());
+                    for (var region : RevolutionGeometry.profiles(sketch, ref.profileId())) {
+                        var solid = place(
+                                Solid.revolveProfile(
+                                        region.profile(), local, definition.startAngle(), definition.sweepAngle()),
+                                placement);
+                        bodies.add(revolutionBody(id, bodies.isEmpty() ? "body" : "body-" + region.id(), solid));
+                    }
+                }
+            }
+            if (definition.operation() == BodyRevolution.Operation.NEW_BODY) {
+                for (var body : bodies) {
+                    outputs.put(body.output(), body);
+                    active.put(body.id(), body);
+                }
+                return;
+            }
+            var tools = bodies.stream().map(Evaluation.Body::solid).toList();
+            modifyTargets(id, definition.targets(), input -> switch (definition.operation()) {
+                case JOIN -> input.combine(tools, false);
+                case CUT -> input.combine(tools, true);
+                case INTERSECT -> input.intersect(tools);
+                case NEW_BODY -> throw new IllegalStateException("Missing revolution boolean operation");
+            });
+        }
+
+        private Evaluation.Body revolutionBody(String id, String output, Solid solid) {
+            owned.add(solid);
+            return new Evaluation.Body(id + "." + output, new Feature.BodyRef(id, output), solid);
+        }
+
         private void rebuildJoin(String id, BodyJoin join) {
             var inputs = new ArrayList<Evaluation.Body>();
             for (var ref : join.bodies()) {
@@ -641,6 +697,8 @@ public final class Evaluator {
                 .noneMatch(f -> f instanceof Feature.Custom
                         && !BodyExtrusion.matches(f)
                         && !BodySweep.matches(f)
+                        && !BodyRevolution.matches(f)
+                        && !BodyLoft.matches(f)
                         && !BodyPattern.matches(f)
                         && !BodyJoin.matches(f)
                         && !CutTargets.through(f))) {
@@ -727,7 +785,9 @@ public final class Evaluator {
                 } catch (RuntimeException failure) {
                     log.debug("Feature {} failed in document {}", feature.id(), document.id(), failure);
                     states.put(feature.id(), FAILED);
-                    diagnostics.add(new Evaluation.Diagnostic(feature.id(), FAILED, failure.getMessage()));
+                    String key =
+                            failure instanceof GeometryException geometryFailure ? geometryFailure.getMessageKey() : "";
+                    diagnostics.add(new Evaluation.Diagnostic(feature.id(), FAILED, failure.getMessage(), key));
                 }
             }
             if (log.isDebugEnabled()) {

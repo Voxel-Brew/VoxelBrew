@@ -389,6 +389,8 @@ public final class DocumentController implements AutoCloseable {
             String sweep,
             SweepAnalysis analysis) {}
 
+    record RevolutionPreview(Map<String, MeshData> meshes, Evaluation.Diagnostic diagnostic) {}
+
     static CadDocument newDesktopDocument() {
         var document = CadDocument.empty();
         return new CadDocument(
@@ -1407,6 +1409,56 @@ public final class DocumentController implements AutoCloseable {
                 onChanged.run();
             });
         }
+    }
+
+    CompletableFuture<Build> buildBefore(CadDocument document, String featureId) {
+        var historical = new ModelSession(document);
+        historical.setCursor(featureIndex(document, featureId));
+        var prefix = historical.document();
+        return CompletableFuture.supplyAsync(() -> evaluate(prefix, pluginDirectory), worker);
+    }
+
+    private int featureIndex(CadDocument document, String featureId) {
+        int cursor = 0;
+        while (cursor < document.features().size()
+                && !document.features().get(cursor).id().equals(featureId)) {
+            cursor++;
+        }
+        if (cursor == document.features().size()) throw new IllegalArgumentException("Unknown feature " + featureId);
+        return cursor;
+    }
+
+    CompletableFuture<RevolutionPreview> previewRevolution(
+            Feature feature, dev.voxelbrew.api.model.parameters.ParameterSet parameters, boolean editing) {
+        var captured = session.document();
+        return CompletableFuture.supplyAsync(
+                () -> {
+                    var draft = new ModelSession(captured);
+                    if (editing) {
+                        draft.replace(feature, parameters);
+                        draft.setCursor(featureIndex(captured, feature.id()) + 1);
+                    } else {
+                        draft.add(feature, parameters);
+                    }
+                    try (var evaluation = draft.evaluate(pluginDirectory)) {
+                        if (!evaluation.valid()) {
+                            var diagnostic = evaluation.diagnostics().stream()
+                                    .filter(d -> d.state() == Evaluation.State.FAILED
+                                            || d.state() == Evaluation.State.BLOCKED)
+                                    .findFirst()
+                                    .orElseThrow();
+                            return new RevolutionPreview(Map.of(), diagnostic);
+                        }
+                        var meshes = new LinkedHashMap<String, MeshData>();
+                        for (var body : evaluation.bodies()) {
+                            if (body.output().featureId().equals(feature.id())) {
+                                meshes.put(body.id(), body.solid().tessellate(MeshOptions.DEFAULT));
+                            }
+                        }
+                        return new RevolutionPreview(Map.copyOf(meshes), null);
+                    }
+                },
+                worker);
     }
 
     public CompletableFuture<dev.voxelbrew.api.model.construction.ConstructionGeometry.Datum> previewConstruction(

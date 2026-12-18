@@ -3,6 +3,7 @@ package dev.voxelbrew.engine.geometry;
 import static dev.voxelbrew.api.model.units.Measurements.*;
 
 import dev.voxelbrew.api.model.Transform;
+import dev.voxelbrew.api.model.construction.ConstructionGeometry.Axis;
 import dev.voxelbrew.api.model.geometry.Bounds;
 import dev.voxelbrew.api.model.geometry.PlanarFace;
 import dev.voxelbrew.api.model.geometry.PlanarProfile;
@@ -123,6 +124,24 @@ public final class Solid implements AutoCloseable {
                 profile.types(), profile.sizes(), profile.parameterSizes(), profile.parameters(), z, distance));
     }
 
+    /** Revolves an exact XY region, including its holes. Angles are in degrees. */
+    public static Solid revolveProfile(PlanarProfile profile, Axis axis, double start, double sweep) {
+        return new Solid(NativeKernel.revolveProfile(
+                profile.types(),
+                profile.sizes(),
+                profile.parameterSizes(),
+                profile.parameters(),
+                axisCoordinates(axis),
+                radians(start),
+                radians(sweep)));
+    }
+
+    private static double[] axisCoordinates(Axis axis) {
+        var o = axis.origin();
+        var d = axis.direction();
+        return new double[] {o.x(), o.y(), o.z(), d.x(), d.y(), d.z()};
+    }
+
     public static Solid circlePrism(double x, double y, double z, double diameter, double distance) {
         finite("centerX", x);
         finite("centerY", y);
@@ -205,6 +224,7 @@ public final class Solid implements AutoCloseable {
         }
     }
 
+    /** Intersects this solid with the supplied tool geometry. */
     public Solid intersect(java.util.List<Solid> tools) {
         long[] handles = handles(tools);
         synchronized (lock) {
@@ -236,6 +256,15 @@ public final class Solid implements AutoCloseable {
         synchronized (lock) {
             requireOpen();
             return new SweepGeometry(NativeKernel.sweepBodyShape(token, face, edge, chain, reverse, distance));
+        }
+    }
+
+    /** Revolves the specified planar face in design coordinates. Angles are in degrees. */
+    public Solid revolveFace(int index, Axis axis, double start, double sweep) {
+        synchronized (lock) {
+            requireOpen();
+            return new Solid(
+                    NativeKernel.revolveFace(token, index, axisCoordinates(axis), radians(start), radians(sweep)));
         }
     }
 

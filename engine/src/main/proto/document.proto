@@ -274,6 +274,24 @@ message BodyJoin {
   bool keep_originals = 2;
 }
 
+// Version 1 payload of the built-in body-revolution custom feature.
+message BodyRevolution {
+  oneof source {
+    ProfileRef profile = 1;
+    ConstructionInput face = 2;
+  }
+  oneof axis {
+    ConstructionInput axis_reference = 3;
+    ProfileRef sketch_line = 4;
+  }
+  bool project_axis = 5;
+  string extent = 6;
+  double angle = 7;
+  double opposite_angle = 8;
+  string operation = 9;
+  repeated BodyRef targets = 10;
+}
+
 message BodyLoft {
   message Section {
     oneof source {

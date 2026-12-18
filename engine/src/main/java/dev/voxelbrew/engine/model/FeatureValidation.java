@@ -11,6 +11,8 @@ final class FeatureValidation {
             validateSketch(sketch);
         } else if (feature instanceof Feature.Custom && BodyExtrusion.matches(feature)) {
             validate(BodyExtrusion.from(feature).extrusion());
+        } else if (BodyRevolution.matches(feature)) {
+            BodyRevolution.from(feature);
         } else if (BodyLoft.matches(feature)) {
             BodyLoft.from(feature);
         } else if (BodyPattern.matches(feature)) {
@@ -29,11 +31,15 @@ final class FeatureValidation {
         } else if (feature instanceof Feature.EdgeFinish finish) {
             validateFinish(finish);
         } else if (feature instanceof Feature.Shell shell) {
-            positive(feature.id(), "thickness", shell.thickness());
-            if (shell.removedFace() < 0) throw new ModelException(feature.id(), "removed face must be nonnegative");
+            validateShell(shell);
         } else if (feature instanceof Feature.SplitBody split) {
             validateSplit(split);
         }
+    }
+
+    private static void validateShell(Feature.Shell shell) {
+        positive(shell.id(), "thickness", shell.thickness());
+        if (shell.removedFace() < 0) throw new ModelException(shell.id(), "removed face must be nonnegative");
     }
 
     private static void validateSplit(Feature.SplitBody split) {

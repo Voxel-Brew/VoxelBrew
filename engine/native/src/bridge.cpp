@@ -72,6 +72,7 @@
 #include <BRepGProp.hxx>
 #include <BRepPrimAPI_MakeCylinder.hxx>
 #include <BRepPrimAPI_MakePrism.hxx>
+#include <BRepPrimAPI_MakeRevol.hxx>
 #include <Bnd_Box.hxx>
 #include <GProp_GProps.hxx>
 #include <Standard_Failure.hxx>
@@ -389,6 +390,47 @@ TopoDS_Shape profilePrism(JNIEnv* env, jintArray typeArray, jintArray loopArray,
     prism.Build();
     if (!prism.IsDone()) throw std::runtime_error("profile extrusion failed");
     return prism.Shape();
+}
+
+TopoDS_Shape revolve(JNIEnv* env, const TopoDS_Face& face, jdoubleArray coordinates, double start,
+                     double sweep) {
+    const double full = 2 * std::acos(-1.0);
+    if (!std::isfinite(start) || !std::isfinite(sweep) || sweep == 0 || std::abs(sweep) > full)
+        throw LocalizedDiagnostic{"geometry.revolve.angle"};
+    if (!coordinates || env->GetArrayLength(coordinates) != 6)
+        throw LocalizedDiagnostic{"geometry.revolve.axis"};
+    double values[6];
+    env->GetDoubleArrayRegion(coordinates, 0, 6, values);
+    if (env->ExceptionCheck()) throw std::runtime_error("could not read revolution axis");
+    for (double value : values) requireFinite(value);
+    gp_Ax1 axis(gp_Pnt(values[0], values[1], values[2]), gp_Dir(values[3], values[4], values[5]));
+    const BRepAdaptor_Surface surface(face);
+    if (surface.GetType() != GeomAbs_Plane)
+        throw LocalizedDiagnostic{"geometry.revolve.planarFace"};
+    const auto plane = surface.Plane();
+    const auto normal = plane.Axis().Direction();
+    if (normal.IsParallel(axis.Direction(), Precision::Angular()))
+        throw LocalizedDiagnostic{"geometry.revolve.zeroVolume"};
+    if (plane.Distance(axis.Location()) <= Precision::Confusion() &&
+        std::abs(normal.Dot(axis.Direction())) <= Precision::Angular()) {
+        gp_Trsf toAxis;
+        toAxis.SetTransformation(gp_Ax3(axis.Location(), normal, axis.Direction()));
+        auto bounds = exactBounds(BRepBuilderAPI_Transform(face, toAxis, false).Shape());
+        if (bounds.CornerMin().Y() < -Precision::Confusion() &&
+            bounds.CornerMax().Y() > Precision::Confusion())
+            throw LocalizedDiagnostic{"geometry.revolve.crossesProfile"};
+    }
+    gp_Trsf offset;
+    offset.SetRotation(axis, start);
+    auto positioned = BRepBuilderAPI_Transform(face, offset, false).Shape();
+    if (sweep < 0) axis.Reverse();
+    BRepPrimAPI_MakeRevol revolution(positioned, axis, std::abs(sweep), true);
+    if (!revolution.IsDone()) throw LocalizedDiagnostic{"geometry.revolve.failed"};
+    auto result = revolution.Shape();
+    GProp_GProps properties;
+    BRepGProp::VolumeProperties(result, properties);
+    if (!(properties.Mass() > 0)) throw LocalizedDiagnostic{"geometry.revolve.zeroVolume"};
+    return result;
 }
 
 TopoDS_Face loftBodyFace(jlong body, jint index) {
@@ -1380,6 +1422,28 @@ JNIEXPORT jlong JNICALL Java_dev_voxelbrew_engine_geometry_NativeKernel_profileP
     jdouble z, jdouble distance) {
     return guarded<jlong>(env, "constrained profile extrusion", 0, [&] {
         return own(profilePrism(env, types, loops, sizes, parameters, z, distance));
+    });
+}
+
+JNIEXPORT jlong JNICALL Java_dev_voxelbrew_engine_geometry_NativeKernel_revolveProfile(
+    JNIEnv* env, jclass, jintArray types, jintArray loops, jintArray sizes, jdoubleArray parameters,
+    jdoubleArray axis, jdouble start, jdouble sweep) {
+    return guarded<jlong>(env, "profile revolution", 0, [&] {
+        auto face = profileFace(curveWires(env, types, loops, sizes, parameters, 0), 0);
+        return own(revolve(env, face, axis, start, sweep));
+    });
+}
+
+JNIEXPORT jlong JNICALL Java_dev_voxelbrew_engine_geometry_NativeKernel_revolveFace(
+    JNIEnv* env, jclass, jlong id, jint index, jdoubleArray axis, jdouble start, jdouble sweep) {
+    return guarded<jlong>(env, "face revolution", 0, [&] {
+        const auto source = lookup(id);
+        int current = 0;
+        for (TopExp_Explorer it(*source, TopAbs_FACE); it.More(); it.Next(), ++current) {
+            if (current == index)
+                return own(revolve(env, TopoDS::Face(it.Current()), axis, start, sweep));
+        }
+        throw LocalizedDiagnostic{"geometry.revolve.planarFace"};
     });
 }
 

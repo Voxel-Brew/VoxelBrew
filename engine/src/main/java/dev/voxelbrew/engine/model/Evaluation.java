@@ -49,7 +49,11 @@ public final class Evaluation implements AutoCloseable {
         ROLLED_BACK
     }
 
-    public record Diagnostic(String featureId, State state, String message) {}
+    public record Diagnostic(String featureId, State state, String message, String messageKey) {
+        public Diagnostic(String featureId, State state, String message) {
+            this(featureId, state, message, "");
+        }
+    }
 
     public record Body(String id, Feature.BodyRef output, Solid solid) {}
 

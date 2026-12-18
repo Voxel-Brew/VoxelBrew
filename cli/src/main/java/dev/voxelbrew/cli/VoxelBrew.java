@@ -30,6 +30,7 @@ import picocli.CommandLine.Spec;
             VoxelBrew.Rectangle.class,
             VoxelBrew.Circle.class,
             VoxelBrew.Extrude.class,
+            RevolveCommand.class,
             LoftCommand.class,
             VoxelBrew.Cut.class,
             VoxelBrew.Edit.class,
@@ -271,6 +272,31 @@ public final class VoxelBrew implements Runnable {
             var source = sourceSketch(session, sketchId);
             return new Feature.ProfileRef(source.id(), source.profileId());
         }
+
+        Feature.ProfileRef selectProfile(
+                ModelSession session, String sketch, java.util.List<String> regions, boolean includeEnclosed) {
+            var profile = profileRef(session, sketch);
+            if (!includeEnclosed && regions.isEmpty()) return profile;
+            if (!includeEnclosed && regions.size() == 1) return new Feature.ProfileRef(sketch, regions.getFirst());
+            String prefix = profile.profileId() + "/region/";
+            var ids = regions.stream()
+                    .map(region -> {
+                        if (!region.startsWith(prefix)) {
+                            throw new IllegalArgumentException("Choose individual regions from " + sketch);
+                        }
+                        return region.substring(prefix.length());
+                    })
+                    .distinct()
+                    .toList();
+            if (includeEnclosed) {
+                var resolved = SketchCommands.resolvedSketch(session.document(), sourceSketch(session, sketch));
+                if (!(resolved.profile() instanceof Feature.Constrained constrained) || ids.isEmpty()) {
+                    throw new IllegalArgumentException("--include-enclosed requires selected sketch regions");
+                }
+                ids = java.util.List.copyOf(SketchProfiles.includingEnclosedRegions(constrained.geometry(), ids));
+            }
+            return new Feature.ProfileRef(sketch, SketchProfiles.selectedProfileId(profile.profileId(), ids));
+        }
     }
 
     abstract static class AddFeature extends FileCommand {
@@ -447,35 +473,8 @@ public final class VoxelBrew implements Runnable {
         @Option(names = "--replace", description = "Replace the existing operation identified by --id in history.")
         boolean replace;
 
-        ProfileOperation(DocumentSource documents, DocumentSave documentWriter) {
-            super(documents, documentWriter);
-        }
-
-        Feature.ProfileRef selectedProfile(ModelSession session) {
-            var profile = profileRef(session, sketch);
-            if (!includeEnclosed && regions.isEmpty()) return profile;
-            if (!includeEnclosed && regions.size() == 1) return new Feature.ProfileRef(sketch, regions.getFirst());
-            String prefix = profile.profileId() + "/region/";
-            var ids = regions.stream()
-                    .map(region -> {
-                        if (!region.startsWith(prefix)) {
-                            throw new IllegalArgumentException("Choose individual regions from " + sketch);
-                        }
-                        return region.substring(prefix.length());
-                    })
-                    .distinct()
-                    .toList();
-            if (includeEnclosed) {
-                var resolved = SketchCommands.resolvedSketch(session.document(), sourceSketch(session, sketch));
-                if (!(resolved.profile() instanceof Feature.Constrained constrained) || ids.isEmpty()) {
-                    throw new IllegalArgumentException("--include-enclosed requires selected sketch regions");
-                }
-                ids = java.util.List.copyOf(SketchProfiles.includingEnclosedRegions(constrained.geometry(), ids));
-            }
-            return new Feature.ProfileRef(sketch, SketchProfiles.selectedProfileId(profile.profileId(), ids));
-        }
-
-        java.util.List<Feature.BodyRef> targets() {
+        static java.util.List<Feature.BodyRef> targetRefs(
+                java.util.List<String> bodies, java.util.List<String> outputs) {
             if ((!outputs.isEmpty() && bodies.isEmpty()) || (outputs.size() > 1 && outputs.size() != bodies.size())) {
                 throw new IllegalArgumentException("Provide one output name or one for each target body");
             }
@@ -485,6 +484,18 @@ public final class VoxelBrew implements Runnable {
                 refs.add(new Feature.BodyRef(bodies.get(i), names.get(names.size() == 1 ? 0 : i)));
             }
             return refs;
+        }
+
+        ProfileOperation(DocumentSource documents, DocumentSave documentWriter) {
+            super(documents, documentWriter);
+        }
+
+        Feature.ProfileRef selectedProfile(ModelSession session) {
+            return selectProfile(session, sketch, regions, includeEnclosed);
+        }
+
+        java.util.List<Feature.BodyRef> targets() {
+            return targetRefs(bodies, outputs);
         }
 
         void apply(ModelSession session, Feature feature) {
@@ -796,6 +807,8 @@ public final class VoxelBrew implements Runnable {
                             definition = BodyPattern.from(feature);
                         } else if (BodySweep.matches(feature)) {
                             definition = BodySweep.from(feature);
+                        } else if (BodyRevolution.matches(feature)) {
+                            definition = BodyRevolution.from(feature);
                         } else if (BodyLoft.matches(feature)) {
                             definition = BodyLoft.from(feature);
                         } else if (feature instanceof Feature.Custom && BodyExtrusion.matches(feature)) {

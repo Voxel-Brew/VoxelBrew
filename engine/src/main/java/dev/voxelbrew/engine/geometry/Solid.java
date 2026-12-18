@@ -300,6 +300,33 @@ public final class Solid implements AutoCloseable {
         }
     }
 
+    public Solid emboss(
+            java.util.List<PlanarProfile> profiles,
+            int[] faces,
+            dev.voxelbrew.api.model.Transform frame,
+            double depth,
+            double horizontal,
+            double vertical,
+            double angle,
+            boolean flip,
+            boolean tangentChain) {
+        var regions = java.util.List.copyOf(profiles);
+        synchronized (lock) {
+            requireOpen();
+            return new Solid(NativeKernel.emboss(
+                    token,
+                    faces.clone(),
+                    frame.matrix(),
+                    new double[] {depth, horizontal, vertical, Math.toRadians(angle % 360)},
+                    flip,
+                    tangentChain,
+                    regions.stream().map(PlanarProfile::types).toArray(int[][]::new),
+                    regions.stream().map(PlanarProfile::sizes).toArray(int[][]::new),
+                    regions.stream().map(PlanarProfile::parameterSizes).toArray(int[][]::new),
+                    regions.stream().map(PlanarProfile::parameters).toArray(double[][]::new)));
+        }
+    }
+
     public Solid cutThroughProfile(PlanarProfile profile) {
         synchronized (lock) {
             requireOpen();
@@ -392,6 +419,29 @@ public final class Solid implements AutoCloseable {
             var result = new java.util.ArrayList<PlanarFace>();
             for (int i = 0; i < data.length; i += 5) {
                 result.add(new PlanarFace((int) data[i], data[i + 1], data[i + 2], data[i + 3], data[i + 4]));
+            }
+            return java.util.List.copyOf(result);
+        }
+    }
+
+    /** Detached exact cylinders, using the same face order as tessellation. */
+    public java.util.List<CylindricalFace> cylindricalFaces() {
+        synchronized (lock) {
+            requireOpen();
+            double[] data = NativeKernel.cylindricalFaces(token);
+            var result = new java.util.ArrayList<CylindricalFace>();
+            for (int i = 0; i < data.length; i += 9) {
+                result.add(new CylindricalFace(
+                        (int) data[i],
+                        new CylindricalFace.Surface(
+                                data[i + 1],
+                                data[i + 2],
+                                data[i + 3],
+                                data[i + 4],
+                                data[i + 5],
+                                data[i + 6],
+                                data[i + 7],
+                                data[i + 8] != 0)));
             }
             return java.util.List.copyOf(result);
         }

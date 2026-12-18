@@ -74,6 +74,18 @@ final class NativeKernel {
 
     static native long circlePrism(double x, double y, double z, double diameter, double distance);
 
+    static native long emboss(
+            long source,
+            int[] faces,
+            double[] frame,
+            double[] alignment,
+            boolean flip,
+            boolean tangentChain,
+            int[][] types,
+            int[][] loops,
+            int[][] sizes,
+            double[][] parameters);
+
     static native long profilePrism(
             int[] types, int[] loops, int[] sizes, double[] parameters, double z, double distance);
 
@@ -147,6 +159,8 @@ final class NativeKernel {
     static native long transform(long body, double[] matrix);
 
     static native double[] planarFaces(long body);
+
+    static native double[] cylindricalFaces(long body);
 
     static native double[] constructionInput(long body, int topology, int index, double fraction);
 

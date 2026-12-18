@@ -105,6 +105,20 @@ public final class FeatureDimensions {
         return List.copyOf(result);
     }
 
+    private static void revolutionDimensions(Feature feature, List<Dimension> result) {
+        var revolution = BodyRevolution.from(feature);
+        if (revolution.extent() != BodyRevolution.Extent.FULL) {
+            result.add(new Dimension(
+                    new ParameterSet.Target(feature.id(), "angle"), ParameterUnit.DEG, revolution.angle()));
+        }
+        if (revolution.extent() == BodyRevolution.Extent.TWO_SIDES) {
+            result.add(new Dimension(
+                    new ParameterSet.Target(feature.id(), "oppositeAngle"),
+                    ParameterUnit.DEG,
+                    revolution.oppositeAngle()));
+        }
+    }
+
     private static void solidDimensions(
             Feature feature, List<Dimension> result, java.util.function.BiConsumer<String, Double> length) {
         if (BodyPattern.matches(feature)) {
@@ -123,17 +137,14 @@ public final class FeatureDimensions {
                 length.accept("spacing", p.secondStep());
             }
         } else if (BodyRevolution.matches(feature)) {
-            var revolution = BodyRevolution.from(feature);
-            if (revolution.extent() != BodyRevolution.Extent.FULL) {
-                result.add(new Dimension(
-                        new ParameterSet.Target(feature.id(), "angle"), ParameterUnit.DEG, revolution.angle()));
-            }
-            if (revolution.extent() == BodyRevolution.Extent.TWO_SIDES) {
-                result.add(new Dimension(
-                        new ParameterSet.Target(feature.id(), "oppositeAngle"),
-                        ParameterUnit.DEG,
-                        revolution.oppositeAngle()));
-            }
+            revolutionDimensions(feature, result);
+        } else if (BodyEmboss.matches(feature)) {
+            var emboss = BodyEmboss.from(feature);
+            length.accept("depth", emboss.depth());
+            length.accept("horizontal", emboss.horizontal());
+            length.accept("vertical", emboss.vertical());
+            result.add(
+                    new Dimension(new ParameterSet.Target(feature.id(), "angle"), ParameterUnit.DEG, emboss.angle()));
         } else if (BodyExtrusion.matches(feature)) {
             extrusionDimensions(BodyExtrusion.from(feature), length);
         } else if (Rib.matches(feature)) {
@@ -254,6 +265,20 @@ public final class FeatureDimensions {
             }
             return new ConstructionFeature(
                     c.id(), c.tool(), inputs, changes.getOrDefault("value", c.value()), c.alternate());
+        }
+        if (BodyEmboss.matches(feature)) {
+            var emboss = BodyEmboss.from(feature);
+            return new BodyEmboss(
+                            emboss.profile(),
+                            emboss.target(),
+                            emboss.faces(),
+                            changes.getOrDefault("depth", emboss.depth()),
+                            changes.getOrDefault("horizontal", emboss.horizontal()),
+                            changes.getOrDefault("vertical", emboss.vertical()),
+                            changes.getOrDefault("angle", emboss.angle()),
+                            emboss.flipNormal(),
+                            emboss.tangentChain())
+                    .feature(feature.id());
         }
         if (BodyExtrusion.matches(feature)) {
             return applyExtrusion(BodyExtrusion.from(feature), changes);

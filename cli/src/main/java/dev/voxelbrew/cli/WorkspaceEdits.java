@@ -268,6 +268,9 @@ final class WorkspaceEdits {
                     if (id != null && !body.id().equals(id)) continue;
                     s.commandLine().getOut().println("body=" + body.id() + " output=" + body.output());
                     body.solid().planarFaces().forEach(s.commandLine().getOut()::println);
+                    if (Boolean.TRUE.equals(value(s, "--cylinders"))) {
+                        body.solid().cylindricalFaces().forEach(s.commandLine().getOut()::println);
+                    }
                     s.commandLine()
                             .getOut()
                             .println(
@@ -281,6 +284,7 @@ final class WorkspaceEdits {
             return 0;
         });
         option(topology, "--body", String.class, false, null, "Body ID (default: all)");
+        option(topology, "--cylinders", boolean.class, false, "false", "Include cylindrical face indices and geometry");
         var regions = edit(root, "designer sketch regions", s -> {
             var doc = session(s).document();
             String id = value(s, "--sketch");

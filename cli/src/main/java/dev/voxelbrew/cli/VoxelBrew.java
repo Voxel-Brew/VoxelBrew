@@ -31,6 +31,7 @@ import picocli.CommandLine.Spec;
             VoxelBrew.Circle.class,
             VoxelBrew.Extrude.class,
             RevolveCommand.class,
+            EmbossCommand.class,
             LoftCommand.class,
             VoxelBrew.Cut.class,
             VoxelBrew.Edit.class,
@@ -504,7 +505,7 @@ public final class VoxelBrew implements Runnable {
                         .filter(f -> f.id().equals(id))
                         .findFirst()
                         .orElseThrow(() -> new ModelException(id, "Specify an existing feature with --id"));
-                if (CutTargets.through(feature) ? !CutTargets.through(original) : !BodyExtrusion.matches(original)) {
+                if (!sameOperation(feature, original)) {
                     throw new ModelException(id, "Existing feature has a different operation type");
                 }
                 var parameters = session.document().parameters();
@@ -516,6 +517,11 @@ public final class VoxelBrew implements Runnable {
             } else {
                 session.add(feature);
             }
+        }
+
+        private boolean sameOperation(Feature feature, Feature original) {
+            if (BodyEmboss.matches(feature)) return BodyEmboss.matches(original);
+            return CutTargets.through(feature) ? CutTargets.through(original) : BodyExtrusion.matches(original);
         }
     }
 
@@ -662,7 +668,7 @@ public final class VoxelBrew implements Runnable {
         @Option(
                 names = "--field",
                 required = true,
-                description = "width, height, x, y, centerX, centerY, diameter, offsetZ, distance")
+                description = "For example: width, height, x, y, offsetZ, distance, depth, horizontal, vertical, angle")
         String field;
 
         @Option(names = "--value")
@@ -803,7 +809,9 @@ public final class VoxelBrew implements Runnable {
                     var feature = session.document().features().get(i);
                     Object definition = feature;
                     if (diagnostic.state() == Evaluation.State.OK) {
-                        if (BodyPattern.matches(feature)) {
+                        if (BodyEmboss.matches(feature)) {
+                            definition = BodyEmboss.from(feature);
+                        } else if (BodyPattern.matches(feature)) {
                             definition = BodyPattern.from(feature);
                         } else if (Rib.matches(feature)) {
                             definition = Rib.from(feature);

@@ -45,6 +45,7 @@ final class KeyboardShortcuts {
             binding(Scope.DESIGN, "rib", false, "I"),
             binding(Scope.DESIGN, "sweep", false, "P"),
             binding(Scope.DESIGN, "revolve", false, "R"),
+            binding(Scope.DESIGN, "emboss", false, "B"),
             binding(Scope.DESIGN, "loft", false, "T"),
             binding(Scope.DESIGN, "cut", false, "H"),
             binding(Scope.DESIGN, "split-body", false, "X"),

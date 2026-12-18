@@ -236,7 +236,7 @@ final class QuickMenu implements AutoCloseable {
     private Button actionButton(Action action, Map<String, String> letters) {
         var button = new Button();
         button.setId("quick-" + action.id());
-        if (Set.of("constrained-sketch", "extrude", "cut", "fillet", "chamfer", "shell", "split-body")
+        if (Set.of("constrained-sketch", "extrude", "emboss", "cut", "fillet", "chamfer", "shell", "split-body")
                 .contains(action.id())) {
             button.setGraphic(OperationIcons.icon(action.id()));
         }
@@ -250,7 +250,13 @@ final class QuickMenu implements AutoCloseable {
                                         .otherwise(action.label()));
         button.disableProperty().bind(action.disabled());
         String letter = letters.get(action.id());
-        if (letter != null) ShortcutLabels.install(button, letter);
+        if (letter != null) {
+            if (action.id().equals("emboss")) {
+                ShortcutLabels.installOperationCaption(button, letter);
+            } else {
+                ShortcutLabels.install(button, letter);
+            }
+        }
         button.setMaxWidth(Double.MAX_VALUE);
         button.setOnAction(e -> {
             if (action.disabled().get()) return;

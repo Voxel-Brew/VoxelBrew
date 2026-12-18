@@ -141,6 +141,7 @@ public final class Workbench extends BorderPane implements AutoCloseable {
     private final Button chamfer;
 
     private final Button shell;
+    private final Button emboss;
 
     private final ProgressIndicator progress = new ProgressIndicator();
 
@@ -281,6 +282,7 @@ public final class Workbench extends BorderPane implements AutoCloseable {
         NONE,
         PLANE,
         EXTRUDE,
+        EMBOSS,
         EDIT_PROFILE,
         MODIFY,
         OPERATION,
@@ -824,6 +826,7 @@ public final class Workbench extends BorderPane implements AutoCloseable {
         this.chamfer =
                 button(translations.tryTranslate("action.chamfer").orElseThrow(), "chamfer", () -> beginFinish(false));
         this.shell = button(translations.tryTranslate("action.shell").orElseThrow(), "shell", this::beginShell);
+        this.emboss = button(translations.translate("action.emboss"), "emboss", this::beginEmboss);
         appearanceChoice = appearance.load();
         setId("workbench");
         disabledProperty().addListener((observable, previous, disabled) -> {
@@ -1234,6 +1237,7 @@ public final class Workbench extends BorderPane implements AutoCloseable {
         var additional = new ArrayList<>(List.of(
                 QuickMenu.Action.button(parameters, "ƒ"),
                 QuickMenu.Action.button(shell, "□"),
+                QuickMenu.Action.button(emboss, "▰"),
                 QuickMenu.Action.button(splitBody, "◫"),
                 QuickMenu.Action.button(rib, "◿"),
                 QuickMenu.Action.button(joinBodies, "⊕"),
@@ -1443,6 +1447,7 @@ public final class Workbench extends BorderPane implements AutoCloseable {
         if (BodyPattern.matches(custom)) {
             return patternName(BodyPattern.from(custom).kind());
         }
+        if (BodyEmboss.matches(custom)) return translations.translate("action.emboss");
         if (BodyLoft.matches(custom)) return translations.translate("loft.name");
         if (Rib.matches(custom)) return translations.translate("action.rib");
         return translations.translate("feature.custom", custom.type());
@@ -1679,26 +1684,11 @@ public final class Workbench extends BorderPane implements AutoCloseable {
 
     private void inspectFeature(Feature feature) {
         if (feature instanceof ConstructionFeature construction) {
-            var details = new InspectorDetails();
-            for (var input : construction.inputs()) {
-                details.row(
-                        translations.translate("construction.input"),
-                        ConstructionEditor.inputLabel(input, controller, translations));
-            }
-            var valueKey = ConstructionEditor.valueKey(construction.tool());
-            if (valueKey != null) {
-                var displayed = ConstructionEditor.usesPercentage(construction.tool())
-                        ? percentageText(construction.value())
-                        : numericText(construction.value());
-                details.row(translations.translate(valueKey), displayed);
-            }
-            form.getChildren().add(details);
-            var edit = new Button(translations.translate("construction.edit"));
-            edit.setId("construction-edit");
-            edit.setOnAction(event -> beginConstruction(construction.tool(), construction));
-            form.getChildren().add(edit);
+            inspectConstruction(construction);
         } else if (feature instanceof Feature.Sketch s) {
             inspectSketch(s);
+        } else if (BodyEmboss.matches(feature)) {
+            inspectEmboss(feature);
         } else if (BodyExtrusion.matches(feature)) {
             inspectExtrusion(feature);
         } else if (feature instanceof Feature.EdgeFinish f) {
@@ -1882,13 +1872,14 @@ public final class Workbench extends BorderPane implements AutoCloseable {
     }
 
     private void dimension(Feature feature, String name, double value) {
-        String expression = controller
-                .snapshot()
-                .document()
-                .parameters()
-                .binding(new dev.voxelbrew.api.model.parameters.ParameterSet.Target(feature.id(), name));
+        dimension(feature, name, value, ParameterUnit.MM);
+    }
+
+    private void dimension(Feature feature, String name, double value, ParameterUnit unit) {
+        String expression =
+                controller.snapshot().document().parameters().binding(new ParameterSet.Target(feature.id(), name));
         var field = editableDimension(
-                name, translations.tryTranslate("dimension." + name).orElse(name), value, ParameterUnit.MM, input -> {
+                name, translations.tryTranslate("dimension." + name).orElse(name), value, unit, input -> {
                     String text = input.expression().strip();
                     if (text.matches("[+-]?(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)(?:[eE][+-]?[0-9]+)?")) {
                         controller.edit(feature.id(), name, number(input, name));
@@ -2257,6 +2248,9 @@ public final class Workbench extends BorderPane implements AutoCloseable {
                     feature, CutTargets.firstThroughCut(feature).profile().sketchId()));
         } else if (BodySweep.matches(feature)) {
             attempt(() -> editSweep(feature));
+        } else if (BodyEmboss.matches(feature)) {
+            attempt(() ->
+                    beginProfileEdit(feature, BodyEmboss.from(feature).profile().sketchId()));
         } else if (BodyExtrusion.matches(feature)) {
             attempt(() -> beginProfileEdit(
                     feature, BodyExtrusion.from(feature).extrusion().profile().sketchId()));
@@ -2608,9 +2602,18 @@ public final class Workbench extends BorderPane implements AutoCloseable {
                 .findFirst()
                 .orElseThrow();
         boolean cut = CutTargets.through(definition);
-        var original = cut
-                ? CutTargets.firstThroughCut(definition).profile()
-                : BodyExtrusion.from(definition).extrusion().profile();
+        Feature.ProfileRef original;
+        String title;
+        if (cut) {
+            original = CutTargets.firstThroughCut(definition).profile();
+            title = "gui.through_all_cut";
+        } else if (BodyEmboss.matches(definition)) {
+            original = BodyEmboss.from(definition).profile();
+            title = "emboss.editProfile";
+        } else {
+            original = BodyExtrusion.from(definition).extrusion().profile();
+            title = "extrude.editProfile";
+        }
         var earlier = controller.effectiveFeatures().stream()
                 .takeWhile(f -> !f.id().equals(feature.id()))
                 .toList();
@@ -2619,7 +2622,7 @@ public final class Workbench extends BorderPane implements AutoCloseable {
         draftGeneration = controller.generation();
         form.getChildren().clear();
         fields.clear();
-        selectionLabel.setText(translations.translate(cut ? "gui.through_all_cut" : "extrude.editProfile"));
+        selectionLabel.setText(translations.translate(title));
         var sketchCandidates = cut
                 ? earlier.stream()
                         .filter(f -> f instanceof Feature.Sketch s && canCut(s))
@@ -2660,6 +2663,20 @@ public final class Workbench extends BorderPane implements AutoCloseable {
 
     private java.util.function.Consumer<Feature.ProfileRef> profileReplacement(
             Feature definition, List<Feature> earlier) {
+        if (BodyEmboss.matches(definition)) {
+            var emboss = BodyEmboss.from(definition);
+            return profile -> controller.replaceFeature(new BodyEmboss(
+                            profile,
+                            emboss.target(),
+                            emboss.faces(),
+                            emboss.depth(),
+                            emboss.horizontal(),
+                            emboss.vertical(),
+                            emboss.angle(),
+                            emboss.flipNormal(),
+                            emboss.tangentChain())
+                    .feature(definition.id()));
+        }
         if (CutTargets.through(definition)) {
             var saved = CutTargets.throughTargets(definition).bodies();
             var choices = historicalBodies(earlier);
@@ -3168,6 +3185,179 @@ public final class Workbench extends BorderPane implements AutoCloseable {
                 .setAll(apply, button(translations.translate("action.cancel"), "cancel-tool", this::cancelTool));
         refresh();
         return apply;
+    }
+
+    private void beginEmboss() {
+        if (!(selected() instanceof Feature.Sketch sketch)) {
+            throw new IllegalArgumentException(translations.translate("gui.select_a_closed_sketch_profile_first"));
+        }
+        cancelTool();
+        tool = Tool.EMBOSS;
+        form.getChildren().clear();
+        fields.clear();
+        selectionLabel.setText(translations.translate("action.emboss"));
+        selectionLabel.setGraphic(OperationIcons.icon("emboss"));
+        form.getChildren().add(new Label(sketchReferenceName(sketch.id())));
+        var profiles = extrusionRegions(sketch, form);
+        modificationSelection = new Label(translations.translate("emboss.pickFaces"));
+        modificationSelection.setWrapText(true);
+        form.getChildren().add(modificationSelection);
+        var effect = new ComboBox<Boolean>();
+        effect.setId("emboss-effect");
+        effect.getItems().setAll(false, true);
+        effect.setValue(false);
+        UiText.choices(effect, cut -> translations.translate(cut ? "emboss.cut" : "emboss.raise"));
+        form.getChildren().add(InspectorDetails.field(new Label(translations.translate("emboss.effect")), effect));
+        var depth = field("emboss-depth", translations.translate("dimension.depth"), 1);
+        var horizontal = field("emboss-horizontal", translations.translate("dimension.horizontal"), 0);
+        var vertical = field("emboss-vertical", translations.translate("dimension.vertical"), 0);
+        var angle = numericField("emboss-angle", 0, ParameterUnit.DEG);
+        form.getChildren().add(InspectorDetails.field(new Label(translations.translate("dimension.angle")), angle));
+        var flip = new CheckBox(translations.translate("emboss.flipNormal"));
+        var chain = new CheckBox(translations.translate("emboss.tangentChain"));
+        chain.setSelected(true);
+        form.getChildren().addAll(flip, chain);
+        var dimensions = Map.of("depth", depth, "horizontal", horizontal, "vertical", vertical, "angle", angle);
+        finish = button(translations.translate("gui.commit"), "commit-emboss", () -> {
+            var body = controller.build().bodies().stream()
+                    .filter(b -> b.id().equals(modificationBody))
+                    .findFirst()
+                    .orElseThrow();
+            var definition = new BodyEmboss(
+                    new Feature.ProfileRef(sketch.id(), profiles.profileId(sketch)),
+                    body.output(),
+                    modificationFaces.stream()
+                            .map(index -> EmbossFace.attach(index, body.planarFaces(), body.cylindricalFaces()))
+                            .toList(),
+                    number(depth, "depth"),
+                    number(horizontal, "horizontal"),
+                    number(vertical, "vertical"),
+                    number(angle, "angle"),
+                    flip.isSelected(),
+                    chain.isSelected());
+            String id =
+                    "emboss-" + controller.snapshot().document().uuidGenerator().next();
+            var parameters = formulaParameters();
+            for (var entry : dimensions.entrySet()) {
+                var expression = entry.getValue().expression();
+                if (!Expressions.isNumber(expression)) {
+                    parameters = parameters.bind(new ParameterSet.Target(id, entry.getKey()), expression);
+                }
+            }
+            controller.add(definition.feature(id), parameters);
+            selectedBody = null;
+            selectedFeature = id;
+            cancelTool();
+        });
+        finish.getStyleClass().add("primary");
+        toolActions
+                .getChildren()
+                .setAll(finish, button(translations.translate("action.cancel"), "cancel-tool", this::cancelTool));
+        Runnable update = () -> finish.setDisable(modificationFaces.isEmpty()
+                || !profiles.whole().isSelected() && profiles.selectedIds().isEmpty());
+        profiles.onChange(update);
+        viewport.pickExtrusionStartPlane(
+                name -> false,
+                plane -> {},
+                id -> false,
+                (body, index) -> {
+                    selectModificationFace(body.id(), index);
+                    if (modificationFaces.isEmpty()) {
+                        modificationSelection.setText(translations.translate("emboss.pickFaces"));
+                    }
+                    update.run();
+                    return true;
+                },
+                null,
+                controller.build().bodies().stream()
+                        .map(DocumentController.Body::id)
+                        .collect(java.util.stream.Collectors.toSet()));
+        viewport.extrusionHandle(sketch, 1, value -> depth.setExpression(format(value)), () -> {});
+        depth.textProperty().addListener((o, a, b) -> {
+            try {
+                var value = depth.value();
+                if (Double.isFinite(value)) {
+                    effect.setValue(value < 0);
+                    viewport.updateExtrusionDistance(value);
+                }
+            } catch (IllegalArgumentException incomplete) {
+                // Incomplete formulas are validated on commit.
+            }
+        });
+        effect.setOnAction(event -> attempt(() -> {
+            var value = number(depth, "depth");
+            if ((value < 0) != effect.getValue()) {
+                var expression = depth.expression();
+                depth.setExpression(
+                        Expressions.isNumber(expression) ? Double.toString(-value) : "-(" + expression + ")");
+            }
+        }));
+        dimensions.values().forEach(input -> input.setOnAction(event -> finish.fire()));
+        update.run();
+        refresh();
+    }
+
+    private void inspectConstruction(ConstructionFeature construction) {
+        var details = new InspectorDetails();
+        for (var input : construction.inputs()) {
+            details.row(
+                    translations.translate("construction.input"),
+                    ConstructionEditor.inputLabel(input, controller, translations));
+        }
+        var valueKey = ConstructionEditor.valueKey(construction.tool());
+        if (valueKey != null) {
+            var displayed = ConstructionEditor.usesPercentage(construction.tool())
+                    ? percentageText(construction.value())
+                    : numericText(construction.value());
+            details.row(translations.translate(valueKey), displayed);
+        }
+        var edit = new Button(translations.translate("construction.edit"));
+        edit.setId("construction-edit");
+        edit.setOnAction(event -> beginConstruction(construction.tool(), construction));
+        form.getChildren().addAll(details, edit);
+    }
+
+    private void inspectEmboss(Feature feature) {
+        var emboss = BodyEmboss.from(feature);
+        var details = new InspectorDetails();
+        details.row(
+                translations.translate("gui.input_sketch"),
+                sketchReferenceName(emboss.profile().sketchId()));
+        details.row(translations.translate("gui.input_body"), targetLabel(emboss.target()));
+        details.row(
+                translations.translate("emboss.effect"),
+                translations.translate(emboss.depth() < 0 ? "emboss.cut" : "emboss.raise"));
+        form.getChildren().add(details);
+        dimension(feature, "depth", emboss.depth());
+        dimension(feature, "horizontal", emboss.horizontal());
+        dimension(feature, "vertical", emboss.vertical());
+        dimension(feature, "angle", emboss.angle(), ParameterUnit.DEG);
+        var flip = new CheckBox(translations.translate("emboss.flipNormal"));
+        var chain = new CheckBox(translations.translate("emboss.tangentChain"));
+        flip.setSelected(emboss.flipNormal());
+        chain.setSelected(emboss.tangentChain());
+        javafx.event.EventHandler<javafx.event.ActionEvent> update =
+                event -> attempt(() -> controller.replaceFeature(new BodyEmboss(
+                                emboss.profile(),
+                                emboss.target(),
+                                emboss.faces(),
+                                emboss.depth(),
+                                emboss.horizontal(),
+                                emboss.vertical(),
+                                emboss.angle(),
+                                flip.isSelected(),
+                                chain.isSelected())
+                        .feature(feature.id())));
+        flip.setOnAction(update);
+        chain.setOnAction(update);
+        form.getChildren()
+                .addAll(
+                        flip,
+                        chain,
+                        button(
+                                translations.translate("emboss.editProfile"),
+                                "edit-emboss-profile",
+                                () -> beginProfileEdit(feature, emboss.profile().sketchId())));
     }
 
     private void beginFinish(boolean rounded) {
@@ -4462,12 +4652,9 @@ public final class Workbench extends BorderPane implements AutoCloseable {
     }
 
     private void populateSolidCommands(MenuButton solidCommands) {
-        for (var command : List.of(extrude, revolve, sweep, rib, cut, fillet, chamfer, shell, splitBody, joinBodies)) {
-            var item = command == rib
-                    ? ribMenuItem()
-                    : menuItem(
-                            command.getText(), command.getId(), command != revolve && command != sweep, command::fire);
-            if (command != rib) item.setGraphic(OperationIcons.icon(command.getId()));
+        for (var command :
+                List.of(extrude, revolve, sweep, rib, emboss, cut, fillet, chamfer, shell, splitBody, joinBodies)) {
+            var item = command == rib ? ribMenuItem() : solidCommandItem(command);
             item.disableProperty().bind(disabledProperty().or(command.disabledProperty()));
             solidCommands.getItems().add(item);
         }
@@ -4487,6 +4674,23 @@ public final class Workbench extends BorderPane implements AutoCloseable {
         var item = new CustomMenuItem(caption);
         item.setText(rib.getText());
         configureMenuItem(item, rib.getId(), true, rib::fire);
+        return item;
+    }
+
+    private MenuItem solidCommandItem(Button command) {
+        var id = command.getId();
+        var icon = OperationIcons.icon(id);
+        if (!id.equals("emboss")) {
+            var item = menuItem(command.getText(), id, command != revolve && command != sweep, command::fire);
+            item.setGraphic(icon);
+            return item;
+        }
+        var caption = new Label(command.getText(), icon);
+        ShortcutLabels.installOperationCaption(
+                caption, KeyboardShortcuts.letter(id).orElseThrow());
+        var item = new CustomMenuItem(caption);
+        item.setText(command.getText());
+        configureMenuItem(item, id, false, command::fire);
         return item;
     }
 
@@ -4805,6 +5009,7 @@ public final class Workbench extends BorderPane implements AutoCloseable {
                 case "rib" -> rib.fire();
                 case "sweep" -> sweep.fire();
                 case "revolve" -> revolve.fire();
+                case "emboss" -> emboss.fire();
                 case "loft" -> fire(loft);
                 case "cut" -> cut.fire();
                 case "split-body" -> splitBody.fire();
@@ -5084,6 +5289,7 @@ public final class Workbench extends BorderPane implements AutoCloseable {
                 || document.features().subList(0, document.cursor()).stream()
                         .noneMatch(f -> f.id().equals(sketch.id()))) {
             extrude.setDisable(true);
+            emboss.setDisable(true);
             cut.setDisable(true);
             return;
         }
@@ -5091,6 +5297,7 @@ public final class Workbench extends BorderPane implements AutoCloseable {
                 || validSketchProfiles.computeIfAbsent(
                         sketch.id(), id -> dev.voxelbrew.engine.sketch.SketchProfiles.hasProfile(c.geometry()));
         extrude.setDisable(!available);
+        emboss.setDisable(!available || controller.rebuilding() || !controller.hasEditableBodies());
         cut.setDisable(!available
                 || sketch.profile() instanceof Feature.Rectangle
                 || controller.rebuilding()

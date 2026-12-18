@@ -48,6 +48,11 @@ class GeometryInputs {
                         CutTargets.throughTargets(custom).bodies());
             case Feature.ThroughCut cut -> targets(cut.profile(), List.of(cut.body()));
             case Feature.Custom custom
+            when BodyEmboss.matches(custom) -> {
+                var emboss = BodyEmboss.from(custom);
+                yield targets(emboss.profile(), List.of(emboss.target()));
+            }
+            case Feature.Custom custom
             when BodyLoft.matches(custom) -> {
                 var loft = BodyLoft.from(custom);
                 var inputs = new ArrayList<>(loft.targets());

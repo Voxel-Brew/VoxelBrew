@@ -247,6 +247,41 @@ message MultiThroughCut {
   ThroughCut first = 1;
   repeated BodyRef additional_targets = 2;
 }
+message BodyEmboss {
+  ProfileRef profile = 1;
+  BodyRef target = 2;
+  repeated uint32 faces = 3;  // Version 1 face ordinals.
+  double depth = 4;
+  double horizontal = 5;
+  double vertical = 6;
+  double angle = 7;
+  bool flip_normal = 8;
+  bool tangent_chain = 9;
+  repeated EmbossFace supports = 10;
+}
+message EmbossFace {
+  message Plane {
+    double nx = 1;
+    double ny = 2;
+    double nz = 3;
+    uint32 rank = 4;
+    uint32 count = 5;
+  }
+  message Cylinder {
+    double x = 1;
+    double y = 2;
+    double z = 3;
+    double dx = 4;
+    double dy = 5;
+    double dz = 6;
+    double radius = 7;
+    bool inward = 8;
+  }
+  oneof surface {
+    Plane plane = 1;
+    Cylinder cylinder = 2;
+  }
+}
 // Payload for the built-in body extrusion stored in the versioned Custom
 // feature envelope.
 message BodyExtrusion {

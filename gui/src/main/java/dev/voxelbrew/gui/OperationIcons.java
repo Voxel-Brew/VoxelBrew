@@ -45,6 +45,7 @@ final class OperationIcons {
                         "M10 1L13 4L10 7L7 4Z M19 10L16 13L13 10L16 7Z M10 19L7 16L10 13L13 16Z M1 10L4 7L7 10L4 13Z";
                     case "chamfer" -> "M2 19V9L9 2H19 M6 19V11L11 6H19 M2 19H6 M19 2V6";
                     case "shell" -> "M2 6L10 2L18 6V15L10 19L2 15Z M2 6L10 10L18 6 M10 10V19 M6 6L10 4L14 6L10 8Z";
+                    case "emboss" -> "M2 9Q10 3 18 9V16Q10 11 2 17Z M6 13V9Q10 7 14 9V12";
                     case "split-body" -> "M1 6L7 3L7 17L1 14Z M13 3L19 6V14L13 17Z M10 1V5 M10 8V12 M10 15V19";
                     default -> throw new IllegalArgumentException("Unknown operation: " + command);
                 });

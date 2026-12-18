@@ -170,12 +170,15 @@ public final class DocumentController implements AutoCloseable {
                             && cached.id().equals(b.id())) {
                         return cached;
                     }
+                    var mesh = b.solid().tessellate(MeshOptions.DEFAULT);
                     return new Body(
                             b.id(),
                             b.output(),
-                            b.solid().tessellate(MeshOptions.DEFAULT),
+                            mesh,
                             b.solid().volume(),
                             b.solid().planarFaces(),
+                            b.solid().cylindricalFaces(),
+                            TechnicalEdges.from(mesh),
                             b.solid().faceEdges(),
                             b.solid().edgeSamples(),
                             b.solid().bounds());
@@ -204,6 +207,7 @@ public final class DocumentController implements AutoCloseable {
             MeshData mesh,
             double volume,
             List<dev.voxelbrew.api.model.geometry.PlanarFace> planarFaces,
+            List<dev.voxelbrew.engine.geometry.CylindricalFace> cylindricalFaces,
             TechnicalEdges edges,
             int[] faceEdges,
             double[] edgeSamples,
@@ -238,11 +242,22 @@ public final class DocumentController implements AutoCloseable {
                 int[] faceEdges,
                 double[] edgeSamples,
                 dev.voxelbrew.api.model.geometry.Bounds bounds) {
-            this(id, output, mesh, volume, planarFaces, TechnicalEdges.from(mesh), faceEdges, edgeSamples, bounds);
+            this(
+                    id,
+                    output,
+                    mesh,
+                    volume,
+                    planarFaces,
+                    List.of(),
+                    TechnicalEdges.from(mesh),
+                    faceEdges,
+                    edgeSamples,
+                    bounds);
         }
 
         public Body {
             planarFaces = List.copyOf(planarFaces);
+            cylindricalFaces = List.copyOf(cylindricalFaces);
             faceEdges = faceEdges.clone();
             edgeSamples = edgeSamples.clone();
         }

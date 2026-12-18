@@ -106,8 +106,6 @@ public final class Workbench extends BorderPane implements AutoCloseable {
 
     private final FeatureTimeline timeline;
 
-    private final ToggleButton modelPaneToggle;
-
     private final Button undo, redo;
 
     private final MenuItem export;
@@ -174,7 +172,7 @@ public final class Workbench extends BorderPane implements AutoCloseable {
     private final Map<String, Boolean> validSketchProfiles = new HashMap<>();
     private final Map<String, Boolean> validRevolutionProfiles = new HashMap<>();
 
-    private final Map<Tab, QuickMenu> quickMenus = new LinkedHashMap<>();
+    private final List<QuickMenu> quickMenus = new ArrayList<>();
 
     private final UpdateDialog.Factory updates;
 
@@ -213,8 +211,6 @@ public final class Workbench extends BorderPane implements AutoCloseable {
     private Label modificationSelection;
 
     private String selectedFeature, selectedBody;
-
-    private SketchEditor.Draw initialSketchTool = SketchEditor.Draw.SELECT;
 
     private PrintingPane printing;
 
@@ -346,7 +342,11 @@ public final class Workbench extends BorderPane implements AutoCloseable {
             visibility.setTooltip(visibilityHint);
             visibility.setOnAction(event -> {
                 var entry = getItem();
-                toggleVisibility(visibilityKind(getTreeItem()), entry == null ? null : entry.id());
+                var kind = visibilityKind();
+                if (entry != null && kind != null) {
+                    viewport.toggleVisibility(kind, entry.id());
+                    refreshStatus();
+                }
             });
             visibility.setOnMouseClicked(MouseEvent::consume);
             viewport.visibilityRevisionProperty().addListener(new WeakInvalidationListener(visibilityListener));
@@ -463,7 +463,7 @@ public final class Workbench extends BorderPane implements AutoCloseable {
                 setGraphic(null);
                 return;
             }
-            var kind = visibilityKind(getTreeItem());
+            var kind = visibilityKind();
             if (kind != null) {
                 visibility.setId(kind.name().toLowerCase(Locale.ROOT)
                         + "-visibility"
@@ -476,16 +476,27 @@ public final class Workbench extends BorderPane implements AutoCloseable {
             }
         }
 
+        private Viewport.VisibilityKind visibilityKind() {
+            var row = getTreeItem();
+            if (row == null) return null;
+            if (row == bodyRows || row.getValue().body() && row.getValue().id() != null) {
+                return Viewport.VisibilityKind.BODY;
+            }
+            if (row == sketchRows || row.getParent() == sketchRows) return Viewport.VisibilityKind.SKETCH;
+            if (row == planeRows || row.getParent() == planeRows) return Viewport.VisibilityKind.PLANE;
+            return null;
+        }
+
         private void updateVisibility() {
             var entry = getItem();
-            var kind = visibilityKind(getTreeItem());
+            var kind = visibilityKind();
             if (entry == null || isEmpty() || kind == null) return;
             visibility.setDisable(!viewport.canToggleVisibility(kind, entry.id()));
             boolean visible = viewport.modelItemVisible(kind, entry.id());
             eye.setContent(visible ? EYE_PATH : HIDDEN_EYE_PATH);
             String label =
                     translations.translate(visible ? "gui.visibility.hide" : "gui.visibility.show", entry.label());
-            visibilityHint.setText(KeyboardShortcuts.describe(translations, "toggle-visibility", label));
+            visibilityHint.setText(label);
             visibility.setAccessibleText(label);
             visibility.setAccessibleHelp(label);
         }
@@ -992,6 +1003,8 @@ public final class Workbench extends BorderPane implements AutoCloseable {
         operationsIcon.setMouseTransparent(true);
         solidCommands.setGraphic(operationsIcon);
         UiHelp.menu(solidCommands, translations);
+        loft = loftMenuItem();
+        populateSolidCommands(solidCommands);
         sketchCommands.getStyleClass().add("command-group");
         var constructionMenu = constructionMenu();
         var toolbar = new FlowPane(10, 6, sketchCommands, solidCommands, constructionMenu);
@@ -1035,8 +1048,10 @@ public final class Workbench extends BorderPane implements AutoCloseable {
             }
         };
         split.setDividerPositions(0.18, 0.78);
-        modelPaneToggle = designerPaneToggle("model", split, left, 0, 0);
-        var paneControls = new HBox(2, modelPaneToggle, designerPaneToggle("properties", split, inspector, 1, 1));
+        var paneControls = new HBox(
+                2,
+                designerPaneToggle("model", split, left, 0, 0),
+                designerPaneToggle("properties", split, inspector, 1, 1));
         paneControls.getStyleClass().add("viewport-pane-controls");
         paneControls.setMaxSize(Region.USE_PREF_SIZE, Region.USE_PREF_SIZE);
         StackPane.setAlignment(paneControls, Pos.TOP_LEFT);
@@ -1048,8 +1063,6 @@ public final class Workbench extends BorderPane implements AutoCloseable {
         designTab = new Tab(translations.translate("tab.Designer"), design);
         designTab.setId("workspace-design");
         designTab.setClosable(false);
-        loft = loftMenuItem();
-        populateSolidCommands(solidCommands);
         printTab = new Tab(translations.translate("tab.Slicer"));
         printTab.setId("workspace-print");
         printTab.setClosable(false);
@@ -1063,8 +1076,8 @@ public final class Workbench extends BorderPane implements AutoCloseable {
         workspaces = new TabPane(designTab, printTab, printerTab, deviceTab);
         configureWorkspaceTabs();
         setCenter(workspaces);
-        quickMenus.put(designTab, viewport.quickMenu(this, this::designQuickMenu, this::quickWorkspaces));
-        quickMenus.put(printerTab, printer.quickMenu(this, this::quickWorkspaces));
+        quickMenus.add(viewport.quickMenu(this, this::designQuickMenu, this::quickWorkspaces));
+        quickMenus.add(printer.quickMenu(this, this::quickWorkspaces));
         timeline = new FeatureTimeline(
                 translations,
                 position -> attempt(() -> controller.cursor(position)),
@@ -1140,7 +1153,7 @@ public final class Workbench extends BorderPane implements AutoCloseable {
             printing.onExport3mf(() -> exportDocument("3mf"));
             printing.onConfigureDevices(printer::configure);
             printTab.setContent(printing);
-            quickMenus.put(printTab, printing.quickMenu(this, this::quickWorkspaces));
+            quickMenus.add(printing.quickMenu(this, this::quickWorkspaces));
             printing.setDark(getStyleClass().contains("dark"));
             printing.documentChanged();
             if (pendingSlicerFace != null
@@ -1222,7 +1235,6 @@ public final class Workbench extends BorderPane implements AutoCloseable {
         radial.add(QuickMenu.Action.button(undo, "↶"));
         radial.add(QuickMenu.Action.button(redo, "↷"));
         var additional = new ArrayList<>(List.of(
-                QuickMenu.Action.menu(loft, ""),
                 QuickMenu.Action.button(parameters, "ƒ"),
                 QuickMenu.Action.button(shell, "□"),
                 QuickMenu.Action.button(emboss, "▰"),
@@ -1230,15 +1242,6 @@ public final class Workbench extends BorderPane implements AutoCloseable {
                 QuickMenu.Action.button(rib, "◿"),
                 QuickMenu.Action.button(joinBodies, "⊕"),
                 QuickMenu.Action.menu(export, "⇥")));
-        for (var draw : List.of(SketchEditor.Draw.LINE, SketchEditor.Draw.RECTANGLE, SketchEditor.Draw.CIRCLE)) {
-            additional.add(new QuickMenu.Action(
-                    "sketch-tool-" + draw.name().toLowerCase(Locale.ROOT),
-                    translations.translate("draw." + draw.name()),
-                    "",
-                    constrainedSketch.disabledProperty(),
-                    null,
-                    () -> startSketchTool(draw)));
-        }
         for (var node : toolActions.getChildren()) {
             if (node instanceof ButtonBase button) additional.add(QuickMenu.Action.button(button, "✓"));
         }
@@ -1308,7 +1311,7 @@ public final class Workbench extends BorderPane implements AutoCloseable {
                 index >= 0 && index < tabs.size();
                 index += direction) {
             if (tabs.get(index).isDisable()) continue;
-            selectWorkspace(tabs.get(index));
+            workspaces.getSelectionModel().select(index);
             return;
         }
     }
@@ -1320,10 +1323,7 @@ public final class Workbench extends BorderPane implements AutoCloseable {
     }
 
     private void selectWorkspace(Tab tab) {
-        if (!tab.isDisable()) {
-            workspaces.getSelectionModel().select(tab);
-            workspaces.requestFocus();
-        }
+        if (!tab.isDisable()) workspaces.getSelectionModel().select(tab);
     }
 
     private void refresh() {
@@ -2260,7 +2260,7 @@ public final class Workbench extends BorderPane implements AutoCloseable {
     }
 
     private void editSketch(Feature.Sketch sketch) {
-        openSketch(sketch, sketch.plane(), SketchEditor.Draw.SELECT);
+        openSketch(sketch, sketch.plane());
     }
 
     private void beginPlaneSelection(Feature.Sketch repair) {
@@ -2363,14 +2363,13 @@ public final class Workbench extends BorderPane implements AutoCloseable {
             return;
         }
         var repair = planeRepair;
-        var draw = initialSketchTool;
         log.info(
                 "Selected sketch plane {}{}",
                 plane.id(),
                 plane.support() == null ? "" : " on " + plane.support().body());
         cancelTool();
         if (repair == null) {
-            openSketch(null, plane, draw);
+            openSketch(null, plane);
         } else {
             // Keep identities, geometry and parameter bindings; reattachment is one undoable edit.
             var placement = plane.withOffset(repair.plane().offsetZ());
@@ -2405,7 +2404,7 @@ public final class Workbench extends BorderPane implements AutoCloseable {
         }
     }
 
-    private void openSketch(Feature.Sketch sketch, Feature.Plane plane, SketchEditor.Draw draw) {
+    private void openSketch(Feature.Sketch sketch, Feature.Plane plane) {
         cancelTool();
         var before = controller.snapshot();
         if (controller.ioBusy() || controller.rebuilding()) {
@@ -2423,8 +2422,6 @@ public final class Workbench extends BorderPane implements AutoCloseable {
                 features,
                 before.document().parameters(),
                 translations,
-                configurationStore,
-                draw,
                 (result, parameters) -> {
                     var current = controller.snapshot();
                     if (!before.document().id().equals(current.document().id())
@@ -4013,7 +4010,6 @@ public final class Workbench extends BorderPane implements AutoCloseable {
         modificationBody = null;
         planeSnapshot = null;
         planeRepair = null;
-        initialSketchTool = SketchEditor.Draw.SELECT;
         viewport.stopPlaneSelection();
         viewport.stopDrawing();
         viewport.clearHandle();
@@ -4513,7 +4509,7 @@ public final class Workbench extends BorderPane implements AutoCloseable {
         backupTimer.stop();
         if (gcodeWindow != null) gcodeWindow.close();
         if (exportNotification != null) exportNotification.hide();
-        quickMenus.values().forEach(QuickMenu::close);
+        quickMenus.forEach(QuickMenu::close);
         if (mcpServer != null) mcpServer.close();
         if (constructionEditor != null) constructionEditor.close();
         closeRevolutionEditor();
@@ -4659,12 +4655,7 @@ public final class Workbench extends BorderPane implements AutoCloseable {
         for (var command :
                 List.of(extrude, revolve, sweep, rib, emboss, cut, fillet, chamfer, shell, splitBody, joinBodies)) {
             var item = command == rib ? ribMenuItem() : solidCommandItem(command);
-            item.disableProperty()
-                    .bind(designTab
-                            .selectedProperty()
-                            .not()
-                            .or(disabledProperty())
-                            .or(command.disabledProperty()));
+            item.disableProperty().bind(disabledProperty().or(command.disabledProperty()));
             solidCommands.getItems().add(item);
         }
         solidCommands.getItems().add(1, loft);
@@ -4679,7 +4670,7 @@ public final class Workbench extends BorderPane implements AutoCloseable {
 
     private MenuItem ribMenuItem() {
         var caption = new Label(rib.getText(), OperationIcons.icon(rib.getId()));
-        ShortcutLabels.installBinding(caption, rib.getId(), true);
+        ShortcutLabels.install(caption, KeyboardShortcuts.letter(rib.getId()).orElseThrow());
         var item = new CustomMenuItem(caption);
         item.setText(rib.getText());
         configureMenuItem(item, rib.getId(), true, rib::fire);
@@ -4706,12 +4697,11 @@ public final class Workbench extends BorderPane implements AutoCloseable {
     private MenuItem loftMenuItem() {
         String name = translations.translate("loft.name");
         var caption = new Label(name, OperationIcons.icon("loft"));
-        ShortcutLabels.installBinding(caption, "loft", true);
+        ShortcutLabels.install(caption, KeyboardShortcuts.letter("loft").orElseThrow());
         var item = new CustomMenuItem(caption);
         item.setText(name);
         configureMenuItem(item, "loft", false, () -> editLoft(null));
-        item.disableProperty()
-                .bind(designTab.selectedProperty().not().or(disabledProperty()).or(loftUnavailable));
+        item.disableProperty().bind(disabledProperty().or(loftUnavailable));
         return item;
     }
 
@@ -4752,10 +4742,7 @@ public final class Workbench extends BorderPane implements AutoCloseable {
         toggle.setId("toggle-" + name + "-pane");
         toggle.getStyleClass().addAll("view-cube-control", "viewport-pane-control");
         toggle.setAccessibleText(label);
-        UiHelp.describe(
-                toggle,
-                KeyboardShortcuts.describe(
-                        translations, toggle.getId(), translations.translate("help.toggle-designer-pane", label)));
+        UiHelp.describe(toggle, translations.translate("help.toggle-designer-pane", label));
         toggle.setSelected(true);
         toggle.setOnAction(new EventHandler<ActionEvent>() {
             private double expandedPosition;
@@ -4849,7 +4836,8 @@ public final class Workbench extends BorderPane implements AutoCloseable {
         for (int index = 0; index < workspaces.getTabs().size(); index++) {
             var tab = workspaces.getTabs().get(index);
             var functionKey = KeyboardShortcuts.primary(tab.getId()).getDisplayText();
-            var numberKey = KeyboardShortcuts.workspaceNumber(index).getDisplayText();
+            var numberKey =
+                    KeyCombination.keyCombination("Shortcut+" + (index + 1)).getDisplayText();
             tab.setText(tab.getText() + " (" + functionKey + ")");
             tab.setTooltip(UiHelp.tooltip(UiHelp.baseDescription(translations, tab.getId())
                     + "\n"
@@ -4857,7 +4845,7 @@ public final class Workbench extends BorderPane implements AutoCloseable {
         }
         workspaces.setId("workspaces");
         workspaces.getSelectionModel().selectedItemProperty().addListener((o, a, b) -> {
-            quickMenus.values().forEach(QuickMenu::hide);
+            quickMenus.forEach(QuickMenu::hide);
             if (a == deviceTab || b == deviceTab) device.setWorkspaceActive(b == deviceTab);
             if (b == printTab && printTab.isDisable()) {
                 workspaces.getSelectionModel().select(designTab);
@@ -4941,76 +4929,6 @@ public final class Workbench extends BorderPane implements AutoCloseable {
         return true;
     }
 
-    private Viewport.VisibilityKind visibilityKind(TreeItem<Entry> row) {
-        if (row == null) return null;
-        if (row == bodyRows || row.getValue().body() && row.getValue().id() != null) {
-            return Viewport.VisibilityKind.BODY;
-        }
-        if (row == sketchRows || row.getParent() == sketchRows) return Viewport.VisibilityKind.SKETCH;
-        if (row == planeRows || row.getParent() == planeRows) return Viewport.VisibilityKind.PLANE;
-        return null;
-    }
-
-    private void toggleVisibility(Viewport.VisibilityKind kind, String id) {
-        if (kind != null && viewport.canToggleVisibility(kind, id)) {
-            viewport.toggleVisibility(kind, id);
-            refreshStatus();
-        }
-    }
-
-    private void toggleSelectedVisibility() {
-        var row = tree.getSelectionModel().getSelectedItem();
-        var kind = visibilityKind(row);
-        if (kind != null) {
-            toggleVisibility(kind, row.getValue().id());
-        } else if (selectedBody != null) {
-            toggleVisibility(Viewport.VisibilityKind.BODY, selectedBody);
-        } else if (selected() instanceof Feature.Sketch) {
-            toggleVisibility(Viewport.VisibilityKind.SKETCH, selectedFeature);
-        } else if (selectedFeature != null && controller.build().construction().containsKey(selectedFeature)) {
-            toggleVisibility(Viewport.VisibilityKind.PLANE, selectedFeature);
-        }
-    }
-
-    private void deleteSelectedFeature() {
-        if (selectedBody != null
-                || selectedFeature == null
-                || tool != Tool.NONE
-                || controller.ioBusy()
-                || controller.rebuilding()
-                || controller.hasPreview()) return;
-        var document = controller.snapshot().document();
-        for (int index = 0; index < document.cursor(); index++) {
-            if (document.features().get(index).id().equals(selectedFeature)) {
-                int position = index;
-                attempt(() -> controller.deleteFeatures(position, position + 1));
-                return;
-            }
-        }
-    }
-
-    private void computeAll() {
-        if (tool == Tool.NONE && !controller.ioBusy() && !controller.rebuilding()) {
-            controller.rebuild();
-        }
-    }
-
-    private void startSketchTool(SketchEditor.Draw draw) {
-        if (constrainedSketch.isDisabled()) return;
-        if (tool != Tool.PLANE || planeRepair != null) constrainedSketch.fire();
-        if (tool == Tool.PLANE) initialSketchTool = draw;
-    }
-
-    private void showCommandSearch() {
-        var active = workspaces.getSelectionModel().getSelectedItem();
-        var menu = quickMenus.get(active);
-        if (menu != null) {
-            menu.search(configurationStore, active.getId());
-        } else if (active == deviceTab) {
-            CommandToolbox.show(this, translations, configurationStore, active.getId(), device.searchActions());
-        }
-    }
-
     private void escape() {
         if (printing != null && (printing.cancelPlateRename() || printing.cancelDrag())) return;
         if (tree.getEditingItem() != null) {
@@ -5035,14 +4953,17 @@ public final class Workbench extends BorderPane implements AutoCloseable {
             if (isDisabled() || menuBar.getMenus().stream().anyMatch(Menu::isShowing)) return;
             var focus = getScene().getFocusOwner();
             if (KeyboardShortcuts.textUndo(e, focus)) return;
+            if (e.getCode() == KeyCode.ESCAPE) {
+                escape();
+                e.consume();
+                return;
+            }
             String action = KeyboardShortcuts.match(KeyboardShortcuts.Scope.DOCUMENT, e, focus);
             if (action != null) {
                 // Consume before opening a modal nested event loop, and use the same
                 // enabled-state gates as the visible controls.
-                KeyboardShortcuts.consume(e, getScene());
+                e.consume();
                 switch (action) {
-                    case "cancel-tool" -> escape();
-                    case "command-search" -> showCommandSearch();
                     case "new" -> fire(newItem);
                     case "open" -> fire(openItem);
                     case "import" -> fire(importItem);
@@ -5084,15 +5005,6 @@ public final class Workbench extends BorderPane implements AutoCloseable {
                     constructionMenu.requestFocus();
                     constructionMenu.show();
                 }
-                case "fillet" -> fillet.fire();
-                case "toggle-visibility" -> toggleSelectedVisibility();
-                case "delete-feature" -> deleteSelectedFeature();
-                case "compute-all" -> computeAll();
-                case "toggle-view-cube" -> viewport.toggleViewCube();
-                case "toggle-model-pane" -> modelPaneToggle.fire();
-                case "sketch-tool-line" -> startSketchTool(SketchEditor.Draw.LINE);
-                case "sketch-tool-rectangle" -> startSketchTool(SketchEditor.Draw.RECTANGLE);
-                case "sketch-tool-circle" -> startSketchTool(SketchEditor.Draw.CIRCLE);
                 case "extrude" -> extrude.fire();
                 case "rib" -> rib.fire();
                 case "sweep" -> sweep.fire();

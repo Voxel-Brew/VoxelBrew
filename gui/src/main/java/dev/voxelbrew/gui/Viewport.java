@@ -108,8 +108,6 @@ public final class Viewport extends StackPane {
     private List<Path> profileCurves = List.of();
 
     private boolean dark, edgesPending;
-    private boolean showViewCube = true;
-
     private boolean showDrawingDimensions;
     private Bounds modelBounds;
     private String selectedEdgeBody;
@@ -513,7 +511,6 @@ public final class Viewport extends StackPane {
             java.util.function.Supplier<List<QuickMenu.Action>> workspaces) {
         return new QuickMenu(
                 scene,
-                KeyboardShortcuts.Scope.DESIGN,
                 theme,
                 translations,
                 content,
@@ -797,9 +794,7 @@ public final class Viewport extends StackPane {
                     var screen = modelToScreen(model);
                     return screen == null ? null : drawingDimensions.screenToLocal(screen);
                 },
-                viewCube.isVisible()
-                        ? new Rectangle2D(cube.getMinX(), cube.getMinY(), cube.getWidth(), cube.getHeight())
-                        : Rectangle2D.EMPTY);
+                new Rectangle2D(cube.getMinX(), cube.getMinY(), cube.getWidth(), cube.getHeight()));
     }
 
     private void drawProfile() {
@@ -1187,12 +1182,6 @@ public final class Viewport extends StackPane {
         };
     }
 
-    void toggleViewCube() {
-        showViewCube = !showViewCube;
-        viewCube.setVisible(showViewCube && beforeProfileEdit == null);
-        requestLayout();
-    }
-
     void isolateProfile(boolean isolate) {
         if (isolate == (beforeProfileEdit != null)) return;
         if (isolate) {
@@ -1215,7 +1204,7 @@ public final class Viewport extends StackPane {
         sketchPicks.clear();
         profileCurves = List.of();
         aids.setVisible(!isolate && rendering != Rendering.Style.TECHNICAL);
-        viewCube.setVisible(!isolate && showViewCube);
+        viewCube.setVisible(!isolate);
         bodies.setMouseTransparent(isolate);
         construction.setVisible(!isolate);
         visibilityChanged();
@@ -1782,7 +1771,7 @@ public final class Viewport extends StackPane {
         double slope = Math.tan(Math.toRadians(camera.getFieldOfView() / 2));
         double slopeX = slope * scene.getWidth() / scene.getHeight();
         var occupied = new java.util.ArrayList<javafx.geometry.Bounds>();
-        if (viewCube.isVisible()) occupied.add(viewCube.getBoundsInParent());
+        occupied.add(viewCube.getBoundsInParent());
         for (var axis : axes) {
             var ends = axis.update(
                     world.getLocalToParentTransform(),

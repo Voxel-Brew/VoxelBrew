@@ -436,13 +436,12 @@ class WorkbenchUiTest {
                 .isNotNull();
         assertThat(fx(() -> node("#quick-extrude"))).isNotNull();
         assertThat(quickShortcut("extrude")).isEqualTo(KeyCode.E);
-        assertThat(fx(() -> ((javafx.scene.text.Text) node("#quick-cut").lookup(".shortcut-key")).getText()))
-                .isEqualTo(KeyboardShortcuts.primary("cut").getDisplayText());
+        assertThat(quickShortcut("cut")).isEqualTo(KeyCode.H);
         assertThat(fx(() -> ((Button) node("#quick-split-body"))
                         .lookupAll(".shortcut-caption Text").stream()
                                 .map(fragment -> ((javafx.scene.text.Text) fragment).getText())
                                 .toList()))
-                .contains(KeyboardShortcuts.primary("split-body").getDisplayText(), ")");
+                .contains("X", ")");
         assertThat(fx(() -> node("#quick-undo").isDisabled())).isTrue();
         fx(() -> {
             var popup = node("#quick-menu").getScene().getWindow();
@@ -839,16 +838,6 @@ class WorkbenchUiTest {
             assertThat(toggle.isDisabled()).isFalse();
             toggle.setSelected(true);
             assertThat(after.isEditable()).isTrue();
-            var editor = (CodeArea) after.lookup("#gcode-text");
-            editor.requestFocus();
-            editor.moveTo(editor.getLength());
-            return null;
-        });
-        key(KeyCode.S);
-        assertThat(fx(() -> ((GCodeEditor) node("#slicer-after-print-gcode")).getText()))
-                .isEqualTo("M400s");
-        fx(() -> {
-            var after = (GCodeEditor) node("#slicer-after-print-gcode");
             after.setText("M117 Project override");
             Screenshot.save(
                     stage.getScene(), Path.of(System.getProperty("voxelbrew.ui.artifacts"), "slicer-device-gcode.png"));
@@ -934,11 +923,11 @@ class WorkbenchUiTest {
         assertThat(selectedWorkspace()).isEqualTo("workspace-design");
         shortcut(KeyCode.DIGIT3, false);
         assertThat(selectedWorkspace()).isEqualTo("workspace-design");
-        shortcut(KeyCode.CLOSE_BRACKET, false);
+        shortcut(KeyCode.RIGHT, false);
         assertThat(selectedWorkspace()).isEqualTo("workspace-print");
-        shortcut(KeyCode.CLOSE_BRACKET, false);
+        shortcut(KeyCode.RIGHT, false);
         assertThat(selectedWorkspace()).isEqualTo("workspace-device");
-        shortcut(KeyCode.OPEN_BRACKET, false);
+        shortcut(KeyCode.LEFT, false);
         assertThat(selectedWorkspace()).isEqualTo("workspace-print");
         key(KeyCode.F8);
         assertThat(selectedWorkspace()).isEqualTo("workspace-device");
@@ -959,17 +948,17 @@ class WorkbenchUiTest {
         assertThat(selectedWorkspace()).isEqualTo("workspace-design");
         shortcut(KeyCode.DIGIT3, false);
         assertThat(selectedWorkspace()).isEqualTo("workspace-printer");
-        shortcut(KeyCode.OPEN_BRACKET, false);
+        shortcut(KeyCode.LEFT, false);
         ready();
         assertThat(selectedWorkspace()).isEqualTo("workspace-print");
-        shortcut(KeyCode.CLOSE_BRACKET, false);
+        shortcut(KeyCode.RIGHT, false);
         assertThat(selectedWorkspace()).isEqualTo("workspace-printer");
         shortcut(KeyCode.DIGIT1, false);
         assertThat(selectedWorkspace()).isEqualTo("workspace-design");
-        shortcut(KeyCode.CLOSE_BRACKET, false);
+        shortcut(KeyCode.RIGHT, false);
         ready();
         assertThat(selectedWorkspace()).isEqualTo("workspace-print");
-        shortcut(KeyCode.CLOSE_BRACKET, false);
+        shortcut(KeyCode.RIGHT, false);
         assertThat(selectedWorkspace()).isEqualTo("workspace-printer");
         fx(() -> {
             Screenshot.save(
@@ -984,13 +973,13 @@ class WorkbenchUiTest {
         });
         shortcut(KeyCode.DIGIT4, false);
         assertThat(selectedWorkspace()).isEqualTo("workspace-device");
-        shortcut(KeyCode.OPEN_BRACKET, false);
+        shortcut(KeyCode.LEFT, false);
         assertThat(selectedWorkspace()).isEqualTo("workspace-printer");
         shortcut(KeyCode.DIGIT5, false);
         assertThat(selectedWorkspace()).isEqualTo("workspace-future");
-        shortcut(KeyCode.OPEN_BRACKET, false);
+        shortcut(KeyCode.LEFT, false);
         assertThat(selectedWorkspace()).isEqualTo("workspace-device");
-        shortcut(KeyCode.CLOSE_BRACKET, false);
+        shortcut(KeyCode.RIGHT, false);
         assertThat(selectedWorkspace()).isEqualTo("workspace-future");
     }
 
@@ -5423,13 +5412,12 @@ class WorkbenchUiTest {
             assertThat(revolveMenuItem().isDisable()).isFalse();
             var hint = (javafx.scene.text.Text) node("#revolve").lookup(".shortcut-key");
             assertThat(hint).isNotNull();
-            assertThat(hint.getText())
-                    .isEqualTo(KeyboardShortcuts.primary("revolve").getDisplayText());
+            assertThat(hint.getText()).isEqualTo("R");
             assertThat(hint.isUnderline()).isTrue();
             return null;
         });
         key(KeyCode.ESCAPE);
-        modifiedKey(KeyCode.R, KeyCode.ALT, KeyCode.SHIFT);
+        key(KeyCode.R);
         ready();
         assertThat(awaitRevolutionPreview()).hasSize(1);
         assertThat(document().features()).containsExactly(sketch);
@@ -5694,11 +5682,10 @@ class WorkbenchUiTest {
                                     ((Pane) fragments).getChildren().getFirst())
                             .getText())
                     .isEqualTo("Żebro (");
-            assertThat(letter.getText())
-                    .isEqualTo(KeyboardShortcuts.primary("rib").getDisplayText());
+            assertThat(letter.getText()).isEqualTo("I");
             assertThat(letter.isUnderline()).isTrue();
             assertThat(item.getAccelerator()).isEqualTo(KeyboardShortcuts.primary("rib"));
-            workbench.fireEvent(new KeyEvent(KeyEvent.KEY_PRESSED, "", "", KeyCode.I, true, false, false, false));
+            workbench.fireEvent(new KeyEvent(KeyEvent.KEY_PRESSED, "", "", KeyCode.I, false, false, false, false));
             assertThat(node("#rib-profile")).isNotNull();
             workbench.viewport().standardView("Top");
             return null;
@@ -8675,7 +8662,7 @@ class WorkbenchUiTest {
                 .isEqualTo("Prostokąt");
         assertShortcutCaption("sketch-tool-rectangle", "Prostokąt", "r");
         assertShortcutCaption("sketch-tool-circle", "Okrąg (C)", "C");
-        assertRemappedCaption("sketch-tool-arc", "Łuk");
+        assertShortcutCaption("sketch-tool-arc", "Łuk (A)", "A");
         saveShortcutLabels("pl-light");
         assertThat(fx(() -> ((Button) node("#constraint-finish")).getText())).isEqualTo("Zakończ szkic");
         assertThat(fx(() -> ((Button) node("#constraint-alignment"))
@@ -9289,19 +9276,6 @@ class WorkbenchUiTest {
     private void key(KeyCode code) throws Exception {
         fx(() -> {
             robot.keyType(code);
-            return null;
-        });
-        Thread.sleep(100);
-    }
-
-    private void modifiedKey(KeyCode code, KeyCode... modifiers) throws Exception {
-        fx(() -> {
-            for (var modifier : modifiers) robot.keyPress(modifier);
-            try {
-                robot.keyType(code);
-            } finally {
-                for (int i = modifiers.length - 1; i >= 0; i--) robot.keyRelease(modifiers[i]);
-            }
             return null;
         });
         Thread.sleep(100);
@@ -11756,7 +11730,7 @@ class WorkbenchUiTest {
                         .findFirst()
                         .orElseThrow());
         assertThat(fx(loft::isDisable)).isTrue();
-        modifiedKey(KeyCode.T, KeyCode.SHIFT);
+        key(KeyCode.T);
         assertThat(fx(() -> workbench.lookup("#loft-section"))).isNull();
         var features = List.<Feature>of(
                 new Feature.Sketch(
@@ -11774,9 +11748,9 @@ class WorkbenchUiTest {
         ready();
         assertThat(fx(loft::isDisable)).isFalse();
         click("operations-menu");
-        assertLoftShortcutCaption("Loft");
+        assertLoftShortcutCaption("Loft", "t");
         key(KeyCode.ESCAPE);
-        modifiedKey(KeyCode.T, KeyCode.SHIFT);
+        key(KeyCode.T);
         assertThat(fx(() -> node("#loft-apply").isDisabled())).isTrue();
         click("cancel-tool");
         click("loft");
@@ -11839,12 +11813,10 @@ class WorkbenchUiTest {
     void polishLoftMenuUsesParenthesesWhenTheShortcutIsAbsentFromItsName() throws Exception {
         ready();
         click("operations-menu");
-        assertLoftShortcutCaption("Wyciągnięcie złożone");
+        assertLoftShortcutCaption("Wyciągnięcie złożone (T)", "T");
     }
 
-    private void assertLoftShortcutCaption(String label) throws Exception {
-        String letter = KeyboardShortcuts.primary("loft").getDisplayText();
-        String expected = label + " (" + letter + ")";
+    private void assertLoftShortcutCaption(String expected, String letter) throws Exception {
         fx(() -> {
             var item = node("#loft");
             var caption = (HBox) item.lookup(".shortcut-caption");
@@ -12009,7 +11981,7 @@ class WorkbenchUiTest {
         click("sketch-tool-select");
         sketchClick(20, 30, false);
         sketchClick(40, 15, true);
-        key(KeyCode.F);
+        click("sketch-operation-fillet");
         text("sketch-fillet-radius", "6");
         click("sketch-fillet");
         sketchReady();
@@ -13039,7 +13011,7 @@ class WorkbenchUiTest {
         key(KeyCode.K);
         click("choose-plane-xy");
         sketchReady();
-        modifiedKey(KeyCode.M, KeyCode.SHIFT);
+        key(KeyCode.M);
         assertThat(fx(() -> ((TextField) node("#sketch-type-search")).getText()))
                 .isEqualTo("");
         text("sketch-type-search", "CiRcLe");
@@ -13160,78 +13132,6 @@ class WorkbenchUiTest {
     }
 
     @Test
-    void fusionDesignKeysToggleViewsAndActOnTheSelectedModelItem() throws Exception {
-        openPrepared("plate-5mm.vxb");
-        var snapshot = document();
-        bodyTreeClick("Body 1", MouseButton.PRIMARY, 1);
-        var bodyId = fx(() -> workbench.controller().build().bodies().getFirst().id());
-        key(KeyCode.V);
-        assertThat(fx(() -> workbench.viewport().modelItemVisible(Viewport.VisibilityKind.BODY, bodyId)))
-                .isFalse();
-        key(KeyCode.V);
-        assertThat(fx(() -> workbench.viewport().modelItemVisible(Viewport.VisibilityKind.BODY, bodyId)))
-                .isTrue();
-        key(KeyCode.F);
-        assertThat(fx(() -> node("#modify-size"))).isNotNull();
-        key(KeyCode.ESCAPE);
-        var shortcutModifier = System.getProperty("os.name").startsWith("Mac") ? KeyCode.META : KeyCode.CONTROL;
-        modifiedKey(KeyCode.V, shortcutModifier, KeyCode.ALT);
-        assertThat(fx(() -> workbench.lookup("#view-cube").isVisible())).isFalse();
-        modifiedKey(KeyCode.V, shortcutModifier, KeyCode.ALT);
-        assertThat(fx(() -> workbench.lookup("#view-cube").isVisible())).isTrue();
-        modifiedKey(KeyCode.B, shortcutModifier, KeyCode.ALT);
-        assertThat(fx(() -> treeVisible(workbench.lookup("#model-tree")))).isFalse();
-        modifiedKey(KeyCode.B, shortcutModifier, KeyCode.ALT);
-        assertThat(fx(() -> treeVisible(workbench.lookup("#model-tree")))).isTrue();
-        assertThat(document()).isEqualTo(snapshot);
-    }
-
-    @Test
-    void commandToolboxSearchesAndPinsActionsInTheActiveContext() throws Exception {
-        ready();
-        click("menu-fit");
-        key(KeyCode.S);
-        assertThat(fx(() -> node("#command-search-query").isFocused())).isTrue();
-        assertThat(fx(() -> ((TextField) node("#command-search-query")).getText()))
-                .isEmpty();
-        text("command-search-query", "new sketch");
-        click("command-pin-constrained-sketch");
-        key(KeyCode.ESCAPE);
-        key(KeyCode.S);
-        assertThat(fx(() -> commandResults().getItems().getFirst().id())).isEqualTo("constrained-sketch");
-        fx(() -> {
-            Screenshot.save(
-                    node("#command-toolbox").getScene(),
-                    Path.of(System.getProperty("voxelbrew.ui.artifacts"), "command-toolbox.png"));
-            return null;
-        });
-        key(KeyCode.DOWN);
-        assertThat(fx(() -> commandResults().getSelectionModel().getSelectedIndex()))
-                .isEqualTo(1);
-        key(KeyCode.UP);
-        key(KeyCode.ENTER);
-        click("choose-plane-xy");
-        sketchReady();
-        key(KeyCode.S);
-        text("command-search-query", "circle");
-        assertThat(fx(() -> commandResults().getItems().stream()
-                        .map(QuickMenu.Action::id)
-                        .toList()))
-                .containsExactly("sketch-tool-circle");
-        key(KeyCode.ENTER);
-        sketchClick(0, 0, false);
-        sketchClick(10, 0, false);
-        sketchReady();
-        assertThat(sketchGeometry().entities()).hasSize(1);
-        click("constraint-cancel");
-    }
-
-    @SuppressWarnings("unchecked")
-    private ListView<QuickMenu.Action> commandResults() {
-        return (ListView<QuickMenu.Action>) node("#command-search-results");
-    }
-
-    @Test
     void keyboardModelingNavigationAndSketchDraftsRespectFocusAndModalBoundaries() throws Exception {
         ready();
         click("operations-menu");
@@ -13253,7 +13153,7 @@ class WorkbenchUiTest {
             return null;
         });
         key(KeyCode.ESCAPE);
-        modifiedKey(KeyCode.R, KeyCode.ALT, KeyCode.SHIFT);
+        key(KeyCode.R);
         assertThat(fx(() -> workbench.lookup("#revolve-profile"))).isNull();
         click("menu-fit");
         key(KeyCode.E);
@@ -13273,18 +13173,17 @@ class WorkbenchUiTest {
         assertThat(fx(() -> workbench.lookup("#circle"))).isNull();
         var empty = fx(() -> workbench.controller().snapshot());
         key(KeyCode.B);
+        key(KeyCode.C);
         assertThat(fx(() -> workbench.controller().snapshot())).isEqualTo(empty);
         assertThat(fx(workbench::isDisabled))
-                .as("Emboss on an empty document keep the workbench enabled")
+                .as("B/C on an empty document keep the workbench enabled")
                 .isFalse();
-        key(KeyCode.R);
-        assertThat(fx(() -> node("#choose-plane-xy"))).isNotNull();
-        assertThat(fx(() -> workbench.controller().snapshot())).isEqualTo(empty);
+        key(KeyCode.K);
         click("choose-plane-xy");
         sketchReady();
         assertShortcutCaption("sketch-tool-rectangle", "Rectangle", "R");
         assertShortcutCaption("sketch-tool-circle", "Circle", "C");
-        assertRemappedCaption("sketch-tool-select", "Select");
+        assertShortcutCaption("sketch-tool-select", "Select (V)", "V");
         assertShortcutCaption("sketch-tool-polygon", "Polygon", "g");
         saveShortcutLabels("en-light");
         sketchType(SketchTools.Tool.RECTANGLE_TWO_POINT);
@@ -13302,13 +13201,7 @@ class WorkbenchUiTest {
         assertThat(fx(() -> ((TextField) node("#extrude-distance")).getText())).isNotEqualTo("=30+30");
         shortcut(KeyCode.Y, false);
         assertThat(fx(() -> ((TextField) node("#extrude-distance")).getText())).isEqualTo("=30+30");
-        text("extrude-distance", "circle s");
-        assertThat(fx(() -> Window.getWindows().stream()
-                        .anyMatch(window -> window.isShowing()
-                                && window.getScene() != null
-                                && window.getScene().lookup("#command-toolbox") != null)))
-                .as("Command search stays closed while typing into a formula field")
-                .isFalse();
+        text("extrude-distance", "circle");
         assertThat(fx(() -> workbench.lookup("#sketch-diameter")))
                 .as("Letters stay in the field")
                 .isNull();
@@ -13352,11 +13245,11 @@ class WorkbenchUiTest {
                         KeyCode.DIGIT6,
                         "Bottom")
                 .entrySet()) {
-            modifiedKey(entry.getKey(), KeyCode.ALT, KeyCode.SHIFT);
+            key(entry.getKey());
             assertThat(fx(() -> workbench.viewport().orientationProperty().get().name()))
                     .isEqualTo(entry.getValue());
         }
-        key(KeyCode.HOME);
+        key(KeyCode.F);
         assertThat(document()).as("Navigation must not edit the document").isEqualTo(part);
         save(directory.resolve("keyboard-workspace.vxb"));
         shortcut(KeyCode.DIGIT2, false);
@@ -13369,10 +13262,7 @@ class WorkbenchUiTest {
         assertThat(fx(() -> stage.getScene().lookup("#sketch-editor")))
                 .as("Design tools are inactive in Print")
                 .isNull();
-        key(KeyCode.F);
-        assertThat(fx(() -> workbench.lookup("#modify-size"))).isNull();
         shortcut(KeyCode.DIGIT1, false);
-        assertThat(selectedWorkspace()).isEqualTo("workspace-design");
         shortcut(KeyCode.P, true);
         assertThat(fx(() -> node("#parameters-cancel"))).isNotNull();
         shortcut(KeyCode.N, false);
@@ -13464,14 +13354,9 @@ class WorkbenchUiTest {
         click("choose-plane-xy");
         sketchReady();
         assertShortcutCaption("sketch-tool-rectangle", "Rectangle", "R");
-        assertRemappedCaption("sketch-tool-select", "Select");
+        assertShortcutCaption("sketch-tool-select", "Select (V)", "V");
         saveShortcutLabels("en-dark");
         click("constraint-cancel");
-    }
-
-    private void assertRemappedCaption(String id, String label) throws Exception {
-        var key = KeyboardShortcuts.primary(id).getDisplayText();
-        assertShortcutCaption(id, label + " (" + key + ")", key);
     }
 
     private void assertShortcutCaption(String id, String expected, String letter) throws Exception {
@@ -13543,11 +13428,6 @@ class WorkbenchUiTest {
         assertThat(document()).isEqualTo(original);
         Path file = directory.resolve("Save As ~ design.vxb");
         shortcut(KeyCode.S, true);
-        assertThat(fx(workbench::isDisabled)).isFalse();
-        modifiedKey(
-                KeyCode.S,
-                System.getProperty("os.name").startsWith("Mac") ? KeyCode.META : KeyCode.CONTROL,
-                KeyCode.ALT);
         text("file-path", file.toString());
         click("file-confirm");
         ready();

@@ -315,7 +315,6 @@ final class PrinterPane extends VBox implements AutoCloseable {
         var configure = button("configure", this::configure);
         return new QuickMenu(
                 this,
-                KeyboardShortcuts.Scope.DOCUMENT,
                 theme,
                 text,
                 () -> {

@@ -13,6 +13,7 @@ import java.time.Duration;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.function.Supplier;
+import java.util.regex.Pattern;
 import lombok.AccessLevel;
 import lombok.NonNull;
 import lombok.RequiredArgsConstructor;
@@ -22,6 +23,8 @@ public final class GitHubReleaseSource implements ReleaseSource {
     public static final String REPOSITORY = "Voxel-Brew/VoxelBrew";
     private static final String FIXTURE_PROPERTY = "voxelbrew.update.fixtureUrl";
     private static final long MAX_METADATA_BYTES = 1024 * 1024;
+    private static final Pattern NEXT_PAGE =
+            Pattern.compile("<[^>]*[?&]page=([0-9]+)(?:&[^>]*)?>\\s*;\\s*rel=\"next\"");
     private final URI releases, downloads;
     private final Duration metadataTimeout, downloadTimeout;
 
@@ -90,28 +93,67 @@ public final class GitHubReleaseSource implements ReleaseSource {
     }
 
     static Release parse(String output, ReleaseVersion requested) throws IOException {
-        try (var reader = new JsonReader(new StringReader(output))) {
-            reader.setStrictness(Strictness.STRICT);
-            var root = JsonParser.parseReader(reader).getAsJsonObject();
-            if (reader.peek() != JsonToken.END_DOCUMENT) throw new IOException("Invalid GitHub release metadata");
-            if (booleanField(root, "draft") || booleanField(root, "prerelease")) {
-                throw new IOException("Only published stable releases can be installed");
-            }
+        try {
+            var root = parseDocument(output).getAsJsonObject();
+            if (!published(root)) throw new IOException("Only published stable releases can be installed");
             String tag = stringField(root, "tag_name");
             var version = ReleaseVersion.release(tag);
             if (!tag.equals("v" + version) || requested != null && !version.equals(requested)) {
                 throw new IOException("GitHub returned a different release tag");
             }
-            var assets = new HashSet<String>();
-            for (var entry : root.getAsJsonArray("assets")) {
-                String asset = stringField(entry.getAsJsonObject(), "name");
-                if (!asset.matches("[A-Za-z0-9._-]+") || !assets.add(asset)) {
-                    throw new IOException("Invalid or duplicate release asset");
-                }
-            }
-            return new Release(version, assets);
+            return readRelease(root, version);
         } catch (RuntimeException failure) {
             throw new IOException("Invalid GitHub release metadata", failure);
+        }
+    }
+
+    private static JsonElement parseDocument(String output) throws IOException {
+        try (var reader = new JsonReader(new StringReader(output))) {
+            reader.setStrictness(Strictness.STRICT);
+            var root = JsonParser.parseReader(reader);
+            if (reader.peek() != JsonToken.END_DOCUMENT) throw new IOException("Invalid GitHub release metadata");
+            return root;
+        }
+    }
+
+    private static boolean published(JsonObject root) throws IOException {
+        return !booleanField(root, "draft") && !booleanField(root, "prerelease");
+    }
+
+    private static Release readRelease(JsonObject root, ReleaseVersion version) throws IOException {
+        var assets = new HashSet<String>();
+        for (var entry : root.getAsJsonArray("assets")) {
+            String asset = stringField(entry.getAsJsonObject(), "name");
+            if (!asset.matches("[A-Za-z0-9._-]+") || !assets.add(asset)) {
+                throw new IOException("Invalid or duplicate release asset");
+            }
+        }
+        return new Release(version, assets);
+    }
+
+    private static List<Release> parsePage(byte[] data, boolean expectedEntries) throws IOException {
+        var result = new ArrayList<Release>();
+        try {
+            var entries =
+                    parseDocument(new String(data, StandardCharsets.UTF_8)).getAsJsonArray();
+            if (expectedEntries && entries.isEmpty()) {
+                throw new IOException("GitHub returned an incomplete release list");
+            }
+            for (var entry : entries) {
+                var root = entry.getAsJsonObject();
+                if (!published(root)) continue;
+                String tag = stringField(root, "tag_name");
+                ReleaseVersion version;
+                try {
+                    version = ReleaseVersion.release(tag);
+                } catch (IllegalArgumentException unrelatedTag) {
+                    continue;
+                }
+                if (tag.equals("v" + version)) result.add(readRelease(root, version));
+            }
+            return result;
+        } catch (RuntimeException failure) {
+            throw new IOException("Invalid GitHub release page", failure);
         }
     }
 
@@ -206,14 +248,45 @@ public final class GitHubReleaseSource implements ReleaseSource {
     @Override
     public Release fetch(ReleaseVersion requested, UpdateCancellation cancellation) throws IOException {
         var uri = releases.resolve(requested == null ? "latest" : "tags/v" + requested);
-        byte[] data = request(
+        var response = request(
                 uri,
                 "application/vnd.github+json",
                 metadataTimeout,
                 MAX_METADATA_BYTES,
                 HttpResponse.BodySubscribers::ofByteArray,
                 cancellation);
-        return parse(new String(data, StandardCharsets.UTF_8), requested);
+        return parse(new String(response.body(), StandardCharsets.UTF_8), requested);
+    }
+
+    @Override
+    public List<Release> list(UpdateCancellation cancellation) throws IOException {
+        var result = new LinkedHashMap<ReleaseVersion, Release>();
+        for (int page = 1; ; page++) {
+            // Use GitHub's page number and keep requests on the configured repository endpoint.
+            var uri = releases.resolve("../releases?per_page=20&page=" + page);
+            var response = request(
+                    uri,
+                    "application/vnd.github+json",
+                    metadataTimeout,
+                    MAX_METADATA_BYTES,
+                    HttpResponse.BodySubscribers::ofByteArray,
+                    cancellation);
+            String links = String.join(",", response.headers().allValues("Link"));
+            boolean more = links.contains("rel=\"next\"");
+            for (var release : parsePage(response.body(), page > 1 || more)) {
+                if (result.putIfAbsent(release.version(), release) != null) {
+                    throw new IOException("GitHub returned duplicate releases across pages; try again");
+                }
+            }
+            if (!more) {
+                cancellation.check();
+                return List.copyOf(result.values());
+            }
+            var next = NEXT_PAGE.matcher(links);
+            if (!next.find() || !next.group(1).equals(Integer.toString(page + 1)) || next.find()) {
+                throw new IOException("Invalid GitHub release pagination");
+            }
+        }
     }
 
     @Override
@@ -242,7 +315,7 @@ public final class GitHubReleaseSource implements ReleaseSource {
         }
     }
 
-    private <T> T request(
+    private <T> HttpResponse<T> request(
             URI uri,
             String accept,
             Duration timeout,
@@ -278,7 +351,7 @@ public final class GitHubReleaseSource implements ReleaseSource {
                     try {
                         var response = pending.get(100, TimeUnit.MILLISECONDS);
                         cancellation.check();
-                        return response.body();
+                        return response;
                     } catch (TimeoutException waiting) {
                         // Poll cancellation even during connection, headers or a stalled body.
                     }

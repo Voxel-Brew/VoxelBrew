@@ -2,8 +2,12 @@ package dev.voxelbrew.cli;
 
 import static org.assertj.core.api.Assertions.*;
 
+import dev.voxelbrew.api.model.CadDocument;
 import dev.voxelbrew.api.model.Feature;
+import dev.voxelbrew.api.model.Transform;
+import dev.voxelbrew.api.model.sketch.SketchGeometry;
 import dev.voxelbrew.engine.persistence.proto.DocumentProto;
+import dev.voxelbrew.engine.sketch.Sketches;
 import dev.voxelbrew.exporter.DocumentWriter;
 import dev.voxelbrew.importer.DocumentReader;
 import dev.voxelbrew.util.Version;
@@ -13,6 +17,7 @@ import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.List;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -31,6 +36,129 @@ class WorkflowTest {
                 .put(MessageDigest.getInstance("SHA-256").digest(payload))
                 .put(payload)
                 .array();
+    }
+
+    @Test
+    void embossSelectsAnInspectedFacePersistsAndEditsSignedDepth() throws Exception {
+        String file = directory.resolve("emboss workflow.vxb").toString();
+        run(0, "document", "new", file);
+        run(0, "designer", "sketch", "rectangle", file, "--id", "stock", "--width", "20", "--height", "20");
+        run(0, "designer", "solid", "extrude", file, "--id", "base", "--sketch", "stock", "--distance", "10");
+        run(
+                0,
+                "designer",
+                "sketch",
+                "rectangle",
+                file,
+                "--id",
+                "relief",
+                "--x",
+                "4",
+                "--y",
+                "4",
+                "--width",
+                "4",
+                "--height",
+                "4");
+        String topology = run(0, "designer", "body", "topology", file, "--body", "base.body", "--cylinders");
+        var top = java.util.regex.Pattern.compile("PlanarFace\\[faceIndex=(\\d+), [^\\r\\n]*nz=1\\.0, offset=10\\.0")
+                .matcher(topology);
+        assertThat(top.find()).as(topology).isTrue();
+        String face = top.group(1);
+        String revision = topology.lines()
+                .filter(line -> line.startsWith("revision="))
+                .findFirst()
+                .orElseThrow()
+                .substring("revision=".length());
+        var before = Files.readAllBytes(Path.of(file));
+        run(
+                1,
+                "designer",
+                "solid",
+                "emboss",
+                file,
+                "--id",
+                "emboss",
+                "--sketch",
+                "relief",
+                "--body-feature",
+                "base",
+                "--face",
+                face,
+                "--depth",
+                "1",
+                "--revision",
+                "stale");
+        assertThat(Files.readAllBytes(Path.of(file))).isEqualTo(before);
+        run(
+                0,
+                "designer",
+                "solid",
+                "emboss",
+                file,
+                "--id",
+                "emboss",
+                "--sketch",
+                "relief",
+                "--body-feature",
+                "base",
+                "--face",
+                face,
+                "--depth",
+                "1 mm",
+                "--revision",
+                revision);
+        assertVolume(4016, run(0, "designer", "inspect", file));
+        assertThat(run(0, "designer", "history", "list", file)).contains("BodyEmboss", "depth=1.0");
+        run(0, "designer", "feature", "set", file, "--feature", "emboss", "--field", "depth", "--value", "-2");
+        assertVolume(3968, run(0, "designer", "inspect", file));
+    }
+
+    @Test
+    void sweepCreatesAndReplacesTheSavedFeature() throws Exception {
+        Path file = directory.resolve("swept profile.vxb");
+        var section = new Feature.Sketch("section", "circle", Feature.Plane.origin("XY"), new Feature.Circle(0, 0, 4));
+        var line = Sketches.entity("spine", SketchGeometry.Kind.LINE, false, 0, 0, 0, 24);
+        var path = new Feature.Sketch(
+                "path",
+                "path-profile",
+                new Feature.Plane("path-plane", 0, Transform.rotation(90, 0, 0), null),
+                new Feature.Constrained(new SketchGeometry(List.of(line), List.of(), List.of())));
+        DocumentWriter.save(new CadDocument("sweep", List.of(section, path), 2), file, false);
+
+        run(
+                0,
+                "designer",
+                "solid",
+                "sweep",
+                file.toString(),
+                "--id",
+                "swept",
+                "--section",
+                "profile:section:circle",
+                "--path",
+                "sketch:path:spine",
+                "--distance",
+                ".5");
+        assertVolume(48 * Math.PI, run(0, "designer", "inspect", file.toString()));
+        run(
+                0,
+                "designer",
+                "solid",
+                "sweep",
+                file.toString(),
+                "--id",
+                "swept",
+                "--section",
+                "profile:section:circle",
+                "--path",
+                "sketch:path:spine",
+                "--distance",
+                ".25",
+                "--replace");
+
+        assertVolume(24 * Math.PI, run(0, "designer", "inspect", file.toString()));
+        assertThat(DocumentReader.load(file).features()).hasSize(3);
     }
 
     @Test
@@ -299,6 +427,70 @@ class WorkflowTest {
         var match = java.util.regex.Pattern.compile("volume=([0-9.eE+\\-]+)").matcher(output);
         assertThat(match.find()).as(output).isTrue();
         assertThat(Double.parseDouble(match.group(1))).isCloseTo(expected, org.assertj.core.data.Offset.offset(.01));
+    }
+
+    @Test
+    void revolvesAProfileAndReplacesTheOperationAcrossProcesses() throws Exception {
+        String file = directory.resolve("revolution profile.vxb").toString();
+        run(0, "document", "new", file);
+        run(0, "designer", "sketch", "rectangle", file, "--id", "section", "--x", "2", "--width", "2", "--height", "3");
+        run(
+                0,
+                "designer",
+                "solid",
+                "revolve",
+                file,
+                "--id",
+                "revolution",
+                "--sketch",
+                "section",
+                "--axis",
+                "Y",
+                "--extent",
+                "one-side",
+                "--angle",
+                "=45+45");
+        assertVolume(9 * Math.PI, run(0, "designer", "inspect", file));
+        var document = DocumentReader.load(Path.of(file));
+        assertThat(document.parameters()
+                        .binding(new dev.voxelbrew.api.model.parameters.ParameterSet.Target("revolution", "angle")))
+                .isEqualTo("=45+45");
+        var original = Files.readAllBytes(Path.of(file));
+        run(
+                1,
+                "designer",
+                "solid",
+                "revolve",
+                file,
+                "--id",
+                "revolution",
+                "--replace",
+                "--sketch",
+                "section",
+                "--axis",
+                "Y",
+                "--extent",
+                "one-side",
+                "--angle",
+                "0");
+        assertThat(Files.readAllBytes(Path.of(file))).containsExactly(original);
+        run(
+                0,
+                "--document",
+                file,
+                "designer",
+                "solid",
+                "revolve",
+                "--id",
+                "revolution",
+                "--replace",
+                "--sketch",
+                "section",
+                "--axis",
+                "Y");
+        assertVolume(36 * Math.PI, run(0, "designer", "inspect", file));
+        assertThat(run(0, "designer", "history", "list", file)).contains("BodyRevolution", "extent=FULL");
+        assertThat(DocumentReader.load(Path.of(file)).parameters().bindings()).isEmpty();
     }
 
     @Test

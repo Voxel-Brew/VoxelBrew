@@ -3,12 +3,14 @@ package dev.voxelbrew.cli;
 import static org.assertj.core.api.Assertions.*;
 
 import dev.voxelbrew.api.model.*;
+import dev.voxelbrew.api.model.sketch.SketchGeometry;
 import dev.voxelbrew.engine.model.*;
 import dev.voxelbrew.engine.persistence.DocumentCodec;
 import dev.voxelbrew.exporter.DocumentWriter;
 import dev.voxelbrew.importer.DocumentReader;
 import java.io.*;
 import java.nio.file.*;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -37,6 +39,84 @@ class WorkspaceIntegrationTest {
         Path file = directory.resolve(name + ".vxb");
         DocumentWriter.save(session.document(), file, false);
         return file;
+    }
+
+    @Test
+    void ribCreatesAndReplacesAFeatureFromAnOpenSketchChain() throws Exception {
+        var file = part("rib feature");
+        var session = new ModelSession(DocumentReader.load(file));
+        var line = SketchGeometry.entity("edge", SketchGeometry.Kind.LINE, false, 10, 43, 30, 43);
+        var geometry = new SketchGeometry(List.of(line), List.of(), List.of());
+        session.add(new Feature.Sketch(
+                "section", "profile", new Feature.Plane("rib-plane", 4), new Feature.Constrained(geometry)));
+        DocumentWriter.save(session.document(), file, true);
+
+        assertThat(run(
+                        "designer",
+                        "solid",
+                        "rib",
+                        file.toString(),
+                        "--id",
+                        "rib",
+                        "--sketch",
+                        "section",
+                        "--body-feature",
+                        "solid",
+                        "--profile-entity",
+                        "edge",
+                        "--thickness",
+                        "0.2 cm"))
+                .as(output)
+                .isZero();
+        var saved = DocumentReader.load(file);
+        var rib = Rib.from(saved.features().getLast());
+        assertThat(rib.thickness()).isEqualTo(2);
+        assertThat(rib.depth()).isNull();
+
+        var beforeFailure = Files.readAllBytes(file);
+        assertThat(run(
+                        "designer",
+                        "solid",
+                        "rib",
+                        file.toString(),
+                        "--replace",
+                        "--id",
+                        "rib",
+                        "--sketch",
+                        "section",
+                        "--body-feature",
+                        "solid",
+                        "--thickness",
+                        "1",
+                        "--reverse"))
+                .as(output)
+                .isNotZero();
+        assertThat(Files.readAllBytes(file)).containsExactly(beforeFailure);
+
+        assertThat(run(
+                        "designer",
+                        "solid",
+                        "rib",
+                        file.toString(),
+                        "--replace",
+                        "--id",
+                        "rib",
+                        "--sketch",
+                        "section",
+                        "--body-feature",
+                        "solid",
+                        "--thickness",
+                        "3",
+                        "--thickness-direction",
+                        "FROM_TOP",
+                        "--depth",
+                        "4"))
+                .as(output)
+                .isZero();
+        var updated = DocumentReader.load(file);
+        assertThat(updated.features()).hasSameSizeAs(saved.features());
+        assertThat(Rib.from(updated.features().getLast()))
+                .isEqualTo(new Rib(rib.profile(), rib.target(), 3, Rib.ThicknessDirection.FROM_TOP, false, 4.0));
     }
 
     @Test

@@ -182,7 +182,8 @@ public final class DefaultGuiFactory implements GuiComponent.Factory {
         }
 
         private AboutDialog aboutDialog() {
-            return new AboutDialog(application.updates(), translations, () -> WindowResources.worker());
+            return new AboutDialog(
+                    application.updates(), application.configuration(), translations, () -> WindowResources.worker());
         }
 
         @Override
@@ -211,7 +212,11 @@ public final class DefaultGuiFactory implements GuiComponent.Factory {
                         application.configuration(),
                         recentFiles(),
                         before -> new UpdateDialog(
-                                application.updates(), translations, () -> WindowResources.worker(), before),
+                                application.updates(),
+                                translations,
+                                application.configuration(),
+                                () -> WindowResources.worker(),
+                                before),
                         () -> aboutDialog(),
                         resources(),
                         FeatureRegistry::new,

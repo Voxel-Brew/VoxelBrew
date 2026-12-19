@@ -3,9 +3,11 @@ package dev.voxelbrew.engine.geometry;
 import static dev.voxelbrew.api.model.units.Measurements.*;
 
 import dev.voxelbrew.api.model.Transform;
+import dev.voxelbrew.api.model.construction.ConstructionGeometry.Axis;
 import dev.voxelbrew.api.model.geometry.Bounds;
 import dev.voxelbrew.api.model.geometry.PlanarFace;
 import dev.voxelbrew.api.model.geometry.PlanarProfile;
+import dev.voxelbrew.api.model.sketch.SketchGeometry.Vec;
 import java.util.List;
 import javax.measure.Quantity;
 import javax.measure.quantity.Length;
@@ -123,6 +125,24 @@ public final class Solid implements AutoCloseable {
                 profile.types(), profile.sizes(), profile.parameterSizes(), profile.parameters(), z, distance));
     }
 
+    /** Revolves an exact XY region, including its holes. Angles are in degrees. */
+    public static Solid revolveProfile(PlanarProfile profile, Axis axis, double start, double sweep) {
+        return new Solid(NativeKernel.revolveProfile(
+                profile.types(),
+                profile.sizes(),
+                profile.parameterSizes(),
+                profile.parameters(),
+                axisCoordinates(axis),
+                radians(start),
+                radians(sweep)));
+    }
+
+    private static double[] axisCoordinates(Axis axis) {
+        var o = axis.origin();
+        var d = axis.direction();
+        return new double[] {o.x(), o.y(), o.z(), d.x(), d.y(), d.z()};
+    }
+
     public static Solid circlePrism(double x, double y, double z, double diameter, double distance) {
         finite("centerX", x);
         finite("centerY", y);
@@ -174,7 +194,7 @@ public final class Solid implements AutoCloseable {
         return handles;
     }
 
-    private Solid(long token) {
+    Solid(long token) {
         if (token == 0) {
             throw new GeometryException("Kernel returned an empty solid handle");
         }
@@ -205,11 +225,47 @@ public final class Solid implements AutoCloseable {
         }
     }
 
+    /** Intersects this solid with the supplied tool geometry. */
     public Solid intersect(java.util.List<Solid> tools) {
         long[] handles = handles(tools);
         synchronized (lock) {
             requireOpen();
             return new Solid(NativeKernel.intersect(token, handles));
+        }
+    }
+
+    public SweepGeometry sweepFace(int index) {
+        return sweepSelection(index, 0, false, false, 1);
+    }
+
+    public SurfaceAnalysis surfaceAnalysis(boolean comb) {
+        synchronized (lock) {
+            requireOpen();
+            return NativeKernel.surfaceAnalysis(token, comb);
+        }
+    }
+
+    public SweepGeometry sweepBody() {
+        return sweepSelection(-1, 0, false, false, 1);
+    }
+
+    public SweepGeometry sweepEdge(int index, boolean chain, boolean reverse, double distance) {
+        return sweepSelection(-1, index, chain, reverse, distance);
+    }
+
+    private SweepGeometry sweepSelection(int face, int edge, boolean chain, boolean reverse, double distance) {
+        synchronized (lock) {
+            requireOpen();
+            return new SweepGeometry(NativeKernel.sweepBodyShape(token, face, edge, chain, reverse, distance));
+        }
+    }
+
+    /** Revolves the specified planar face in design coordinates. Angles are in degrees. */
+    public Solid revolveFace(int index, Axis axis, double start, double sweep) {
+        synchronized (lock) {
+            requireOpen();
+            return new Solid(
+                    NativeKernel.revolveFace(token, index, axisCoordinates(axis), radians(start), radians(sweep)));
         }
     }
 
@@ -219,6 +275,55 @@ public final class Solid implements AutoCloseable {
         synchronized (lock) {
             requireOpen();
             return new Solid(NativeKernel.join(token, handles));
+        }
+    }
+
+    /** Fuses a rib in local XY. A null depth stops the sweep at the first face of this solid. */
+    public Solid rib(
+            PlanarProfile curves, Vec start, Vec end, double z, double thickness, boolean reversed, Double depth) {
+        finite("rib start", z);
+        positive("rib thickness", thickness);
+        if (depth != null) positive("rib depth", depth);
+        synchronized (lock) {
+            requireOpen();
+            return new Solid(NativeKernel.rib(
+                    token, curves.types(), curves.sizes(), curves.parameterSizes(), curves.parameters(), new double[] {
+                        start.x(),
+                        start.y(),
+                        end.x(),
+                        end.y(),
+                        z,
+                        thickness,
+                        depth == null ? 0 : depth,
+                        reversed ? -1 : 1
+                    }));
+        }
+    }
+
+    public Solid emboss(
+            java.util.List<PlanarProfile> profiles,
+            int[] faces,
+            dev.voxelbrew.api.model.Transform frame,
+            double depth,
+            double horizontal,
+            double vertical,
+            double angle,
+            boolean flip,
+            boolean tangentChain) {
+        var regions = java.util.List.copyOf(profiles);
+        synchronized (lock) {
+            requireOpen();
+            return new Solid(NativeKernel.emboss(
+                    token,
+                    faces.clone(),
+                    frame.matrix(),
+                    new double[] {depth, horizontal, vertical, Math.toRadians(angle % 360)},
+                    flip,
+                    tangentChain,
+                    regions.stream().map(PlanarProfile::types).toArray(int[][]::new),
+                    regions.stream().map(PlanarProfile::sizes).toArray(int[][]::new),
+                    regions.stream().map(PlanarProfile::parameterSizes).toArray(int[][]::new),
+                    regions.stream().map(PlanarProfile::parameters).toArray(double[][]::new)));
         }
     }
 
@@ -314,6 +419,29 @@ public final class Solid implements AutoCloseable {
             var result = new java.util.ArrayList<PlanarFace>();
             for (int i = 0; i < data.length; i += 5) {
                 result.add(new PlanarFace((int) data[i], data[i + 1], data[i + 2], data[i + 3], data[i + 4]));
+            }
+            return java.util.List.copyOf(result);
+        }
+    }
+
+    /** Detached exact cylinders, using the same face order as tessellation. */
+    public java.util.List<CylindricalFace> cylindricalFaces() {
+        synchronized (lock) {
+            requireOpen();
+            double[] data = NativeKernel.cylindricalFaces(token);
+            var result = new java.util.ArrayList<CylindricalFace>();
+            for (int i = 0; i < data.length; i += 9) {
+                result.add(new CylindricalFace(
+                        (int) data[i],
+                        new CylindricalFace.Surface(
+                                data[i + 1],
+                                data[i + 2],
+                                data[i + 3],
+                                data[i + 4],
+                                data[i + 5],
+                                data[i + 6],
+                                data[i + 7],
+                                data[i + 8] != 0)));
             }
             return java.util.List.copyOf(result);
         }

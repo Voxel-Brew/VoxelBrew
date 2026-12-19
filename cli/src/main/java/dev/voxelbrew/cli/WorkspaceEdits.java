@@ -3,7 +3,11 @@ package dev.voxelbrew.cli;
 import dev.voxelbrew.api.model.*;
 import dev.voxelbrew.api.model.construction.ConstructionGeometry.Vector;
 import dev.voxelbrew.api.model.construction.ConstructionTools;
+import dev.voxelbrew.api.model.parameters.Expressions;
+import dev.voxelbrew.api.model.parameters.ParameterSet;
+import dev.voxelbrew.api.model.parameters.ParameterUnit;
 import dev.voxelbrew.engine.model.*;
+import dev.voxelbrew.engine.sketch.SketchProfiles;
 import dev.voxelbrew.importer.DocumentSource;
 import java.nio.file.Path;
 import java.util.*;
@@ -101,6 +105,8 @@ final class WorkspaceEdits {
         registerJobList(root);
         registerGeometryQueries(root);
         registerBodyPatterns(root);
+        registerRib(root);
+        SweepArguments.register(edit(root, "designer solid sweep", this::sweep));
         registerArrangement(root);
         registerPlateSettings(root);
         registerPlates(root);
@@ -262,6 +268,9 @@ final class WorkspaceEdits {
                     if (id != null && !body.id().equals(id)) continue;
                     s.commandLine().getOut().println("body=" + body.id() + " output=" + body.output());
                     body.solid().planarFaces().forEach(s.commandLine().getOut()::println);
+                    if (Boolean.TRUE.equals(value(s, "--cylinders"))) {
+                        body.solid().cylindricalFaces().forEach(s.commandLine().getOut()::println);
+                    }
                     s.commandLine()
                             .getOut()
                             .println(
@@ -275,6 +284,7 @@ final class WorkspaceEdits {
             return 0;
         });
         option(topology, "--body", String.class, false, null, "Body ID (default: all)");
+        option(topology, "--cylinders", boolean.class, false, "false", "Include cylindrical face indices and geometry");
         var regions = edit(root, "designer sketch regions", s -> {
             var doc = session(s).document();
             String id = value(s, "--sketch");
@@ -453,6 +463,26 @@ final class WorkspaceEdits {
         });
     }
 
+    private int sweep(CommandSpec spec) throws Exception {
+        var definition = SweepArguments.definition(spec);
+        var session = session(spec);
+        String id = value(spec, "--id");
+        var feature = definition.feature(id);
+        if ((boolean) value(spec, "--replace")) {
+            if (session.document().features().stream().noneMatch(f -> f.id().equals(id) && BodySweep.matches(f))) {
+                throw new IllegalArgumentException("Unknown sweep " + id);
+            }
+            var parameters = session.document().parameters();
+            for (var field : List.of("distance", "railDistance", "taper", "twist")) {
+                parameters = parameters.bind(new dev.voxelbrew.api.model.parameters.ParameterSet.Target(id, field), "");
+            }
+            session.replace(feature, parameters);
+        } else {
+            session.add(feature);
+        }
+        return save(spec, session);
+    }
+
     private void registerBodyPatterns(CommandLine root) {
         for (var kind : BodyPattern.Kind.values()) {
             var spec =
@@ -516,6 +546,103 @@ final class WorkspaceEdits {
             session.add(feature, parameters);
         }
         return save(spec, session);
+    }
+
+    private void registerRib(CommandLine root) {
+        var spec = edit(root, "designer solid rib", this::rib);
+        spec.usageMessage().description("Add a thin reinforcement from an open sketch profile to a solid body.");
+        option(spec, "--id", String.class, true, null, "Stable rib feature ID");
+        option(spec, "--replace", boolean.class, false, "false", "Edit the active rib identified by --id");
+        option(spec, "--sketch", String.class, true, null, "Earlier constrained sketch feature ID");
+        option(
+                spec,
+                "--profile-entity",
+                String.class,
+                false,
+                null,
+                "Entity ID on the open chain (from designer sketch list). Omit when there is only one chain.");
+        option(spec, "--body-feature", String.class, true, null, "Target feature ID");
+        option(spec, "--body-output", String.class, false, "body", "Target output name");
+        option(spec, "--thickness", String.class, true, null, "Positive thickness (mm by default)");
+        option(
+                spec,
+                "--thickness-direction",
+                Rib.ThicknessDirection.class,
+                false,
+                "SYMMETRIC",
+                "SYMMETRIC, FROM_TOP or FROM_BOTTOM");
+        option(
+                spec,
+                "--depth",
+                String.class,
+                false,
+                null,
+                "Positive fixed depth (mm by default). Omit to stop at the next face.");
+        option(spec, "--reverse", boolean.class, false, "false", "Reverse the in-plane sweep direction");
+    }
+
+    private int rib(CommandSpec spec) throws Exception {
+        var session = session(spec);
+        var document = session.document();
+        String id = value(spec, "--id");
+        boolean replace = value(spec, "--replace");
+        int position = document.cursor();
+        if (replace) {
+            position = java.util.stream.IntStream.range(0, document.cursor())
+                    .filter(i -> document.features().get(i).id().equals(id))
+                    .findFirst()
+                    .orElseThrow(() -> new ModelException(id, "Specify an active rib with --id"));
+            if (!Rib.matches(document.features().get(position))) {
+                throw new ModelException(id, "Existing feature is not a rib");
+            }
+        }
+        var parameters = document.parameters();
+        String depth = value(spec, "--depth");
+        String thickness = value(spec, "--thickness");
+        var definition = new Rib(
+                ribProfile(spec, document, position),
+                new Feature.BodyRef(value(spec, "--body-feature"), value(spec, "--body-output")),
+                parameters.value(thickness, ParameterUnit.MM),
+                value(spec, "--thickness-direction"),
+                value(spec, "--reverse"),
+                depth == null ? null : parameters.value(depth, ParameterUnit.MM));
+        var bindings = parameters
+                .bind(new ParameterSet.Target(id, "thickness"), Expressions.isNumber(thickness) ? "" : thickness)
+                .bind(new ParameterSet.Target(id, "depth"), depth == null || Expressions.isNumber(depth) ? "" : depth);
+        if (replace) session.replace(definition.feature(id), bindings);
+        else session.add(definition.feature(id), bindings);
+        return save(spec, session);
+    }
+
+    private Feature.ProfileRef ribProfile(CommandSpec spec, CadDocument document, int position) {
+        String id = value(spec, "--sketch");
+        String entity = value(spec, "--profile-entity");
+        var prefix = new ModelSession(document);
+        prefix.setCursor(position);
+        try (var evaluation = prefix.evaluate(value(spec, "--plugin-dir"))) {
+            if (!evaluation.valid()) {
+                var failure = evaluation.diagnostics().stream()
+                        .filter(d -> d.state() == Evaluation.State.FAILED)
+                        .findFirst()
+                        .orElseThrow();
+                throw new ModelException(failure.featureId(), failure.message());
+            }
+            var profile = evaluation.resolvedFeatures().subList(0, position).stream()
+                    .filter(feature -> feature.id().equals(id))
+                    .filter(Feature.Sketch.class::isInstance)
+                    .map(Feature.Sketch.class::cast)
+                    .map(Feature.Sketch::profile)
+                    .filter(Feature.Constrained.class::isInstance)
+                    .map(Feature.Constrained.class::cast)
+                    .findFirst()
+                    .orElseThrow(() -> new ModelException(id, "Specify an earlier constrained sketch"));
+            var matches = SketchProfiles.openProfiles(profile.geometry()).stream()
+                    .filter(chain -> entity == null || chain.entities().contains(entity))
+                    .toList();
+            if (matches.isEmpty()) throw new ModelException(id, "No matching open sketch profile");
+            if (matches.size() != 1) throw new ModelException(id, "Select an open chain with --profile-entity");
+            return new Feature.ProfileRef(id, matches.getFirst().id());
+        }
     }
 
     private void registerFeatureEdits(CommandLine root) {

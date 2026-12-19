@@ -105,6 +105,20 @@ public final class FeatureDimensions {
         return List.copyOf(result);
     }
 
+    private static void revolutionDimensions(Feature feature, List<Dimension> result) {
+        var revolution = BodyRevolution.from(feature);
+        if (revolution.extent() != BodyRevolution.Extent.FULL) {
+            result.add(new Dimension(
+                    new ParameterSet.Target(feature.id(), "angle"), ParameterUnit.DEG, revolution.angle()));
+        }
+        if (revolution.extent() == BodyRevolution.Extent.TWO_SIDES) {
+            result.add(new Dimension(
+                    new ParameterSet.Target(feature.id(), "oppositeAngle"),
+                    ParameterUnit.DEG,
+                    revolution.oppositeAngle()));
+        }
+    }
+
     private static void solidDimensions(
             Feature feature, List<Dimension> result, java.util.function.BiConsumer<String, Double> length) {
         if (BodyPattern.matches(feature)) {
@@ -122,14 +136,23 @@ public final class FeatureDimensions {
                         new ParameterSet.Target(feature.id(), "rows"), ParameterUnit.NUMBER, p.secondCount()));
                 length.accept("spacing", p.secondStep());
             }
+        } else if (BodyRevolution.matches(feature)) {
+            revolutionDimensions(feature, result);
+        } else if (BodyEmboss.matches(feature)) {
+            var emboss = BodyEmboss.from(feature);
+            length.accept("depth", emboss.depth());
+            length.accept("horizontal", emboss.horizontal());
+            length.accept("vertical", emboss.vertical());
+            result.add(
+                    new Dimension(new ParameterSet.Target(feature.id(), "angle"), ParameterUnit.DEG, emboss.angle()));
         } else if (BodyExtrusion.matches(feature)) {
-            var extrusion = BodyExtrusion.from(feature);
-            if (extrusion.end() == null) {
-                length.accept("distance", extrusion.extrusion().distance());
-            }
-            if (extrusion.start() instanceof dev.voxelbrew.engine.model.ExtrusionStart.Offset offset) {
-                length.accept("startOffset", offset.millimeters());
-            }
+            extrusionDimensions(BodyExtrusion.from(feature), length);
+        } else if (Rib.matches(feature)) {
+            var rib = Rib.from(feature);
+            length.accept("thickness", rib.thickness());
+            if (rib.depth() != null) length.accept("depth", rib.depth());
+        } else if (BodySweep.matches(feature)) {
+            sweepDimensions(feature, result);
         } else if (feature instanceof Feature.EdgeFinish f) {
             length.accept("size", f.size());
         } else if (feature instanceof Feature.Shell s) {
@@ -139,12 +162,62 @@ public final class FeatureDimensions {
         }
     }
 
+    private static void extrusionDimensions(
+            BodyExtrusion extrusion, java.util.function.BiConsumer<String, Double> length) {
+        if (extrusion.end() == null) {
+            length.accept("distance", extrusion.extrusion().distance());
+        }
+        if (extrusion.start() instanceof ExtrusionStart.Offset offset) {
+            length.accept("startOffset", offset.millimeters());
+        }
+    }
+
+    private static void sweepDimensions(Feature feature, List<Dimension> result) {
+        var sweep = BodySweep.from(feature);
+        var id = feature.id();
+        result.add(new Dimension(
+                new ParameterSet.Target(id, "distance"),
+                ParameterUnit.NUMBER,
+                100 * sweep.settings().distance()));
+        switch (sweep.guide()) {
+            case BodySweep.Rail rail ->
+                result.add(new Dimension(
+                        new ParameterSet.Target(id, "railDistance"), ParameterUnit.NUMBER, 100 * rail.distance()));
+            case BodySweep.Face ignored -> {}
+            case null -> {
+                result.add(new Dimension(
+                        new ParameterSet.Target(id, "taper"),
+                        ParameterUnit.DEG,
+                        sweep.settings().taper()));
+                result.add(new Dimension(
+                        new ParameterSet.Target(id, "twist"),
+                        ParameterUnit.DEG,
+                        sweep.settings().twist()));
+            }
+        }
+    }
+
     public static Dimension dimension(Feature feature, String field) {
         return list(feature).stream()
                 .filter(d -> d.target().field().equals(field))
                 .findFirst()
                 .orElseThrow(() -> new IllegalArgumentException(
                         "Unknown or non-drivable dimension: " + feature.id() + "/" + field));
+    }
+
+    private static Feature applyExtrusion(BodyExtrusion extrusion, Map<String, Double> changes) {
+        var start = changes.containsKey("startOffset")
+                ? new ExtrusionStart.Offset(changes.get("startOffset"))
+                : extrusion.start();
+        var e = extrusion.extrusion();
+        return new BodyExtrusion(
+                        new Feature.Extrude(e.id(), e.profile(), changes.getOrDefault("distance", e.distance())),
+                        extrusion.operation(),
+                        extrusion.target(),
+                        extrusion.additionalTargets(),
+                        start,
+                        extrusion.end())
+                .feature();
     }
 
     public static Feature apply(Feature feature, Map<String, Double> changes) {
@@ -160,6 +233,19 @@ public final class FeatureDimensions {
                             patternCount(changes.getOrDefault("rows", (double) p.secondCount())),
                             changes.getOrDefault("step", p.firstStep()),
                             changes.getOrDefault("spacing", p.secondStep()))
+                    .feature(feature.id());
+        }
+        if (BodyRevolution.matches(feature)) {
+            var r = BodyRevolution.from(feature);
+            return new BodyRevolution(
+                            r.source(),
+                            r.axis(),
+                            r.projectAxis(),
+                            r.extent(),
+                            changes.getOrDefault("angle", r.angle()),
+                            changes.getOrDefault("oppositeAngle", r.oppositeAngle()),
+                            r.operation(),
+                            r.targets())
                     .feature(feature.id());
         }
         if (feature instanceof ConstructionFeature c) {
@@ -180,21 +266,35 @@ public final class FeatureDimensions {
             return new ConstructionFeature(
                     c.id(), c.tool(), inputs, changes.getOrDefault("value", c.value()), c.alternate());
         }
-        if (BodyExtrusion.matches(feature)) {
-            var extrusion = BodyExtrusion.from(feature);
-            var start = changes.containsKey("startOffset")
-                    ? new dev.voxelbrew.engine.model.ExtrusionStart.Offset(changes.get("startOffset"))
-                    : extrusion.start();
-            var e = extrusion.extrusion();
-            return new BodyExtrusion(
-                            new Feature.Extrude(e.id(), e.profile(), changes.getOrDefault("distance", e.distance())),
-                            extrusion.operation(),
-                            extrusion.target(),
-                            extrusion.additionalTargets(),
-                            start,
-                            extrusion.end())
-                    .feature();
+        if (BodyEmboss.matches(feature)) {
+            var emboss = BodyEmboss.from(feature);
+            return new BodyEmboss(
+                            emboss.profile(),
+                            emboss.target(),
+                            emboss.faces(),
+                            changes.getOrDefault("depth", emboss.depth()),
+                            changes.getOrDefault("horizontal", emboss.horizontal()),
+                            changes.getOrDefault("vertical", emboss.vertical()),
+                            changes.getOrDefault("angle", emboss.angle()),
+                            emboss.flipNormal(),
+                            emboss.tangentChain())
+                    .feature(feature.id());
         }
+        if (BodyExtrusion.matches(feature)) {
+            return applyExtrusion(BodyExtrusion.from(feature), changes);
+        }
+        if (Rib.matches(feature)) {
+            var rib = Rib.from(feature);
+            return new Rib(
+                            rib.profile(),
+                            rib.target(),
+                            changes.getOrDefault("thickness", rib.thickness()),
+                            rib.thicknessDirection(),
+                            rib.reversed(),
+                            changes.getOrDefault("depth", rib.depth()))
+                    .feature(feature.id());
+        }
+        if (BodySweep.matches(feature)) return applySweep(feature, changes);
         if (feature instanceof Feature.EdgeFinish f) {
             return new Feature.EdgeFinish(
                     f.id(), f.body(), f.kind(), changes.getOrDefault("size", f.size()), f.edges());
@@ -213,7 +313,10 @@ public final class FeatureDimensions {
                             s.plane().normalZ(),
                             changes.getOrDefault("offset", s.plane().offset())));
         }
-        var s = (Feature.Sketch) feature;
+        return applySketch((Feature.Sketch) feature, changes);
+    }
+
+    private static Feature.Sketch applySketch(Feature.Sketch s, Map<String, Double> changes) {
         var plane =
                 s.plane().withOffset(changes.getOrDefault("offsetZ", s.plane().offsetZ()));
         Feature.Profile profile = s.profile();
@@ -238,6 +341,25 @@ public final class FeatureDimensions {
             profile = new Feature.Constrained(SketchSolver.solve(next).requireSolved());
         }
         return new Feature.Sketch(s.id(), s.profileId(), plane, profile);
+    }
+
+    private static Feature applySweep(Feature feature, Map<String, Double> changes) {
+        var sweep = BodySweep.from(feature);
+        var settings = sweep.settings();
+        var guide = sweep.guide();
+        if (guide instanceof BodySweep.Rail rail && changes.containsKey("railDistance")) {
+            guide = new BodySweep.Rail(rail.path(), changes.get("railDistance") / 100, rail.scaling(), rail.extent());
+        }
+        var updated = new BodySweep.Settings(
+                changes.containsKey("distance") ? changes.get("distance") / 100 : settings.distance(),
+                settings.reversed(),
+                settings.tangentChain(),
+                settings.orientation(),
+                changes.getOrDefault("taper", settings.taper()),
+                changes.getOrDefault("twist", settings.twist()),
+                settings.axis());
+        return new BodySweep(sweep.section(), sweep.path(), guide, updated, sweep.operation(), sweep.targets())
+                .feature(feature.id());
     }
 
     private static int patternCount(double value) {

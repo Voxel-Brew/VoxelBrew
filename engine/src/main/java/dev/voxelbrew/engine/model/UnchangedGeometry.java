@@ -47,6 +47,9 @@ public final class UnchangedGeometry implements Predicate<Feature.BodyRef> {
         // An external provider may read state outside the document.
         if (current instanceof Feature.Custom
                 && !BodyExtrusion.matches(current)
+                && !BodySweep.matches(current)
+                && !BodyRevolution.matches(current)
+                && !BodyEmboss.matches(current)
                 && !BodyPattern.matches(current)
                 && !BodyJoin.matches(current)
                 && !CutTargets.through(current)) return;

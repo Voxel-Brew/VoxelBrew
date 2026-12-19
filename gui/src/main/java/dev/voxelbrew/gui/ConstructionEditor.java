@@ -88,11 +88,19 @@ final class ConstructionEditor extends VBox {
     }
 
     static String inputLabel(Input input, DocumentController controller, TranslationService translations) {
+        return inputLabel(input, controller.snapshot().document(), controller.build(), translations);
+    }
+
+    static String inputLabel(
+            Input input,
+            dev.voxelbrew.api.model.CadDocument document,
+            DocumentController.Build build,
+            TranslationService translations) {
         if (input.selection() == Selection.ORIGIN_PLANE) return new String[] {"YZ", "XZ", "XY"}[input.index()];
         if (input.selection() == Selection.ORIGIN_AXIS) return "XYZ".substring(input.index(), input.index() + 1);
         if (input.selection() == Selection.DATUM) {
-            return controller.snapshot().document().featureName(input.source(), input.source())
-                    + (controller.build().construction().get(input.source()) instanceof CoordinateSystem
+            return document.featureName(input.source(), input.source())
+                    + (build.construction().get(input.source()) instanceof CoordinateSystem
                             ? " · " + new String[] {"O", "X", "Y", "Z", "YZ", "XZ", "XY"}[input.index()]
                             : "");
         }

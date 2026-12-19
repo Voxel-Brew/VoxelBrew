@@ -9,35 +9,61 @@ final class FeatureValidation {
     static void validate(Feature feature) {
         if (feature instanceof Feature.Sketch sketch) {
             validateSketch(sketch);
-        } else if (feature instanceof Feature.Custom && BodyExtrusion.matches(feature)) {
-            validate(BodyExtrusion.from(feature).extrusion());
+        } else if (CutTargets.through(feature)) {
+            CutTargets.throughTargets(feature);
+        } else if (feature instanceof Feature.Custom custom) {
+            validateCustom(custom);
+        } else if (feature instanceof Feature.Extrude extrusion) {
+            validateExtrusion(extrusion);
+        } else if (feature instanceof Feature.EdgeFinish finish) {
+            validateFinish(finish);
+        } else if (feature instanceof Feature.Shell shell) {
+            validateShell(shell);
+        } else if (feature instanceof Feature.SplitBody split) {
+            validateSplit(split);
+        }
+    }
+
+    private static void validateCustom(Feature.Custom feature) {
+        if (BodyExtrusion.matches(feature)) {
+            validateExtrusion(BodyExtrusion.from(feature).extrusion());
+        } else if (BodyRevolution.matches(feature)) {
+            BodyRevolution.from(feature);
+        } else if (BodyEmboss.matches(feature)) {
+            BodyEmboss.from(feature);
         } else if (BodyLoft.matches(feature)) {
             BodyLoft.from(feature);
         } else if (BodyPattern.matches(feature)) {
             BodyPattern.from(feature);
+        } else if (BodySweep.matches(feature)) {
+            BodySweep.from(feature);
         } else if (BodyJoin.matches(feature)) {
             BodyJoin.from(feature);
-        } else if (CutTargets.through(feature)) {
-            CutTargets.throughTargets(feature);
-        } else if (feature instanceof Feature.Extrude extrusion) {
-            finite(feature.id(), "distance", extrusion.distance());
-            if (Math.abs(extrusion.distance()) < 1e-6) {
-                throw new ModelException(feature.id(), "distance must have magnitude >= 0.000001 mm");
-            }
-        } else if (feature instanceof Feature.EdgeFinish finish) {
-            validateFinish(finish);
-        } else if (feature instanceof Feature.Shell shell) {
-            positive(feature.id(), "thickness", shell.thickness());
-            if (shell.removedFace() < 0) throw new ModelException(feature.id(), "removed face must be nonnegative");
-        } else if (feature instanceof Feature.SplitBody split) {
-            var p = split.plane();
-            finite(feature.id(), "normalX", p.normalX());
-            finite(feature.id(), "normalY", p.normalY());
-            finite(feature.id(), "normalZ", p.normalZ());
-            finite(feature.id(), "offset", p.offset());
-            if (Math.abs(Math.hypot(Math.hypot(p.normalX(), p.normalY()), p.normalZ()) - 1) > 1e-9) {
-                throw new ModelException(feature.id(), "split plane normal must have unit length");
-            }
+        } else if (Rib.matches(feature)) {
+            Rib.from(feature);
+        }
+    }
+
+    private static void validateShell(Feature.Shell shell) {
+        positive(shell.id(), "thickness", shell.thickness());
+        if (shell.removedFace() < 0) throw new ModelException(shell.id(), "removed face must be nonnegative");
+    }
+
+    private static void validateExtrusion(Feature.Extrude extrusion) {
+        finite(extrusion.id(), "distance", extrusion.distance());
+        if (Math.abs(extrusion.distance()) < 1e-6) {
+            throw new ModelException(extrusion.id(), "distance must have magnitude >= 0.000001 mm");
+        }
+    }
+
+    private static void validateSplit(Feature.SplitBody split) {
+        var plane = split.plane();
+        finite(split.id(), "normalX", plane.normalX());
+        finite(split.id(), "normalY", plane.normalY());
+        finite(split.id(), "normalZ", plane.normalZ());
+        finite(split.id(), "offset", plane.offset());
+        if (Math.abs(Math.hypot(Math.hypot(plane.normalX(), plane.normalY()), plane.normalZ()) - 1) > 1e-9) {
+            throw new ModelException(split.id(), "split plane normal must have unit length");
         }
     }
 

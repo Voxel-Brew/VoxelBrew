@@ -120,6 +120,89 @@ class GitHubReleaseSourceTest {
     }
 
     @Test
+    void listsAllPagesAndKeepsThePatchWithNewerUpgradesAvailable() throws Exception {
+        handler.set(exchange -> {
+            boolean first = exchange.getRequestURI().getQuery().endsWith("page=1");
+            if (first) nextPage(exchange);
+            String body = first
+                    ? "[" + metadata().replace("v1.2.3", "v2.0.0") + ","
+                            + metadata().replace("v1.2.3", "v1.10.0") + ","
+                            + metadata().replace("v1.2.3", "milestone") + ","
+                            + metadata().replace("\"draft\":false", "\"draft\":true") + ","
+                            + metadata().replace("\"prerelease\":false", "\"prerelease\":true") + "]"
+                    : "[" + metadata() + "]";
+            respond(exchange, 200, body.getBytes(StandardCharsets.UTF_8));
+        });
+        var source = new GitHubReleaseSource(root);
+        assertThat(source.list(new UpdateCancellation()))
+                .extracting(release -> release.version().toString())
+                .containsExactly("2.0.0", "1.10.0", "1.2.3");
+        var updater = new UpdateService(
+                ApplicationImage.Component.CLI, ReleaseVersion.release("1.2.2"), "linux-x64", source, Optional.empty());
+        assertThat(updater.check(new UpdateService.Request(null, false, UpdateLevel.PATCH), new UpdateCancellation())
+                        .release()
+                        .version())
+                .isEqualTo(version);
+        assertThat(paths).containsOnly("/repos/Voxel-Brew/VoxelBrew/releases");
+    }
+
+    @Test
+    void secondPageFailuresDoNotReturnPartialResults() {
+        var source = new GitHubReleaseSource(root);
+        for (String secondPage : List.of("429", "[]", "[")) {
+            handler.set(exchange -> {
+                if (exchange.getRequestURI().getQuery().endsWith("page=1")) {
+                    nextPage(exchange);
+                    respond(exchange, 200, ("[" + metadata() + "]").getBytes(StandardCharsets.UTF_8));
+                } else if (secondPage.equals("429")) {
+                    exchange.sendResponseHeaders(429, -1);
+                } else {
+                    respond(exchange, 200, secondPage.getBytes(StandardCharsets.UTF_8));
+                }
+            });
+            var failure = catchThrowableOfType(() -> source.list(new UpdateCancellation()), IOException.class);
+            assertThat(failure).isNotNull();
+            if (secondPage.equals("429")) assertThat(failure).hasMessageContaining("rate limit");
+        }
+    }
+
+    @Test
+    void cancellationInterruptsASecondPageLookup() throws Exception {
+        var entered = new CountDownLatch(1);
+        var releaseServer = new CountDownLatch(1);
+        handler.set(exchange -> {
+            if (exchange.getRequestURI().getQuery().endsWith("page=1")) {
+                nextPage(exchange);
+                respond(exchange, 200, ("[" + metadata() + "]").getBytes(StandardCharsets.UTF_8));
+            } else {
+                entered.countDown();
+                try {
+                    releaseServer.await(10, TimeUnit.SECONDS);
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+        });
+        var cancellation = new UpdateCancellation();
+        var source = new GitHubReleaseSource(root);
+        var pending = workers.submit(() -> source.list(cancellation));
+        try {
+            assertThat(entered.await(5, TimeUnit.SECONDS)).isTrue();
+            cancellation.cancel();
+            assertThatThrownBy(() -> pending.get(3, TimeUnit.SECONDS))
+                    .isInstanceOf(ExecutionException.class)
+                    .hasCauseInstanceOf(CancellationException.class);
+        } finally {
+            releaseServer.countDown();
+        }
+    }
+
+    private void nextPage(HttpExchange exchange) {
+        exchange.getResponseHeaders()
+                .set("Link", "<" + root + "repositories/42/releases?per_page=20&page=2>; rel=\"next\"");
+    }
+
+    @Test
     void failedAndTruncatedDownloadsRemovePartialFilesButPreserveExistingDestinations() throws Exception {
         var source = new GitHubReleaseSource(root);
         var release = new ReleaseSource.Release(version, Set.of(asset));

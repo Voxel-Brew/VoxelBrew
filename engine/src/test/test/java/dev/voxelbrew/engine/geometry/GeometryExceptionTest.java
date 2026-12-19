@@ -19,4 +19,14 @@ class GeometryExceptionTest {
 
         assertThat(failure).hasMessage("fillet: Wynik nie jest prawidłową reprezentacją brzegową (B-rep).");
     }
+
+    @Test
+    void translatesTheRevolutionOperationAndZeroVolumeCause() {
+        var translations = TranslationCatalogs.forLocale(Locale.forLanguageTag("pl"), directory);
+        var failure =
+                new GeometryException("profile revolution", GeometryException.REVOLUTION_ZERO_VOLUME, translations);
+
+        assertThat(failure).hasMessage("Obrót: Wokół tej osi powstałaby bryła o zerowej objętości. Wybierz inną oś.");
+        assertThat(failure.getMessageKey()).isEqualTo(GeometryException.REVOLUTION_ZERO_VOLUME);
+    }
 }

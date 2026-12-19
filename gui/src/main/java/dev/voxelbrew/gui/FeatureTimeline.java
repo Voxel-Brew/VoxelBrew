@@ -3,7 +3,9 @@ package dev.voxelbrew.gui;
 import dev.voxelbrew.api.i18n.TranslationService;
 import dev.voxelbrew.api.model.CadDocument;
 import dev.voxelbrew.api.model.Feature;
+import dev.voxelbrew.engine.model.BodyEmboss;
 import dev.voxelbrew.engine.model.BodyExtrusion;
+import dev.voxelbrew.engine.model.BodyRevolution;
 import dev.voxelbrew.engine.model.Evaluation;
 import java.util.List;
 import java.util.Objects;
@@ -81,11 +83,18 @@ final class FeatureTimeline extends HBox implements AutoCloseable {
     private static boolean opensEditorOnDoubleClick(Feature feature) {
         return feature instanceof Feature.Sketch
                 || BodyExtrusion.matches(feature)
+                || dev.voxelbrew.engine.model.BodySweep.matches(feature)
+                || BodyRevolution.matches(feature)
+                || BodyEmboss.matches(feature)
                 || dev.voxelbrew.engine.model.CutTargets.through(feature);
     }
 
     static Node featureIcon(Feature feature) {
+        if (dev.voxelbrew.engine.model.BodySweep.matches(feature)) return OperationIcons.icon("sweep");
+        if (BodyRevolution.matches(feature)) return OperationIcons.icon("revolve");
+        if (BodyEmboss.matches(feature)) return OperationIcons.icon("emboss");
         if (dev.voxelbrew.engine.model.BodyJoin.matches(feature)) return OperationIcons.icon("join");
+        if (dev.voxelbrew.engine.model.Rib.matches(feature)) return OperationIcons.icon("rib");
         if (dev.voxelbrew.engine.model.BodyPattern.matches(feature)) {
             return OperationIcons.icon(dev.voxelbrew.engine.model.BodyPattern.from(feature)
                     .kind()
@@ -107,6 +116,10 @@ final class FeatureTimeline extends HBox implements AutoCloseable {
             return OperationIcons.icon(finish.kind() == Feature.EdgeFinish.Kind.FILLET ? "fillet" : "chamfer");
         }
         if (feature instanceof Feature.Shell) return OperationIcons.icon("shell");
+        return cubeIcon(feature);
+    }
+
+    private static Node cubeIcon(Feature feature) {
         var cube = new Group(
                 path("M2 6L10 2L18 6L10 10Z", "timeline-cube-top"),
                 path("M2 6L10 10V20L2 16Z", "timeline-cube-left"),

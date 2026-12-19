@@ -74,8 +74,22 @@ final class NativeKernel {
 
     static native long circlePrism(double x, double y, double z, double diameter, double distance);
 
+    static native long emboss(
+            long source,
+            int[] faces,
+            double[] frame,
+            double[] alignment,
+            boolean flip,
+            boolean tangentChain,
+            int[][] types,
+            int[][] loops,
+            int[][] sizes,
+            double[][] parameters);
+
     static native long profilePrism(
             int[] types, int[] loops, int[] sizes, double[] parameters, double z, double distance);
+
+    static native long rib(long body, int[] types, int[] loops, int[] sizes, double[] parameters, double[] dimensions);
 
     static native long loft(
             int[][] types,
@@ -95,6 +109,41 @@ final class NativeKernel {
 
     static native long intersect(long body, long[] tools);
 
+    static native long sweepSketchShape(
+            int[] types,
+            int[] groups,
+            int[] sizes,
+            double[] parameters,
+            double z,
+            double[] placement,
+            boolean section,
+            boolean reverse,
+            double fraction);
+
+    static native long sweepBodyShape(long body, int face, int edge, boolean chain, boolean reverse, double fraction);
+
+    static native long sweep(
+            long section,
+            long path,
+            long guide,
+            int scale,
+            boolean parallel,
+            double[] axis,
+            double taper,
+            double twist,
+            boolean perpendicularRail);
+
+    static native long trimSweepPath(long path, long rail, double distance);
+
+    static native double[] sweepPathTrace(long path);
+
+    static native SurfaceAnalysis surfaceAnalysis(long body, boolean comb);
+
+    static native long revolveProfile(
+            int[] types, int[] loops, int[] sizes, double[] parameters, double[] axis, double start, double sweep);
+
+    static native long revolveFace(long body, int index, double[] axis, double start, double sweep);
+
     static native long join(long body, long[] tools);
 
     static native long[] split(long body, double nx, double ny, double nz, double offset);
@@ -110,6 +159,8 @@ final class NativeKernel {
     static native long transform(long body, double[] matrix);
 
     static native double[] planarFaces(long body);
+
+    static native double[] cylindricalFaces(long body);
 
     static native double[] constructionInput(long body, int topology, int index, double fraction);
 

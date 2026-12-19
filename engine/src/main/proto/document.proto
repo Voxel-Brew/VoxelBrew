@@ -247,6 +247,41 @@ message MultiThroughCut {
   ThroughCut first = 1;
   repeated BodyRef additional_targets = 2;
 }
+message BodyEmboss {
+  ProfileRef profile = 1;
+  BodyRef target = 2;
+  repeated uint32 faces = 3;  // Version 1 face ordinals.
+  double depth = 4;
+  double horizontal = 5;
+  double vertical = 6;
+  double angle = 7;
+  bool flip_normal = 8;
+  bool tangent_chain = 9;
+  repeated EmbossFace supports = 10;
+}
+message EmbossFace {
+  message Plane {
+    double nx = 1;
+    double ny = 2;
+    double nz = 3;
+    uint32 rank = 4;
+    uint32 count = 5;
+  }
+  message Cylinder {
+    double x = 1;
+    double y = 2;
+    double z = 3;
+    double dx = 4;
+    double dy = 5;
+    double dz = 6;
+    double radius = 7;
+    bool inward = 8;
+  }
+  oneof surface {
+    Plane plane = 1;
+    Cylinder cylinder = 2;
+  }
+}
 // Payload for the built-in body extrusion stored in the versioned Custom
 // feature envelope.
 message BodyExtrusion {
@@ -272,6 +307,40 @@ message BodyExtrusion {
 message BodyJoin {
   repeated BodyRef bodies = 1;
   bool keep_originals = 2;
+}
+
+// Version 1 payload of the built-in body-revolution custom feature.
+message BodyRevolution {
+  oneof source {
+    ProfileRef profile = 1;
+    ConstructionInput face = 2;
+  }
+  oneof axis {
+    ConstructionInput axis_reference = 3;
+    ProfileRef sketch_line = 4;
+  }
+  bool project_axis = 5;
+  string extent = 6;
+  double angle = 7;
+  double opposite_angle = 8;
+  string operation = 9;
+  repeated BodyRef targets = 10;
+}
+
+// Version 1 payload of the built-in rib custom feature.
+message Rib {
+  enum ThicknessDirection {
+    SYMMETRIC = 0;
+    FROM_TOP = 1;
+    FROM_BOTTOM = 2;
+  }
+  ProfileRef profile = 1;
+  BodyRef target = 2;
+  double thickness = 3;
+  ThicknessDirection thickness_direction = 4;
+  bool reversed = 5;
+  // Absent for the "to next" extent.
+  optional double depth = 6;
 }
 
 message BodyLoft {
@@ -399,6 +468,70 @@ message PrintSetup {
   // False preserves legacy behavior. Definitions are retained while disabled.
   bool supports_disabled = 20;
 }
+// Payload of the built-in sweep in the versioned CustomFeature envelope.
+message Sweep {
+  enum Operation {
+    NEW_BODY = 0;
+    JOIN = 1;
+    CUT = 2;
+    INTERSECT = 3;
+    NEW_COMPONENT = 4;
+  }
+  enum Orientation {
+    PERPENDICULAR = 0;
+    PARALLEL = 1;
+    ALIGNED = 2;
+  }
+  enum RailScaling {
+    NONE = 0;
+    SCALE = 1;
+    STRETCH = 2;
+  }
+  enum RailExtent {
+    FULL = 0;
+    RAIL_PERPENDICULAR = 1;
+  }
+  message Topology {
+    BodyRef body = 1;
+    int32 index = 2;
+  }
+  message SketchCurve {
+    string sketch_id = 1;
+    string entity_id = 2;
+  }
+  message Path {
+    oneof source {
+      SketchCurve curve = 1;
+      Topology edge = 2;
+    }
+  }
+  oneof section {
+    ProfileRef profile = 1;
+    Topology face = 2;
+    BodyRef solid = 3;
+  }
+  Path path = 4;
+  double distance = 5;
+  bool reversed = 6;
+  bool tangent_chain = 7;
+  Orientation orientation = 8;
+  Operation operation = 9;
+  repeated BodyRef targets = 10;
+  oneof guide {
+    Path rail = 11;
+    Topology surface = 12;
+  }
+  double rail_distance = 13;
+  RailScaling rail_scaling = 14;
+  double taper = 15;
+  double twist = 16;
+  RailExtent rail_extent = 17;
+  oneof axis {
+    uint32 origin_axis = 18;
+    string datum_axis = 19;
+  }
+}
+
 message CustomFeature {
   string provider_id = 1;
   string type = 2;

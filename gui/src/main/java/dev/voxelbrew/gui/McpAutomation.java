@@ -1,7 +1,8 @@
 package dev.voxelbrew.gui;
 
-import com.google.gson.Gson;
+import com.google.gson.*;
 import dev.voxelbrew.api.model.Feature;
+import dev.voxelbrew.api.model.parameters.BuiltinParameters;
 import java.nio.file.Path;
 import java.util.*;
 import java.util.concurrent.CompletableFuture;
@@ -11,7 +12,20 @@ import javafx.application.Platform;
 /** All access to the live window is confined to its JavaFX owner thread. */
 final class McpAutomation {
     private final DocumentController document;
-    private final Gson json = new Gson();
+    private final Gson json = new GsonBuilder()
+            .addSerializationExclusionStrategy(new ExclusionStrategy() {
+                @Override
+                public boolean shouldSkipField(FieldAttributes field) {
+                    return false;
+                }
+
+                @Override
+                public boolean shouldSkipClass(Class<?> type) {
+                    // Runtime project metadata includes the local path, not editable document data.
+                    return type == BuiltinParameters.class;
+                }
+            })
+            .create();
     private final java.util.function.Consumer<Runnable> dispatch;
     private BooleanSupplier busy;
 
@@ -32,6 +46,14 @@ final class McpAutomation {
     private static long integer(Map<String, Object> args, String key) {
         try {
             return new java.math.BigDecimal(number(args, key).toString()).longValueExact();
+        } catch (ArithmeticException failure) {
+            throw new IllegalArgumentException("Invalid integer " + key, failure);
+        }
+    }
+
+    private static int index(Map<String, Object> args, String key) {
+        try {
+            return Math.toIntExact(integer(args, key));
         } catch (ArithmeticException failure) {
             throw new IllegalArgumentException("Invalid integer " + key, failure);
         }
@@ -76,8 +98,7 @@ final class McpAutomation {
                     case "document_inspect" -> {}
                     case "history_undo" -> document.undo();
                     case "history_redo" -> document.redo();
-                    case "history_cursor" ->
-                        document.cursor(number(args, "position").intValue());
+                    case "history_cursor" -> document.cursor(index(args, "position"));
                     case "feature_edit" ->
                         document.edit(
                                 text(args, "id"),
@@ -85,10 +106,7 @@ final class McpAutomation {
                                 number(args, "value").doubleValue());
                     case "feature_expression" ->
                         document.expression(text(args, "id"), text(args, "field"), text(args, "expression"));
-                    case "feature_remove" ->
-                        document.deleteFeatures(
-                                number(args, "from").intValue(),
-                                number(args, "to").intValue());
+                    case "feature_remove" -> document.deleteFeatures(index(args, "from"), index(args, "to"));
                     case "feature_add" -> document.add(feature(args));
                     case "feature_replace" -> document.replaceFeature(feature(args));
                     case "sketch_rectangle" ->
@@ -126,10 +144,13 @@ final class McpAutomation {
                 }
                 if (pending == null) result.complete(state());
                 else {
-                    pending.whenComplete((ignored, failure) -> {
-                        if (failure != null) result.completeExceptionally(failure);
-                        else {
-                            result.complete(state());
+                    pending.thenApply(ignored -> state()).whenComplete((value, failure) -> {
+                        if (failure instanceof java.util.concurrent.CompletionException wrapped) {
+                            result.completeExceptionally(wrapped.getCause());
+                        } else if (failure != null) {
+                            result.completeExceptionally(failure);
+                        } else {
+                            result.complete(value);
                         }
                     });
                 }

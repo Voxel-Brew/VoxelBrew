@@ -16,6 +16,9 @@ on:
       release-candidate:
         default: false
         type: boolean
+      stage-timeline-dependencies:
+        default: false
+        type: boolean
       ui-shard:
         default: 1
         type: number
@@ -37,6 +40,7 @@ jobs:
     env:
       ORG_GRADLE_PROJECT_uiTestShard: ${{ inputs.ui-shard }}
       ORG_GRADLE_PROJECT_uiTestShardCount: ${{ inputs.ui-shard-count }}
+      ORG_GRADLE_PROJECT_useMavenLocal: ${{ inputs.stage-timeline-dependencies && !inputs.release-candidate }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -62,6 +66,11 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - uses: actions/download-artifact@v4
+        if: inputs.stage-timeline-dependencies && !inputs.release-candidate
+        with:
+          name: timeline-maven-dependencies
+          path: ~/.m2/repository/dev/voxelbrew
       - uses: actions/cache@v4
         with:
           path: .tools/bundled-slicers

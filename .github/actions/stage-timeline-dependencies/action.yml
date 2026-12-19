@@ -1,0 +1,32 @@
+name: Stage timeline group dependencies
+description: Build the reviewed model API and BOM locally for the timeline groups PR.
+runs:
+  using: composite
+  steps:
+    - uses: actions/checkout@v4
+      with:
+        repository: Voxel-Brew/api-model
+        # Voxel-Brew/api-model#35
+        ref: fc84304af71f5a88848648aebaa40b7fcb30340a
+        path: .tools/timeline-dependencies/model
+        persist-credentials: false
+    - uses: actions/checkout@v4
+      with:
+        repository: Voxel-Brew/BOM
+        # Voxel-Brew/BOM#21
+        ref: 75ed11084cdeaffba1c4c473b4b6f4698866d436
+        path: .tools/timeline-dependencies/bom
+        persist-credentials: false
+    - name: Publish to the runner's Maven cache
+      shell: bash
+      run: |
+        publish() {
+          bash gradlew --no-daemon publishToMavenLocal "$@" ||
+            bash gradlew --no-daemon --refresh-dependencies publishToMavenLocal "$@"
+        }
+        (cd .tools/timeline-dependencies/model && publish -PprojectVersion=1.0.3)
+        (cd .tools/timeline-dependencies/bom && publish)
+
+        mkdir -p .tools/timeline-maven/api/model .tools/timeline-maven/bom
+        cp -R "$HOME/.m2/repository/dev/voxelbrew/api/model/1.0.3" .tools/timeline-maven/api/model/
+        cp -R "$HOME/.m2/repository/dev/voxelbrew/bom/1.0.2" .tools/timeline-maven/bom/

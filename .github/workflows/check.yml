@@ -14,8 +14,30 @@ env:
   GITHUB_PACKAGES_USER: ${{ vars.PACKAGES_USER || github.actor }}
   GITHUB_PACKAGES_TOKEN: ${{ secrets.PACKAGES_READ_TOKEN || github.token }}
 jobs:
+  stage-timeline-dependencies:
+    name: Stage timeline Maven dependencies
+    if: github.event.pull_request.number == 156 && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: gradle/actions/setup-gradle@v4
+      - uses: ./.github/actions/stage-timeline-dependencies
+      - uses: actions/upload-artifact@v4
+        with:
+          name: timeline-maven-dependencies
+          path: .tools/timeline-maven/
+          if-no-files-found: error
+          retention-days: 3
   spotbugs:
-    if: ${{ !contains(github.event.head_commit.message, '[migration]') }}
+    needs: stage-timeline-dependencies
+    if: ${{ !cancelled() && needs.stage-timeline-dependencies.result != 'failure' && !contains(github.event.head_commit.message, '[migration]') }}
+    env:
+      ORG_GRADLE_PROJECT_useMavenLocal: ${{ needs.stage-timeline-dependencies.result == 'success' }}
     name: SpotBugs (Ubuntu)
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -26,6 +48,11 @@ jobs:
           distribution: temurin
           java-version: "21"
       - uses: gradle/actions/setup-gradle@v4
+      - uses: actions/download-artifact@v4
+        if: needs.stage-timeline-dependencies.result == 'success'
+        with:
+          name: timeline-maven-dependencies
+          path: ~/.m2/repository/dev/voxelbrew
       - name: Check translation keys
         run: ./gradlew --build-cache checkTranslationKeys -PbundleSlicers=false
       - uses: ./.github/actions/cache-protoc
@@ -45,7 +72,10 @@ jobs:
             **/build/reports/spotbugs/
             **/build/reports/checkstyle/
   unit:
-    if: ${{ !contains(github.event.head_commit.message, '[migration]') }}
+    needs: stage-timeline-dependencies
+    if: ${{ !cancelled() && needs.stage-timeline-dependencies.result != 'failure' && !contains(github.event.head_commit.message, '[migration]') }}
+    env:
+      ORG_GRADLE_PROJECT_useMavenLocal: ${{ needs.stage-timeline-dependencies.result == 'success' }}
     name: Unit tests (Ubuntu)
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -65,6 +95,11 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - uses: actions/download-artifact@v4
+        if: needs.stage-timeline-dependencies.result == 'success'
+        with:
+          name: timeline-maven-dependencies
+          path: ~/.m2/repository/dev/voxelbrew
       - uses: actions/cache@v4
         with:
           path: .tools/bundled-slicers
@@ -112,6 +147,7 @@ jobs:
       os: ubuntu-24.04
       suite: integrationTest
       artifact-name: integration-ubuntu-24.04
+      stage-timeline-dependencies: ${{ github.event.pull_request.number == 156 && github.event.pull_request.head.repo.full_name == github.repository }}
   platform:
     needs: integration
     if: ${{ !contains(github.event.head_commit.message, '[migration]') }}
@@ -135,6 +171,7 @@ jobs:
       suite: ${{ matrix.suite || (matrix.ui-shard == 1 && 'platformCheck' || ':gui:e2eTest') }}
       artifact-name: platform-${{ matrix.os }}-${{ matrix.ui-shard }}
       archive: ${{ matrix.ui-shard == 1 }}
+      stage-timeline-dependencies: ${{ github.event.pull_request.number == 156 && github.event.pull_request.head.repo.full_name == github.repository }}
       ui-shard: ${{ matrix.os == 'macos-15-intel' && 1 || matrix.ui-shard }}
       ui-shard-count: ${{ matrix.os == 'macos-15-intel' && 1 || 5 }}
   full-check:

@@ -3,13 +3,20 @@ package dev.voxelbrew.engine.persistence;
 import static org.assertj.core.api.Assertions.*;
 
 import dev.voxelbrew.api.model.CadDocument;
+import dev.voxelbrew.api.model.Feature;
+import dev.voxelbrew.api.model.TimelineGroup;
+import dev.voxelbrew.api.model.printing.PrintArtifact;
+import dev.voxelbrew.api.model.sketch.SketchGeometry;
 import dev.voxelbrew.engine.persistence.proto.DocumentProto;
+import dev.voxelbrew.engine.sketch.SketchConstraints;
+import dev.voxelbrew.engine.sketch.Sketches;
 import dev.voxelbrew.util.Version;
 import dev.voxelbrew.util.update.ReleaseVersion;
 import java.nio.ByteBuffer;
 import java.security.MessageDigest;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.Test;
 
 @SuppressWarnings("deprecation")
@@ -88,6 +95,72 @@ class DocumentVersionTest {
                 assertThat(upgraded.getApplicationVersion()).isEqualTo(Version.version());
                 assertThat(DocumentCodec.fingerprint(document)).isEqualTo(DocumentCodec.fingerprint(original));
             }
+        }
+    }
+
+    @Test
+    void roundTripsGroupsAndKeepsTheUngroupedSchemaVersions() throws Exception {
+        var a = Sketches.entity("inner", SketchGeometry.Kind.CIRCLE, false, 0, 0, 3);
+        var b = Sketches.entity("outer", SketchGeometry.Kind.CIRCLE, false, 0, 0, 8);
+        var circles = new SketchGeometry(List.of(a, b), List.of(), List.of());
+        circles = circles.add(SketchConstraints.referenceDimension(
+                circles, "gap", SketchGeometry.Type.DISTANCE, List.of(a.ref(), b.ref())));
+        var plane = Feature.Plane.origin("XY");
+        var reference = new Feature.Sketch("a", "a", plane, new Feature.Constrained(circles));
+        var rectangle = new Feature.Rectangle(0, 0, 10, 10);
+        var standard = new CadDocument("doc", List.of(new Feature.Sketch("a", "a", plane, rectangle)), 0);
+        var artifact = PrintArtifact.of("gcode.3mf", new byte[] {1, 2, 3}, Map.of());
+        var printed =
+                standard.withGcode(Map.of("plate", List.of("G1 X1"))).withPrintArtifacts(Map.of("plate", artifact));
+        List<Feature> features = List.of(
+                reference,
+                new Feature.Sketch("b", "b", plane, rectangle),
+                new Feature.Sketch("c", "c", plane, rectangle),
+                new Feature.Sketch("d", "d", plane, rectangle));
+        var measured = new CadDocument("doc", features, 2).withPrintArtifacts(Map.of("plate", artifact));
+        var grouped = measured.withTimelineGroups(List.of(
+                new TimelineGroup("pair", "Housing", TimelineGroup.Color.BLUE, "a", "b", true),
+                new TimelineGroup("single", "Clearance", TimelineGroup.Color.ORANGE, "c", "c", false)));
+
+        int version = 10;
+        for (var document : List.of(standard, printed, measured, grouped)) {
+            byte[] binary = DocumentCodec.encode(document, 42);
+            assertThat(message(binary).getSchemaVersion()).isEqualTo(version++);
+            var restored = DocumentCodec.decode(binary);
+            assertThat(restored).isEqualTo(document);
+            assertThat(restored.parameters().builtins().fileVersion()).isEqualTo(42);
+            assertThat(DocumentCodec.decodeJson(DocumentCodec.encodeJson(document)))
+                    .isEqualTo(document);
+        }
+        assertThat(DocumentCodec.fingerprint(grouped)).isEqualTo(DocumentCodec.fingerprint(measured));
+    }
+
+    @Test
+    void rejectsMalformedGroupRecordsWithoutChangingTheInput() throws Exception {
+        var sketch = new Feature.Sketch("a", "a", Feature.Plane.origin("XY"), new Feature.Rectangle(0, 0, 10, 10));
+        var document = new CadDocument("doc", List.of(sketch), 0)
+                .withTimelineGroups(
+                        List.of(new TimelineGroup("one", "Housing", TimelineGroup.Color.TEAL, "a", "a", false)));
+        var valid = message(DocumentCodec.encode(document));
+        List<DocumentProto.Document> malformed = List.of(
+                valid.toBuilder().setSchemaVersion(12).build(),
+                valid.toBuilder()
+                        .addTimelineGroups(
+                                valid.getTimelineGroups(0).toBuilder().setId("overlap"))
+                        .build(),
+                valid.toBuilder()
+                        .setTimelineGroups(
+                                0, valid.getTimelineGroups(0).toBuilder().setColor("MAUVE"))
+                        .build(),
+                valid.toBuilder()
+                        .setTimelineGroups(
+                                0, valid.getTimelineGroups(0).toBuilder().setLastFeatureId("missing"))
+                        .build());
+        for (var message : malformed) {
+            byte[] original = envelope(message);
+            byte[] input = original.clone();
+            assertThatThrownBy(() -> DocumentCodec.decode(input)).isInstanceOf(DocumentFormatException.class);
+            assertThat(input).containsExactly(original);
         }
     }
 

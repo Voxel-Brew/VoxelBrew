@@ -3991,12 +3991,17 @@ class WorkbenchUiTest {
         assertThat(document().timelineGroups()).containsExactly(group);
         fx(() -> {
             var label = node("#" + header);
-            var apply = node("#timeline-range-apply");
+            var apply = (Button) node("#timeline-range-apply");
+            var cancel = (Button) node("#timeline-range-cancel");
             var labelBounds = label.localToScreen(label.getBoundsInLocal());
             var applyBounds = apply.localToScreen(apply.getBoundsInLocal());
+            var cancelBounds = cancel.localToScreen(cancel.getBoundsInLocal());
             assertThat(labelBounds.getWidth()).isGreaterThan(initialWidth);
-            assertThat(applyBounds.getCenterX()).isBetween(labelBounds.getMinX() - 12, labelBounds.getMaxX());
-            assertThat(applyBounds.getMinY() - labelBounds.getMaxY()).isBetween(0.0, 60.0);
+            assertThat(apply.getText()).isEqualTo("✓");
+            assertThat(cancel.getText()).isEqualTo("×");
+            assertThat(applyBounds.getMinX() - labelBounds.getMaxX()).isBetween(0.0, 8.0);
+            assertThat(cancelBounds.getMinX() - applyBounds.getMaxX()).isBetween(0.0, 6.0);
+            assertThat(applyBounds.getCenterY()).isCloseTo(labelBounds.getCenterY(), within(2.0));
             Screenshot.save(
                     node("#feature-timeline"),
                     Path.of(System.getProperty("voxelbrew.ui.artifacts"), "timeline-group-range-edit.png"));

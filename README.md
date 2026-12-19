@@ -66,7 +66,9 @@ edit, use **Copy client configuration** and merge the snippet into the target
 profile instead of replacing the whole file.
 
 Keep the resulting configuration and clipboard text private: they contain the
-loopback server's access token. Keep VoxelBrew running while the client is in use.
+loopback server's access token. Disable MCP server synchronization in VS Code
+Settings Sync before saving or pasting the VS Code configuration; that setting
+can copy the token to other devices. Keep VoxelBrew running while the client is in use.
 Choose a fixed port if you want to keep the same endpoint across restarts. If the
 endpoint changes or you regenerate the token, run setup again for each client.
 

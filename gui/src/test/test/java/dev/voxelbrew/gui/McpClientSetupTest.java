@@ -167,4 +167,42 @@ class McpClientSetupTest {
         assertThat(setup.configure(client, URL, ROTATED)).contains(file);
         assertThat(Files.readString(file)).contains(URL, "Bearer " + ROTATED).doesNotContain(TOKEN);
     }
+
+    @Test
+    void refreshesOnlyTheUrlAndAuthorizationInACustomizedJsonEntry() throws IOException {
+        var setup = new McpClientSetup(home, "Linux", Map.of());
+        var file = setup.configPath(VS_CODE).orElseThrow();
+        Files.createDirectories(file.getParent());
+        String original = """
+                {"servers":{"voxelbrew":{
+                  "type": "http", // keep this comment
+                  "headers": {"X-Profile": "work", "authorization": "Bearer %s",},
+                  "url": "%s",
+                  "disabled": true,
+                }}}
+                """.formatted(TOKEN, URL);
+        Files.writeString(file, original);
+
+        String newUrl = "http://127.0.0.1:54321/mcp";
+        assertThat(setup.configure(VS_CODE, newUrl, ROTATED)).contains(file);
+        assertThat(Files.readString(file))
+                .isEqualTo(original.replace(URL, newUrl).replace(TOKEN, ROTATED));
+    }
+
+    @Test
+    void refusesToReplaceAReadOnlyPosixConfig() throws IOException {
+        var setup = new McpClientSetup(home, "Linux", Map.of());
+        var file = setup.configPath(CODEX).orElseThrow();
+        Files.createDirectories(file.getParent());
+        org.junit.jupiter.api.Assumptions.assumeTrue(
+                Files.getFileStore(file.getParent()).supportsFileAttributeView("posix"));
+        String original = "model = 'keep-me'\n";
+        Files.writeString(file, original);
+        var readOnly = PosixFilePermissions.fromString("r--r--r--");
+        Files.setPosixFilePermissions(file, readOnly);
+
+        assertThatThrownBy(() -> setup.configure(CODEX, URL, TOKEN)).isInstanceOf(IOException.class);
+        assertThat(Files.readString(file)).isEqualTo(original);
+        assertThat(Files.getPosixFilePermissions(file)).isEqualTo(readOnly);
+    }
 }

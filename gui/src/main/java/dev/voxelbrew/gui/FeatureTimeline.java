@@ -215,10 +215,9 @@ final class FeatureTimeline extends HBox implements AutoCloseable {
         count.getStyleClass().add("timeline-count");
         count.setMinWidth(Region.USE_PREF_SIZE);
         UiHelp.describe(count, translations.translate("timeline.positionHelp"));
-        rangeEditor = new TimelineRangeEditor(translations, INSET, this::revealCoordinate, this::finishRangeEdit);
-        count.visibleProperty().bind(rangeEditor.visibleProperty().not());
-        count.managedProperty().bind(count.visibleProperty());
-        getChildren().addAll(navigation, divider, scroll, count, rangeEditor);
+        rangeEditor =
+                new TimelineRangeEditor(translations, INSET, scroll, this::revealCoordinate, this::finishRangeEdit);
+        getChildren().addAll(navigation, divider, scroll, count);
         addEventFilter(KeyEvent.KEY_PRESSED, event -> {
             if (event.getCode() == KeyCode.ESCAPE && rangeEditor.active()) {
                 finishRangeEdit(null);
@@ -280,7 +279,8 @@ final class FeatureTimeline extends HBox implements AutoCloseable {
                 e.consume();
             }
         });
-        track.getChildren().addAll(rail, ticks, groupBackgrounds, features, empty, marker, rangeEditor.handles());
+        track.getChildren()
+                .addAll(rail, ticks, groupBackgrounds, features, empty, marker, rangeEditor.handles(), rangeEditor);
         installTrackInput();
         playback.setOnFinished(e -> advance());
         track.widthProperty().addListener((o, a, b) -> revealMarker());
@@ -363,8 +363,9 @@ final class FeatureTimeline extends HBox implements AutoCloseable {
         featureButtons.clear();
         groupButtons.clear();
         groupOffset = groups.isEmpty() ? 0 : GROUP_HEADER_HEIGHT;
-        track.setMinHeight(HEIGHT + groupOffset);
-        scroll.setPrefHeight(HEIGHT + groupOffset + 16);
+        double height = HEIGHT + groupOffset + (rangeEditor.active() ? TimelineRangeEditor.ACTIONS_HEIGHT : 0);
+        track.setMinHeight(height);
+        scroll.setPrefHeight(height + 16);
         double width = INSET * 2 + layout.width();
         track.setMinWidth(width);
         track.setPrefWidth(width);
@@ -391,15 +392,16 @@ final class FeatureTimeline extends HBox implements AutoCloseable {
         if (definitions.isEmpty()) track.setMinWidth(220);
         if (rangeEditor.active()) {
             var preview = rangeEditor.preview();
-            preview.setBackground(groupTint(rangeEditor.group().color()));
+            var edited = rangeEditor.group();
+            preview.setBackground(groupTint(edited.color()));
             groupBackgrounds.getChildren().add(preview);
-            rangeEditor.layout(layout, groupOffset + 8);
+            rangeEditor.layout(layout, groupOffset + 8, groupButtons.get(edited.id()), groupLabelWidth(edited));
         }
     }
 
     private void addGroupBackground(TimelineLayout.Entry entry) {
         var group = entry.group();
-        if (rangeEditor.active() && rangeEditor.group().id().equals(group.id())) return;
+        if (rangeEditor.edits(group)) return;
         var tint = new Region();
         tint.setId("timeline-group-members-" + group.id());
         tint.setBackground(groupTint(group.color()));
@@ -501,6 +503,8 @@ final class FeatureTimeline extends HBox implements AutoCloseable {
         button.getStyleClass().add("timeline-group");
         button.setFont(GROUP_FONT);
         button.setAlignment(Pos.CENTER_LEFT);
+        button.setMouseTransparent(rangeEditor.edits(group));
+        button.setFocusTraversable(!rangeEditor.edits(group));
         button.setManaged(false);
         button.resizeRelocate(
                 INSET + entry.left() + 3,
@@ -754,6 +758,6 @@ final class FeatureTimeline extends HBox implements AutoCloseable {
         if (broken) button.getStyleClass().add("history-error");
         button.setAccessibleText(description);
         UiHelp.describe(button, broken ? description + "\n" + diagnostic.message() : description);
-        button.setDisable(unavailable || rebuilding || rangeEditor.active());
+        button.setDisable(unavailable || rebuilding || (rangeEditor.active() && !rangeEditor.edits(group)));
     }
 }

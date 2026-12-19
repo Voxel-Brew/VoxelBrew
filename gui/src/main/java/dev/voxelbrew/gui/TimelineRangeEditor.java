@@ -8,6 +8,7 @@ import javafx.geometry.Pos;
 import javafx.scene.Cursor;
 import javafx.scene.control.Button;
 import javafx.scene.control.Label;
+import javafx.scene.control.ScrollPane;
 import javafx.scene.input.KeyEvent;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Pane;
@@ -16,11 +17,14 @@ import javafx.scene.layout.VBox;
 
 /** An inline range draft with handles at the inclusive start and exclusive end. */
 final class TimelineRangeEditor extends VBox {
+    static final double ACTIONS_HEIGHT = 50;
     private static final double HANDLE_WIDTH = 12;
+    private static final double ACTIONS_GAP = 4;
 
     private final TranslationService translations;
     private final double inset;
     private final DoubleConsumer reveal;
+    private final ScrollPane scroll;
     private final Pane handles = new Pane();
     private final Region preview = new Region();
     private final Label error = new Label();
@@ -29,19 +33,29 @@ final class TimelineRangeEditor extends VBox {
     private final Button endHandle;
     private TimelineGroup group;
     private TimelineLayout layout;
+    private Button groupLabel;
     private int first;
     private int end;
     private double memberY;
+    private double minimumLabelWidth;
 
     record Range(TimelineGroup group, int first, int end) {}
 
-    TimelineRangeEditor(TranslationService translations, double inset, DoubleConsumer reveal, Consumer<Range> finish) {
+    TimelineRangeEditor(
+            TranslationService translations,
+            double inset,
+            ScrollPane scroll,
+            DoubleConsumer reveal,
+            Consumer<Range> finish) {
         super(4);
         this.translations = translations;
         this.inset = inset;
         this.reveal = reveal;
-        setAlignment(Pos.CENTER_RIGHT);
-        managedProperty().bind(visibleProperty());
+        this.scroll = scroll;
+        setAlignment(Pos.TOP_RIGHT);
+        setManaged(false);
+        scroll.hvalueProperty().addListener((observable, before, after) -> positionActions());
+        scroll.viewportBoundsProperty().addListener((observable, before, after) -> positionActions());
         preview.setManaged(false);
         preview.setMouseTransparent(true);
         preview.getStyleClass().add("timeline-range-preview");
@@ -58,8 +72,8 @@ final class TimelineRangeEditor extends VBox {
         var buttons = new HBox(4, apply, cancel);
         buttons.setAlignment(Pos.CENTER_RIGHT);
         error.getStyleClass().add("error");
-        error.setWrapText(true);
-        error.setMaxWidth(180);
+        error.setMaxWidth(210);
+        error.textProperty().addListener((observable, before, after) -> UiHelp.describe(error, after));
         error.visibleProperty().bind(error.textProperty().isNotEmpty());
         error.managedProperty().bind(error.visibleProperty());
         getChildren().addAll(buttons, error);
@@ -82,6 +96,10 @@ final class TimelineRangeEditor extends VBox {
         return group != null;
     }
 
+    boolean edits(TimelineGroup candidate) {
+        return active() && group.id().equals(candidate.id());
+    }
+
     void begin(TimelineLayout.Entry entry) {
         group = entry.group();
         first = entry.first();
@@ -91,9 +109,11 @@ final class TimelineRangeEditor extends VBox {
         preview.setVisible(true);
     }
 
-    void layout(TimelineLayout mapping, double y) {
+    void layout(TimelineLayout mapping, double y, Button label, double labelWidth) {
         layout = mapping;
         memberY = y;
+        groupLabel = label;
+        minimumLabelWidth = labelWidth;
         updatePreview();
         startHandle.requestFocus();
     }
@@ -101,6 +121,7 @@ final class TimelineRangeEditor extends VBox {
     void clear() {
         group = null;
         layout = null;
+        groupLabel = null;
         setVisible(false);
         handles.setVisible(false);
         preview.setVisible(false);
@@ -147,11 +168,26 @@ final class TimelineRangeEditor extends VBox {
     private void updatePreview() {
         double left = inset + layout.coordinate(first);
         double right = inset + layout.coordinate(end);
-        startHandle.resizeRelocate(left - HANDLE_WIDTH / 2, 1, HANDLE_WIDTH, 22);
-        endHandle.resizeRelocate(right - HANDLE_WIDTH / 2, 1, HANDLE_WIDTH, 22);
+        startHandle.resizeRelocate(left - HANDLE_WIDTH / 2, memberY + 7, HANDLE_WIDTH, 22);
+        endHandle.resizeRelocate(right - HANDLE_WIDTH / 2, memberY + 7, HANDLE_WIDTH, 22);
         preview.resizeRelocate(left + 3, memberY, right - left - 6, 36);
+        groupLabel.resizeRelocate(left + 3, 2, Math.max(right - left, minimumLabelWidth) - 6, 20);
         boolean overlap = layout.overlaps(group.id(), first, end);
         error.setText(overlap ? translations.translate("timeline.group.overlap") : "");
         apply.setDisable(overlap);
+        positionActions();
+    }
+
+    private void positionActions() {
+        if (layout == null) return;
+        double viewportWidth = scroll.getViewportBounds().getWidth();
+        if (viewportWidth <= 0) return;
+        double overflow = Math.max(0, scroll.getContent().getLayoutBounds().getWidth() - viewportWidth);
+        double viewportLeft = scroll.getHvalue() * overflow;
+        double width = Math.min(prefWidth(-1), Math.max(1, viewportWidth - 2 * ACTIONS_GAP));
+        double left = viewportLeft + ACTIONS_GAP;
+        double right = Math.max(left, viewportLeft + viewportWidth - width - ACTIONS_GAP);
+        double groupRight = inset + layout.coordinate(end) - 3;
+        resizeRelocate(Math.clamp(groupRight - width, left, right), memberY + 44, width, prefHeight(width));
     }
 }

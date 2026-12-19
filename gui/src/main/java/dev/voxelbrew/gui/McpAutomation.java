@@ -51,6 +51,14 @@ final class McpAutomation {
         }
     }
 
+    private static int index(Map<String, Object> args, String key) {
+        try {
+            return Math.toIntExact(integer(args, key));
+        } catch (ArithmeticException failure) {
+            throw new IllegalArgumentException("Invalid integer " + key, failure);
+        }
+    }
+
     McpAutomation(DocumentController document, java.util.function.Consumer<Runnable> dispatch) {
         this(document, () -> true, dispatch);
     }
@@ -90,8 +98,7 @@ final class McpAutomation {
                     case "document_inspect" -> {}
                     case "history_undo" -> document.undo();
                     case "history_redo" -> document.redo();
-                    case "history_cursor" ->
-                        document.cursor(number(args, "position").intValue());
+                    case "history_cursor" -> document.cursor(index(args, "position"));
                     case "feature_edit" ->
                         document.edit(
                                 text(args, "id"),
@@ -99,10 +106,7 @@ final class McpAutomation {
                                 number(args, "value").doubleValue());
                     case "feature_expression" ->
                         document.expression(text(args, "id"), text(args, "field"), text(args, "expression"));
-                    case "feature_remove" ->
-                        document.deleteFeatures(
-                                number(args, "from").intValue(),
-                                number(args, "to").intValue());
+                    case "feature_remove" -> document.deleteFeatures(index(args, "from"), index(args, "to"));
                     case "feature_add" -> document.add(feature(args));
                     case "feature_replace" -> document.replaceFeature(feature(args));
                     case "sketch_rectangle" ->
@@ -140,10 +144,13 @@ final class McpAutomation {
                 }
                 if (pending == null) result.complete(state());
                 else {
-                    pending.whenComplete((ignored, failure) -> {
-                        if (failure != null) result.completeExceptionally(failure);
-                        else {
-                            result.complete(state());
+                    pending.thenApply(ignored -> state()).whenComplete((value, failure) -> {
+                        if (failure instanceof java.util.concurrent.CompletionException wrapped) {
+                            result.completeExceptionally(wrapped.getCause());
+                        } else if (failure != null) {
+                            result.completeExceptionally(failure);
+                        } else {
+                            result.complete(value);
                         }
                     });
                 }

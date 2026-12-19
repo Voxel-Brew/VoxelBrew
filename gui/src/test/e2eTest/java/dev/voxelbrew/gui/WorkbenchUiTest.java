@@ -3986,9 +3986,17 @@ class WorkbenchUiTest {
         var originalTint = fx(() -> ((Region) node("#timeline-group-members-" + group.id())).getBackground());
         rightClickTimeline(header);
         click("timeline-group-edit-range");
+        double initialWidth = fx(() -> node("#" + header).getBoundsInParent().getWidth());
         dragTimelineHandle("timeline-range-last", centerOf("history-3").getX() + 10);
         assertThat(document().timelineGroups()).containsExactly(group);
         fx(() -> {
+            var label = node("#" + header);
+            var apply = node("#timeline-range-apply");
+            var labelBounds = label.localToScreen(label.getBoundsInLocal());
+            var applyBounds = apply.localToScreen(apply.getBoundsInLocal());
+            assertThat(labelBounds.getWidth()).isGreaterThan(initialWidth);
+            assertThat(applyBounds.getCenterX()).isBetween(labelBounds.getMinX() - 12, labelBounds.getMaxX());
+            assertThat(applyBounds.getMinY() - labelBounds.getMaxY()).isBetween(0.0, 60.0);
             Screenshot.save(
                     node("#feature-timeline"),
                     Path.of(System.getProperty("voxelbrew.ui.artifacts"), "timeline-group-range-edit.png"));

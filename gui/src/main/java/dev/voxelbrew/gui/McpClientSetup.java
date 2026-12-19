@@ -2,6 +2,8 @@ package dev.voxelbrew.gui;
 
 import java.io.IOException;
 import java.nio.file.*;
+import java.nio.file.attribute.PosixFileAttributeView;
+import java.nio.file.attribute.PosixFilePermission;
 import java.util.*;
 
 /** Discovers user-level configuration files without starting clients or touching project files. */
@@ -39,7 +41,8 @@ final class McpClientSetup {
         String update(String original, String endpoint, String token) throws IOException {
             return this == CODEX
                     ? McpClientConfig.updateToml(original, endpoint, token)
-                    : McpClientConfig.updateJson(original, serverKey, jsonEntry(endpoint, token), this == VS_CODE);
+                    : McpClientConfig.updateJson(
+                            original, serverKey, jsonEntry(endpoint, token), endpoint, token, this == VS_CODE);
         }
 
         private String jsonEntry(String endpoint, String token) {
@@ -58,7 +61,22 @@ final class McpClientSetup {
         if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS) || Files.size(file) > MAX_CONFIG_BYTES) {
             throw new IOException("Expected a regular MCP client configuration file");
         }
+        if (!Files.isWritable(file) || hasNoPosixWritePermissions(file)) {
+            throw new IOException("MCP client configuration is read-only");
+        }
         return Files.readString(file);
+    }
+
+    private static boolean hasNoPosixWritePermissions(Path file) throws IOException {
+        var view = Files.getFileAttributeView(file, PosixFileAttributeView.class, LinkOption.NOFOLLOW_LINKS);
+        if (view == null) return false;
+        var permissions = view.readAttributes().permissions();
+        return Collections.disjoint(
+                permissions,
+                EnumSet.of(
+                        PosixFilePermission.OWNER_WRITE,
+                        PosixFilePermission.GROUP_WRITE,
+                        PosixFilePermission.OTHERS_WRITE));
     }
 
     private static void replaceConfig(Path directory, Path file, String original, String updated) throws IOException {

@@ -4,6 +4,8 @@ import com.fasterxml.jackson.core.*;
 import com.fasterxml.jackson.core.json.JsonReadFeature;
 import java.io.IOException;
 import java.net.URI;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.regex.Pattern;
 import org.tomlj.Toml;
@@ -24,11 +26,13 @@ final class McpClientConfig {
             .enable(JsonReadFeature.ALLOW_JAVA_COMMENTS, JsonReadFeature.ALLOW_TRAILING_COMMA)
             .build();
 
-    private record Edit(int start, int end, String prefix, String suffix) {
-        String apply(String source, String entry) {
-            return source.substring(0, start) + prefix + entry + suffix + source.substring(end);
+    private record Edit(int start, int end, String replacement) {
+        String apply(String source) {
+            return source.substring(0, start) + replacement + source.substring(end);
         }
     }
+
+    private record JsonUpdate(String entry, String endpoint, String token) {}
 
     static void validateConnection(String endpoint, String token) {
         if (!isVoxelBrewEndpoint(endpoint) || !TOKEN.matcher(token).matches()) {
@@ -71,32 +75,36 @@ final class McpClientConfig {
         return updated;
     }
 
-    static String updateJson(String original, String serverKey, String entry, boolean allowComments)
+    static String updateJson(
+            String original, String serverKey, String entry, String endpoint, String token, boolean allowComments)
             throws IOException {
         String source = original.isBlank() ? "{}\n" : original;
         try (var parser = (allowComments ? JSONC : JSON).createParser(source)) {
             if (parser.nextToken() != JsonToken.START_OBJECT) throw new IOException("Expected a JSON object");
-            Edit edit = findEdit(parser, serverKey, true);
+            var edits = new ArrayList<>(findEdits(parser, serverKey, true, new JsonUpdate(entry, endpoint, token)));
             if (parser.nextToken() != null) throw new IOException("Unexpected text after the JSON object");
-            return edit.apply(source, entry);
+            edits.sort(Comparator.comparingInt(Edit::start).reversed());
+            for (var edit : edits) source = edit.apply(source);
+            return source;
         } catch (IOException ignored) {
             // Parser exceptions can contain snippets of the user's config, including secrets.
             throw new IOException("Cannot update this MCP client JSON configuration");
         }
     }
 
-    private static Edit findEdit(JsonParser parser, String serverKey, boolean root) throws IOException {
+    private static List<Edit> findEdits(JsonParser parser, String serverKey, boolean root, JsonUpdate update)
+            throws IOException {
         if (parser.currentToken() != JsonToken.START_OBJECT) throw new IOException("Expected an MCP JSON object");
         int start = Math.toIntExact(parser.currentTokenLocation().getCharOffset());
         String key = root ? serverKey : SERVER;
         boolean hasFields = false;
-        Edit child = null;
+        List<Edit> child = null;
         while (parser.nextToken() == JsonToken.FIELD_NAME) {
             hasFields = true;
             String field = parser.currentName();
             parser.nextToken();
             if (key.equals(field)) {
-                child = root ? findEdit(parser, serverKey, false) : replaceJsonEntry(parser);
+                child = root ? findEdits(parser, serverKey, false, update) : refreshJsonEntry(parser, update);
             } else {
                 parser.skipChildren();
             }
@@ -104,28 +112,64 @@ final class McpClientConfig {
         if (parser.currentToken() != JsonToken.END_OBJECT) throw new IOException("Expected the end of the JSON object");
         if (child != null) return child;
         String comma = hasFields ? "," : "";
-        return root
-                ? new Edit(start + 1, start + 1, "\n  \"" + serverKey + "\":{\"" + SERVER + "\":", "}" + comma + "\n")
-                : new Edit(start + 1, start + 1, "\n    \"" + SERVER + "\":", comma + "\n");
+        String entry = root
+                ? "\n  \"" + serverKey + "\":{\"" + SERVER + "\":" + update.entry() + "}" + comma + "\n"
+                : "\n    \"" + SERVER + "\":" + update.entry() + comma + "\n";
+        return List.of(new Edit(start + 1, start + 1, entry));
     }
 
-    private static Edit replaceJsonEntry(JsonParser parser) throws IOException {
+    private static List<Edit> refreshJsonEntry(JsonParser parser, JsonUpdate update) throws IOException {
         if (parser.currentToken() != JsonToken.START_OBJECT) throw new IOException("Expected an MCP JSON object");
-        int start = Math.toIntExact(parser.currentTokenLocation().getCharOffset());
-        boolean owned = false;
+        Edit url = null;
+        Edit authorization = null;
         while (parser.nextToken() == JsonToken.FIELD_NAME) {
             String field = parser.currentName();
             parser.nextToken();
-            if ("command".equals(field)) throw new IOException("Another server uses the VoxelBrew name");
-            if ("url".equals(field) && parser.currentToken() == JsonToken.VALUE_STRING) {
-                owned = isVoxelBrewEndpoint(parser.getText());
+            switch (field) {
+                case "command" -> throw new IOException("Another server uses the VoxelBrew name");
+                case "url" -> {
+                    url = editString(parser, update.endpoint());
+                    if (!isVoxelBrewEndpoint(parser.getText())) throw new IOException("Expected a VoxelBrew endpoint");
+                }
+                case "headers" -> authorization = refreshAuthorization(parser, update.token());
+                default -> parser.skipChildren();
             }
-            parser.skipChildren();
         }
-        if (!owned || parser.currentToken() != JsonToken.END_OBJECT) {
+        if (url == null || authorization == null || parser.currentToken() != JsonToken.END_OBJECT) {
             throw new IOException("Expected a VoxelBrew server entry");
         }
-        return new Edit(start, Math.toIntExact(parser.currentLocation().getCharOffset()), "", "");
+        return List.of(url, authorization);
+    }
+
+    private static Edit refreshAuthorization(JsonParser parser, String token) throws IOException {
+        if (parser.currentToken() != JsonToken.START_OBJECT) throw new IOException("Expected an MCP headers object");
+        Edit authorization = null;
+        while (parser.nextToken() == JsonToken.FIELD_NAME) {
+            String header = parser.currentName();
+            parser.nextToken();
+            if ("Authorization".equalsIgnoreCase(header)) {
+                if (authorization != null) throw new IOException("Ambiguous Authorization header");
+                authorization = editString(parser, "Bearer " + token);
+                String previous = parser.getText();
+                if (!previous.startsWith("Bearer ")
+                        || !TOKEN.matcher(previous.substring(7)).matches()) {
+                    throw new IOException("Expected a VoxelBrew Authorization header");
+                }
+            } else {
+                parser.skipChildren();
+            }
+        }
+        if (authorization == null || parser.currentToken() != JsonToken.END_OBJECT) {
+            throw new IOException("Expected an MCP Authorization header");
+        }
+        return authorization;
+    }
+
+    private static Edit editString(JsonParser parser, String value) throws IOException {
+        if (parser.currentToken() != JsonToken.VALUE_STRING) throw new IOException("Expected a JSON string");
+        int start = Math.toIntExact(parser.currentTokenLocation().getCharOffset());
+        parser.finishToken();
+        return new Edit(start, Math.toIntExact(parser.currentLocation().getCharOffset()), "\"" + value + "\"");
     }
 
     private static boolean isVoxelBrewEndpoint(String endpoint) {

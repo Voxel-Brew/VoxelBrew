@@ -97,6 +97,8 @@ final class McpDialog {
         for (var client : McpClientSetup.Client.values()) {
             var setupItem = new MenuItem(client.label());
             setupItem.setOnAction(event -> {
+                if (client == McpClientSetup.Client.VS_CODE
+                        && !confirmVsCodeToken(dialog.getDialogPane().getScene().getWindow(), text)) return;
                 String url = endpoint.getText();
                 String credential = server.credential();
                 var task = new Task<Boolean>() {
@@ -119,7 +121,11 @@ final class McpDialog {
                 Thread.startVirtualThread(task);
             });
             var copyItem = new MenuItem(client.label());
-            copyItem.setOnAction(event -> copyToClipboard(client.snippet(endpoint.getText(), server.credential())));
+            copyItem.setOnAction(event -> {
+                if (client == McpClientSetup.Client.VS_CODE
+                        && !confirmVsCodeToken(dialog.getDialogPane().getScene().getWindow(), text)) return;
+                copyToClipboard(client.snippet(endpoint.getText(), server.credential()));
+            });
             setupClient.getItems().add(setupItem);
             copyClient.getItems().add(copyItem);
         }
@@ -145,6 +151,16 @@ final class McpDialog {
                         status,
                         activity));
         Dialogs.show(dialog, owner, text);
+    }
+
+    private static boolean confirmVsCodeToken(Window owner, TranslationService text) {
+        // The overlay focuses the first default action; leave confirmation non-default.
+        var proceed = new ButtonType(text.translate("dialog.ok"), ButtonBar.ButtonData.OTHER);
+        var warning = new Alert(
+                Alert.AlertType.CONFIRMATION, text.translate("mcp.vscodeSyncWarning"), ButtonType.CANCEL, proceed);
+        warning.setTitle(text.translate("mcp.title"));
+        warning.setHeaderText(null);
+        return Dialogs.show(warning, owner, text).filter(proceed::equals).isPresent();
     }
 
     private static void copyToClipboard(String content) {

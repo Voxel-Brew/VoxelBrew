@@ -15,6 +15,8 @@ dependencies {
     implementation("io.modelcontextprotocol.sdk:mcp")
     implementation("org.eclipse.jetty.ee10:jetty-ee10-servlet")
     implementation("com.google.code.gson:gson")
+    implementation("com.fasterxml.jackson.core:jackson-core:2.21.4")
+    implementation("org.tomlj:tomlj:1.1.1")
     implementation("dev.voxelbrew.api:import")
     implementation("dev.voxelbrew.api:export")
     implementation("dev.voxelbrew.api:slicer")

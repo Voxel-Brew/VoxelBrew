@@ -2,6 +2,8 @@ package dev.voxelbrew.gui;
 
 import dev.voxelbrew.api.i18n.TranslationService;
 import dev.voxelbrew.api.userconfig.UserConfigService;
+import javafx.beans.property.SimpleBooleanProperty;
+import javafx.concurrent.Task;
 import javafx.event.ActionEvent;
 import javafx.scene.control.*;
 import javafx.scene.input.*;
@@ -45,6 +47,7 @@ final class McpDialog {
         var apply = new ButtonType(text.tryTranslate("mcp.apply").orElseThrow(), ButtonBar.ButtonData.APPLY);
         dialog.getDialogPane().getButtonTypes().setAll(apply, ButtonType.CLOSE);
         var start = (Button) dialog.getDialogPane().lookupButton(apply);
+        start.setId("mcp-start");
         start.addEventFilter(ActionEvent.ACTION, event -> {
             event.consume();
             try {
@@ -64,18 +67,15 @@ final class McpDialog {
             }
         });
         var stop = new Button(text.translate("mcp.stop"));
+        stop.setId("mcp-stop");
         stop.setOnAction(event -> {
             server.close();
             endpoint.clear();
             status.setText("");
         });
         var copy = new Button(text.translate("mcp.copy"));
-        copy.setOnAction(event -> {
-            var clipboard = new ClipboardContent();
-            clipboard.putString("{\"url\":\"" + server.endpoint() + "\",\"headers\":{\"Authorization\":\"Bearer "
-                    + server.credential() + "\"}}");
-            Clipboard.getSystemClipboard().setContent(clipboard);
-        });
+        copy.setOnAction(event -> copyToClipboard("{\"url\":\"" + server.endpoint()
+                + "\",\"headers\":{\"Authorization\":\"Bearer " + server.credential() + "\"}}"));
         var rotate = new Button(text.translate("mcp.rotate"));
         rotate.setOnAction(event -> {
             server.regenerateToken();
@@ -84,7 +84,45 @@ final class McpDialog {
             status.setText("");
         });
         copy.disableProperty().bind(endpoint.textProperty().isEmpty());
-        stop.disableProperty().bind(endpoint.textProperty().isEmpty());
+        var configuring = new SimpleBooleanProperty();
+        var setupClient = new MenuButton(text.translate("mcp.setupClient"));
+        var copyClient = new MenuButton(text.translate("mcp.copyClient"));
+        setupClient.setId("mcp-client-setup");
+        copyClient.setId("mcp-client-copy");
+        setupClient.disableProperty().bind(endpoint.textProperty().isEmpty().or(configuring));
+        copyClient.disableProperty().bind(endpoint.textProperty().isEmpty());
+        start.disableProperty().bind(configuring);
+        stop.disableProperty().bind(endpoint.textProperty().isEmpty().or(configuring));
+        rotate.disableProperty().bind(configuring);
+        for (var client : McpClientSetup.Client.values()) {
+            var setupItem = new MenuItem(client.label());
+            setupItem.setOnAction(event -> {
+                String url = endpoint.getText();
+                String credential = server.credential();
+                var task = new Task<Boolean>() {
+                    @Override
+                    protected Boolean call() throws java.io.IOException {
+                        return McpClientSetup.forCurrentUser()
+                                .configure(client, url, credential)
+                                .isPresent();
+                    }
+                };
+                task.setOnSucceeded(done -> {
+                    status.setText(text.translate(task.getValue() ? "mcp.clientSaved" : "mcp.clientNotFound"));
+                    configuring.set(false);
+                });
+                task.setOnFailed(done -> {
+                    status.setText(text.translate("mcp.clientNotSaved"));
+                    configuring.set(false);
+                });
+                configuring.set(true);
+                Thread.startVirtualThread(task);
+            });
+            var copyItem = new MenuItem(client.label());
+            copyItem.setOnAction(event -> copyToClipboard(client.snippet(endpoint.getText(), server.credential())));
+            setupClient.getItems().add(setupItem);
+            copyClient.getItems().add(copyItem);
+        }
         var settings = new GridPane();
         settings.setHgap(12);
         settings.setVgap(8);
@@ -98,8 +136,21 @@ final class McpDialog {
         status.visibleProperty().bind(status.textProperty().isNotEmpty());
         status.managedProperty().bind(status.visibleProperty());
         dialog.getDialogPane()
-                .setContent(new VBox(12, auto, settings, new HBox(8, copy, rotate, stop), status, activity));
+                .setContent(new VBox(
+                        12,
+                        auto,
+                        settings,
+                        new HBox(8, copy, rotate, stop),
+                        new HBox(8, setupClient, copyClient),
+                        status,
+                        activity));
         Dialogs.show(dialog, owner, text);
+    }
+
+    private static void copyToClipboard(String content) {
+        var clipboard = new ClipboardContent();
+        clipboard.putString(content);
+        Clipboard.getSystemClipboard().setContent(clipboard);
     }
 
     private McpDialog() {}

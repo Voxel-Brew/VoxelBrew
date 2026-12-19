@@ -145,7 +145,9 @@ final class TimelineRangeEditor extends VBox {
         button.getStyleClass().add("timeline-range-handle");
         button.setCursor(Cursor.H_RESIZE);
         button.setManaged(false);
-        button.setAccessibleText(translations.translate("timeline.group." + name));
+        String description = translations.translate("timeline.group." + name);
+        button.setAccessibleText(description);
+        UiHelp.describe(button, description);
         button.setOnMouseDragged(event -> {
             if (!event.isPrimaryButtonDown()) return;
             double x =

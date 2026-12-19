@@ -16,6 +16,9 @@ on:
       release-candidate:
         default: false
         type: boolean
+      stage-timeline-dependencies:
+        default: false
+        type: boolean
       ui-shard:
         default: 1
         type: number
@@ -58,6 +61,8 @@ jobs:
           distribution: temurin
           java-version: "21"
       - uses: gradle/actions/setup-gradle@v4
+      - uses: ./.github/actions/stage-timeline-dependencies
+        if: inputs.stage-timeline-dependencies && !inputs.release-candidate
       - uses: ./.github/actions/cache-protoc
       - uses: actions/setup-python@v5
         with:

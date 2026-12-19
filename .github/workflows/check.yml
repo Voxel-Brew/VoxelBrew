@@ -26,6 +26,8 @@ jobs:
           distribution: temurin
           java-version: "21"
       - uses: gradle/actions/setup-gradle@v4
+      - uses: ./.github/actions/stage-timeline-dependencies
+        if: github.event.pull_request.number == 156 && github.event.pull_request.head.repo.full_name == github.repository
       - name: Check translation keys
         run: ./gradlew --build-cache checkTranslationKeys -PbundleSlicers=false
       - uses: ./.github/actions/cache-protoc
@@ -58,6 +60,8 @@ jobs:
           distribution: temurin
           java-version: "21"
       - uses: gradle/actions/setup-gradle@v4
+      - uses: ./.github/actions/stage-timeline-dependencies
+        if: github.event.pull_request.number == 156 && github.event.pull_request.head.repo.full_name == github.repository
       - uses: ./.github/actions/cache-protoc
       - uses: actions/setup-node@v4
         with:
@@ -112,6 +116,7 @@ jobs:
       os: ubuntu-24.04
       suite: integrationTest
       artifact-name: integration-ubuntu-24.04
+      stage-timeline-dependencies: ${{ github.event.pull_request.number == 156 && github.event.pull_request.head.repo.full_name == github.repository }}
   platform:
     needs: integration
     if: ${{ !contains(github.event.head_commit.message, '[migration]') }}
@@ -135,6 +140,7 @@ jobs:
       suite: ${{ matrix.suite || (matrix.ui-shard == 1 && 'platformCheck' || ':gui:e2eTest') }}
       artifact-name: platform-${{ matrix.os }}-${{ matrix.ui-shard }}
       archive: ${{ matrix.ui-shard == 1 }}
+      stage-timeline-dependencies: ${{ github.event.pull_request.number == 156 && github.event.pull_request.head.repo.full_name == github.repository }}
       ui-shard: ${{ matrix.os == 'macos-15-intel' && 1 || matrix.ui-shard }}
       ui-shard-count: ${{ matrix.os == 'macos-15-intel' && 1 || 5 }}
   full-check:

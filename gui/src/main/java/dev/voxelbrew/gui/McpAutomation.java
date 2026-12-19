@@ -1,7 +1,8 @@
 package dev.voxelbrew.gui;
 
-import com.google.gson.Gson;
+import com.google.gson.*;
 import dev.voxelbrew.api.model.Feature;
+import dev.voxelbrew.api.model.parameters.BuiltinParameters;
 import java.nio.file.Path;
 import java.util.*;
 import java.util.concurrent.CompletableFuture;
@@ -11,7 +12,20 @@ import javafx.application.Platform;
 /** All access to the live window is confined to its JavaFX owner thread. */
 final class McpAutomation {
     private final DocumentController document;
-    private final Gson json = new Gson();
+    private final Gson json = new GsonBuilder()
+            .addSerializationExclusionStrategy(new ExclusionStrategy() {
+                @Override
+                public boolean shouldSkipField(FieldAttributes field) {
+                    return false;
+                }
+
+                @Override
+                public boolean shouldSkipClass(Class<?> type) {
+                    // Runtime project metadata includes the local path, not editable document data.
+                    return type == BuiltinParameters.class;
+                }
+            })
+            .create();
     private final java.util.function.Consumer<Runnable> dispatch;
     private BooleanSupplier busy;
 

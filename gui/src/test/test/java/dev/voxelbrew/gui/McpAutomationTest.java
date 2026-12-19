@@ -2,11 +2,31 @@ package dev.voxelbrew.gui;
 
 import static org.assertj.core.api.Assertions.*;
 
+import java.nio.file.Path;
 import java.util.*;
 import java.util.concurrent.*;
 import org.junit.jupiter.api.Test;
 
 class McpAutomationTest {
+    @Test
+    void inspectsSavedDocumentsWithoutSerializingLocalProjectMetadata() throws Exception {
+        try (var controller = new DocumentController(
+                Runnable::run, doc -> new DocumentController.Build(List.of(), List.of(), true))) {
+            var document = controller.snapshot().document();
+            document.parameters()
+                    .builtins()
+                    .projectPath(Path.of("private-project", "design.vxb").toAbsolutePath());
+            var automation = new McpAutomation(controller, () -> false, Runnable::run);
+
+            var state = automation.call("document_inspect", Map.of()).get();
+
+            assertThat(state.get("documentId")).isEqualTo(document.id());
+            assertThat(state.get("document").toString())
+                    .contains("parameters=", "features=")
+                    .doesNotContain("builtins=", "private-project", "design.vxb");
+        }
+    }
+
     @Test
     void liveEditsShareControllerUndoAndRejectConflictsAndDrafts() throws Exception {
         var callbacks = new LinkedBlockingQueue<Runnable>();

@@ -1,6 +1,18 @@
 // Credentials belong in user Gradle properties or environment variables, never source control.
 repositories {
     if (providers.gradleProperty("useMavenLocal").orNull == "true") mavenLocal()
+    if (providers.environmentVariable("GITHUB_ACTIONS").orNull == "true") {
+        // Fresh GitHub-hosted runners have repeatedly received HTTP 429 for these two modules.
+        maven {
+            name = "mavenCentralMcpMirror"
+            url = uri("https://maven-central.storage-download.googleapis.com/maven2/")
+            mavenContent { releasesOnly() }
+            content {
+                includeVersion("com.fasterxml.jackson.core", "jackson-core", "2.21.4")
+                includeVersion("org.tomlj", "tomlj", "1.1.1")
+            }
+        }
+    }
     mavenCentral()
     maven {
         name = "githubBom"

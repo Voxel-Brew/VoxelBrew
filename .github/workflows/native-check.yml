@@ -61,12 +61,12 @@ jobs:
           distribution: temurin
           java-version: "21"
       - uses: gradle/actions/setup-gradle@v4
-      - uses: ./.github/actions/stage-timeline-dependencies
-        if: inputs.stage-timeline-dependencies && !inputs.release-candidate
       - uses: ./.github/actions/cache-protoc
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - uses: ./.github/actions/stage-timeline-dependencies
+        if: inputs.stage-timeline-dependencies && !inputs.release-candidate
       - uses: actions/cache@v4
         with:
           path: .tools/bundled-slicers

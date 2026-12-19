@@ -20,6 +20,13 @@ runs:
     - name: Publish to the runner's Maven cache
       shell: bash
       run: |
-        (cd .tools/timeline-dependencies/model && bash gradlew publishToMavenLocal -PprojectVersion=1.0.3)
-        (cd .tools/timeline-dependencies/bom && bash gradlew publishToMavenLocal)
-        echo "ORG_GRADLE_PROJECT_useMavenLocal=true" >> "$GITHUB_ENV"
+        publish() {
+          bash gradlew --no-daemon publishToMavenLocal "$@" ||
+            bash gradlew --no-daemon --refresh-dependencies publishToMavenLocal "$@"
+        }
+        (cd .tools/timeline-dependencies/model && publish -PprojectVersion=1.0.3)
+        (cd .tools/timeline-dependencies/bom && publish)
+
+        mkdir -p .tools/timeline-maven/api/model .tools/timeline-maven/bom
+        cp -R "$HOME/.m2/repository/dev/voxelbrew/api/model/1.0.3" .tools/timeline-maven/api/model/
+        cp -R "$HOME/.m2/repository/dev/voxelbrew/bom/1.0.2" .tools/timeline-maven/bom/

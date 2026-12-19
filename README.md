@@ -55,6 +55,21 @@ VoxelBrewCLI settings update --version 1.0.11
 VoxelBrewCLI settings set --key update.level --value minor
 ```
 
+### Connect an MCP client
+
+In **Settings → MCP Server**, choose **Apply and start**, then select **Codex**,
+**Claude Code**, **VS Code**, or **Cursor** under **Set up MCP client**. This adds or
+refreshes the `voxelbrew` entry in that client's user configuration. Close the
+client before writing its settings, then restart or reload it to connect. For
+custom VS Code profiles, missing clients, or settings VoxelBrew cannot safely
+edit, use **Copy client configuration** and merge the snippet into the target
+profile instead of replacing the whole file.
+
+Keep the resulting configuration and clipboard text private: they contain the
+loopback server's access token. Keep VoxelBrew running while the client is in use.
+Choose a fixed port if you want to keep the same endpoint across restarts. If the
+endpoint changes or you regenerate the token, run setup again for each client.
+
 ### Features
 
 - **Parametric modeling:** create dimensioned sketches, extrude by distance or up to

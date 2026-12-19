@@ -8252,6 +8252,8 @@ class WorkbenchUiTest {
     void mcpCredentialsStartMaskedAndCanBeRevealed() throws Exception {
         click("menu-settings");
         click("mcp-server");
+        assertThat(fx(() -> node("#mcp-client-setup").isDisabled())).isTrue();
+        assertThat(fx(() -> node("#mcp-client-copy").isDisabled())).isTrue();
         assertThat(fx(() -> node("#mcp-token"))).isInstanceOf(PasswordField.class);
         assertThat(fx(() -> stage.getScene().lookup("#mcp-token-visible"))).isNull();
         assertThat(fx(() -> ((Button) node("#mcp-token-toggle")).getGraphic()))
@@ -8261,11 +8263,15 @@ class WorkbenchUiTest {
                 .isFalse();
         click("mcp-token-toggle");
         assertThat(fx(() -> stage.getScene().lookup("#mcp-token-visible"))).isNull();
+        click("mcp-start");
+        assertThat(fx(() -> node("#mcp-client-setup").isDisabled())).isFalse();
+        assertThat(fx(() -> node("#mcp-client-copy").isDisabled())).isFalse();
         fx(() -> {
             Screenshot.save(
                     stage.getScene(), Path.of(System.getProperty("voxelbrew.ui.artifacts"), "mcp-settings.png"));
             return null;
         });
+        click("mcp-stop");
         key(KeyCode.ESCAPE);
     }
 

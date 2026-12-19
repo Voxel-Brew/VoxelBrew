@@ -54,6 +54,7 @@ import javafx.scene.control.*;
 import javafx.scene.input.*;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Pane;
+import javafx.scene.layout.Region;
 import javafx.scene.robot.Robot;
 import javafx.scene.shape.Polygon;
 import javafx.stage.*;
@@ -3982,10 +3983,19 @@ class WorkbenchUiTest {
         assertThat(fx(() -> workbench.controller().dirty())).isTrue();
 
         String header = "timeline-group-" + group.id();
+        var originalTint = fx(() -> ((Region) node("#timeline-group-members-" + group.id())).getBackground());
         rightClickTimeline(header);
         click("timeline-group-edit-range");
-        choice("timeline-group-last", 3);
-        click("timeline-group-apply");
+        dragTimelineHandle("timeline-range-last", centerOf("history-3").getX() + 10);
+        assertThat(document().timelineGroups()).containsExactly(group);
+        fx(() -> {
+            Screenshot.save(
+                    node("#feature-timeline"),
+                    Path.of(System.getProperty("voxelbrew.ui.artifacts"), "timeline-group-range-edit.png"));
+            return null;
+        });
+        click("timeline-range-apply");
+        assertThat(document().timelineGroups().getFirst().lastFeatureId()).isEqualTo("boss");
         rightClickTimeline(header);
         click("timeline-group-change-color");
         choice("timeline-group-color", 2);
@@ -3993,6 +4003,11 @@ class WorkbenchUiTest {
         assertThat(document().timelineGroups().getFirst().lastFeatureId()).isEqualTo("boss");
         assertThat(document().timelineGroups().getFirst().color())
                 .isEqualTo(dev.voxelbrew.api.model.TimelineGroup.Color.TEAL);
+        double unrolledWidth = fx(() -> {
+            var members = (Region) node("#timeline-group-members-" + group.id());
+            assertThat(members.getBackground()).isNotEqualTo(originalTint);
+            return node("#" + header).getBoundsInParent().getWidth();
+        });
         fx(() -> {
             Screenshot.save(
                     node("#feature-timeline"),
@@ -4008,6 +4023,15 @@ class WorkbenchUiTest {
         ready();
         assertThat(document().cursor()).isEqualTo(4);
         assertThat(volume()).isCloseTo(originalVolume, within(.001));
+        assertThat(fx(() -> workbench.lookup("#history-1"))).isNull();
+        assertThat(fx(() -> node("#" + header).getBoundsInParent().getWidth())).isLessThan(unrolledWidth);
+        var rolledGroup = document().timelineGroups().getFirst();
+        rightClickTimeline(header);
+        click("timeline-group-edit-range");
+        assertThat(fx(() -> workbench.lookup("#history-1"))).isNotNull();
+        dragTimelineHandle("timeline-range-first", centerOf("history-1").getX() + 10);
+        click("timeline-range-cancel");
+        assertThat(document().timelineGroups()).containsExactly(rolledGroup);
         assertThat(fx(() -> workbench.lookup("#history-1"))).isNull();
         fx(() -> {
             Screenshot.save(
@@ -4049,6 +4073,30 @@ class WorkbenchUiTest {
         click("timeline-group-ungroup");
         assertThat(document().timelineGroups()).isEmpty();
         assertThat(document().features()).containsExactly(base, edited, inset, boss);
+    }
+
+    private void dragTimelineHandle(String id, double targetX) throws Exception {
+        var start = centerOf(id);
+        fx(() -> {
+            robot.mouseMove(start);
+            robot.mousePress(MouseButton.PRIMARY);
+            return null;
+        });
+        try {
+            for (int step = 1; step <= 4; step++) {
+                double x = start.getX() + (targetX - start.getX()) * step / 4;
+                fx(() -> {
+                    robot.mouseMove(x, start.getY());
+                    return null;
+                });
+                Thread.sleep(45);
+            }
+        } finally {
+            fx(() -> {
+                robot.mouseRelease(MouseButton.PRIMARY);
+                return null;
+            });
+        }
     }
 
     private void rightClickTimeline(String id) throws Exception {

@@ -3,21 +3,19 @@ package dev.voxelbrew.gui;
 import dev.voxelbrew.api.i18n.TranslationService;
 import dev.voxelbrew.api.model.TimelineGroup;
 import java.util.Optional;
-import java.util.function.IntFunction;
 import javafx.beans.binding.Bindings;
 import javafx.event.ActionEvent;
 import javafx.scene.control.*;
 import javafx.scene.layout.GridPane;
 import javafx.scene.layout.Region;
+import javafx.scene.paint.Color;
 import javafx.stage.Window;
-import javafx.util.StringConverter;
 
 final class TimelineGroupDialog {
     enum Edit {
         CREATE("create"),
         RENAME("rename"),
-        COLOR("changeColor"),
-        RANGE("editRange");
+        COLOR("changeColor");
 
         private final String key;
 
@@ -38,9 +36,7 @@ final class TimelineGroupDialog {
             Edit edit,
             Values initial,
             TimelineLayout layout,
-            String groupId,
-            int size,
-            IntFunction<String> featureName) {
+            String groupId) {
         var dialog = new Dialog<Values>();
         dialog.setTitle(edit.label(translations));
         var fields = new GridPane();
@@ -54,8 +50,6 @@ final class TimelineGroupDialog {
         color.setId("timeline-group-color");
         color.setCellFactory(view -> colorCell(translations));
         color.setButtonCell(colorCell(translations));
-        var first = featureChoice("timeline-group-first", size, initial.first(), featureName);
-        var last = featureChoice("timeline-group-last", size, initial.last(), featureName);
         switch (edit) {
             case CREATE -> {
                 field(fields, 0, translations, "name", name);
@@ -63,10 +57,6 @@ final class TimelineGroupDialog {
             }
             case RENAME -> field(fields, 0, translations, "name", name);
             case COLOR -> field(fields, 0, translations, "color", color);
-            case RANGE -> {
-                field(fields, 0, translations, "first", first);
-                field(fields, 1, translations, "last", last);
-            }
         }
         var error = new Label();
         error.getStyleClass().add("error");
@@ -82,33 +72,20 @@ final class TimelineGroupDialog {
         button.disableProperty()
                 .bind(Bindings.createBooleanBinding(() -> name.getText().isBlank(), name.textProperty()));
         button.addEventFilter(ActionEvent.ACTION, event -> {
-            String message = rangeError(layout, groupId, first.getValue(), last.getValue());
-            if (message != null) {
-                error.setText(translations.translate(message));
+            if (layout.overlaps(groupId, initial.first(), initial.last() + 1)) {
+                error.setText(translations.translate("timeline.group.overlap"));
                 event.consume();
             }
         });
         dialog.setResultConverter(command -> command == apply
-                ? new Values(name.getText(), color.getValue(), first.getValue(), last.getValue())
+                ? new Values(name.getText(), color.getValue(), initial.first(), initial.last())
                 : null);
         return Dialogs.show(dialog, owner, translations);
     }
 
-    static String rangeError(TimelineLayout layout, String groupId, int first, int last) {
-        if (first > last) return "timeline.group.reversed";
-        boolean overlap = layout.entries().stream()
-                .anyMatch(entry -> entry.group() != null
-                        && !entry.group().id().equals(groupId)
-                        && first < entry.end()
-                        && last >= entry.first());
-        return overlap ? "timeline.group.overlap" : null;
-    }
-
-    static Region swatch(TimelineGroup.Color color) {
-        var swatch = new Region();
-        swatch.getStyleClass().add("timeline-group-swatch");
-        swatch.setStyle("-fx-background-color: "
-                + switch (color) {
+    static Color paletteColor(TimelineGroup.Color color) {
+        return Color.web(
+                switch (color) {
                     case GRAY -> "#87919d";
                     case BLUE -> "#508af5";
                     case TEAL -> "#24a6a6";
@@ -116,8 +93,13 @@ final class TimelineGroupDialog {
                     case ORANGE -> "#e08c32";
                     case RED -> "#d95c5c";
                     case PURPLE -> "#a578de";
-                }
-                + ";");
+                });
+    }
+
+    static Region swatch(TimelineGroup.Color color) {
+        var swatch = new Region();
+        swatch.setBackground(new javafx.scene.layout.Background(new javafx.scene.layout.BackgroundFill(
+                paletteColor(color), new javafx.scene.layout.CornerRadii(2), javafx.geometry.Insets.EMPTY)));
         swatch.setMinSize(10, 10);
         swatch.setPrefSize(10, 10);
         swatch.setMaxSize(10, 10);
@@ -137,26 +119,6 @@ final class TimelineGroupDialog {
 
     static String colorName(TranslationService translations, TimelineGroup.Color color) {
         return translations.translate("timeline.group.color." + color.name().toLowerCase(java.util.Locale.ROOT));
-    }
-
-    private static ComboBox<Integer> featureChoice(String id, int size, int selected, IntFunction<String> name) {
-        var choice = new ComboBox<Integer>();
-        choice.setId(id);
-        choice.getItems()
-                .setAll(java.util.stream.IntStream.range(0, size).boxed().toList());
-        choice.setConverter(new StringConverter<>() {
-            @Override
-            public String toString(Integer index) {
-                return index == null ? "" : (index + 1) + ". " + name.apply(index);
-            }
-
-            @Override
-            public Integer fromString(String value) {
-                throw new UnsupportedOperationException();
-            }
-        });
-        choice.setValue(selected);
-        return choice;
     }
 
     private static void field(GridPane fields, int row, TranslationService translations, String key, Control control) {

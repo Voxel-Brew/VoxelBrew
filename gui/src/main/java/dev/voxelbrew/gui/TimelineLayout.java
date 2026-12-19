@@ -6,16 +6,16 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
+import java.util.function.ToDoubleFunction;
 
 /** Maps timeline coordinates to the boundaries between visible history steps. */
 record TimelineLayout(List<Entry> entries, List<Integer> positions, List<Double> coordinates) {
     private static final double FEATURE_WIDTH = 38;
-    private static final double GROUP_WIDTH = 132;
-    private static final double ROLLED_WIDTH = 104;
 
     record Entry(int first, int end, TimelineGroup group, double left, double right) {}
 
-    static TimelineLayout of(List<Feature> features, List<TimelineGroup> groups) {
+    static TimelineLayout of(
+            List<Feature> features, List<TimelineGroup> groups, ToDoubleFunction<TimelineGroup> groupLabelWidth) {
         var indices = new HashMap<String, Integer>();
         for (int i = 0; i < features.size(); i++) {
             indices.put(features.get(i).id(), i);
@@ -33,11 +33,13 @@ record TimelineLayout(List<Entry> entries, List<Integer> positions, List<Double>
             int end = group == null ? first + 1 : indices.get(group.lastFeatureId()) + 1;
             double left = x;
             if (group != null && group.rolled()) {
-                x += ROLLED_WIDTH;
+                x += groupLabelWidth.applyAsDouble(group);
                 positions.add(end);
                 coordinates.add(x);
             } else {
-                double width = group == null ? FEATURE_WIDTH : Math.max(FEATURE_WIDTH, GROUP_WIDTH / (end - first));
+                double width = group == null
+                        ? FEATURE_WIDTH
+                        : Math.max(FEATURE_WIDTH, groupLabelWidth.applyAsDouble(group) / (end - first));
                 for (int i = first; i < end; i++) {
                     x += width;
                     positions.add(i + 1);
@@ -54,6 +56,14 @@ record TimelineLayout(List<Entry> entries, List<Integer> positions, List<Double>
         entries = List.copyOf(entries);
         positions = List.copyOf(positions);
         coordinates = List.copyOf(coordinates);
+    }
+
+    boolean overlaps(String groupId, int first, int end) {
+        return entries.stream()
+                .anyMatch(entry -> entry.group() != null
+                        && !entry.group().id().equals(groupId)
+                        && first < entry.end()
+                        && end > entry.first());
     }
 
     double width() {

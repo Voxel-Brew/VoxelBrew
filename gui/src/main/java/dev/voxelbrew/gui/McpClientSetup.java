@@ -61,8 +61,8 @@ final class McpClientSetup {
         return Files.readString(file);
     }
 
-    private static void replaceConfig(Path file, String original, String updated) throws IOException {
-        Path temporary = Files.createTempFile(file.getParent(), ".voxelbrew-mcp-", ".tmp");
+    private static void replaceConfig(Path directory, Path file, String original, String updated) throws IOException {
+        Path temporary = Files.createTempFile(directory, ".voxelbrew-mcp-", ".tmp");
         try {
             // No credential bytes are written until access to the temporary file is restricted.
             McpTokenStore.restrict(temporary);
@@ -99,7 +99,9 @@ final class McpClientSetup {
         var path = configPath(client);
         if (path.isEmpty()) return Optional.empty();
         Path file = path.orElseThrow();
-        if (!Files.isDirectory(file.getParent())
+        Path directory = file.toAbsolutePath().getParent();
+        if (directory == null
+                || !Files.isDirectory(directory)
                 || (client == Client.CLAUDE_CODE
                         && !Files.exists(file, LinkOption.NOFOLLOW_LINKS)
                         && !Files.isDirectory(configRoot("CLAUDE_CONFIG_DIR").orElse(home.resolve(".claude"))))) {
@@ -108,7 +110,7 @@ final class McpClientSetup {
         String original = readConfig(file);
         String updated = client.update(Objects.requireNonNullElse(original, ""), endpoint, token);
         // Rewrite even if already configured, to ensure the file holding a token is private.
-        replaceConfig(file, original, updated);
+        replaceConfig(directory, file, original, updated);
         return path;
     }
 

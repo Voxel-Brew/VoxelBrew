@@ -76,7 +76,7 @@ final class McpClientConfig {
         String source = original.isBlank() ? "{}\n" : original;
         try (var parser = (allowComments ? JSONC : JSON).createParser(source)) {
             if (parser.nextToken() != JsonToken.START_OBJECT) throw new IOException("Expected a JSON object");
-            Edit edit = findEdit(parser, serverKey, 0);
+            Edit edit = findEdit(parser, serverKey, true);
             if (parser.nextToken() != null) throw new IOException("Unexpected text after the JSON object");
             return edit.apply(source, entry);
         } catch (IOException ignored) {
@@ -85,35 +85,47 @@ final class McpClientConfig {
         }
     }
 
-    private static Edit findEdit(JsonParser parser, String serverKey, int depth) throws IOException {
+    private static Edit findEdit(JsonParser parser, String serverKey, boolean root) throws IOException {
         if (parser.currentToken() != JsonToken.START_OBJECT) throw new IOException("Expected an MCP JSON object");
         int start = Math.toIntExact(parser.currentTokenLocation().getCharOffset());
-        String key = depth == 0 ? serverKey : depth == 1 ? SERVER : "url";
+        String key = root ? serverKey : SERVER;
         boolean hasFields = false;
-        boolean owned = false;
-        boolean hasCommand = false;
         Edit child = null;
         while (parser.nextToken() == JsonToken.FIELD_NAME) {
             hasFields = true;
             String field = parser.currentName();
             parser.nextToken();
             if (key.equals(field)) {
-                if (depth < 2) child = findEdit(parser, serverKey, depth + 1);
-                else owned = parser.currentToken() == JsonToken.VALUE_STRING && isVoxelBrewEndpoint(parser.getText());
+                child = root ? findEdit(parser, serverKey, false) : replaceJsonEntry(parser);
+            } else {
+                parser.skipChildren();
             }
-            if (depth == 2 && "command".equals(field)) hasCommand = true;
-            if (depth == 2 || !key.equals(field)) parser.skipChildren();
         }
         if (parser.currentToken() != JsonToken.END_OBJECT) throw new IOException("Expected the end of the JSON object");
-        if (depth == 2) {
-            if (!owned || hasCommand) throw new IOException("Another server uses the VoxelBrew name");
-            return new Edit(start, Math.toIntExact(parser.currentLocation().getCharOffset()), "", "");
-        }
         if (child != null) return child;
         String comma = hasFields ? "," : "";
-        return depth == 0
+        return root
                 ? new Edit(start + 1, start + 1, "\n  \"" + serverKey + "\":{\"" + SERVER + "\":", "}" + comma + "\n")
                 : new Edit(start + 1, start + 1, "\n    \"" + SERVER + "\":", comma + "\n");
+    }
+
+    private static Edit replaceJsonEntry(JsonParser parser) throws IOException {
+        if (parser.currentToken() != JsonToken.START_OBJECT) throw new IOException("Expected an MCP JSON object");
+        int start = Math.toIntExact(parser.currentTokenLocation().getCharOffset());
+        boolean owned = false;
+        while (parser.nextToken() == JsonToken.FIELD_NAME) {
+            String field = parser.currentName();
+            parser.nextToken();
+            if ("command".equals(field)) throw new IOException("Another server uses the VoxelBrew name");
+            if ("url".equals(field) && parser.currentToken() == JsonToken.VALUE_STRING) {
+                owned = isVoxelBrewEndpoint(parser.getText());
+            }
+            parser.skipChildren();
+        }
+        if (!owned || parser.currentToken() != JsonToken.END_OBJECT) {
+            throw new IOException("Expected a VoxelBrew server entry");
+        }
+        return new Edit(start, Math.toIntExact(parser.currentLocation().getCharOffset()), "", "");
     }
 
     private static boolean isVoxelBrewEndpoint(String endpoint) {

@@ -789,10 +789,22 @@
 .timeline-group {
   -fx-padding: 1 7;
   -fx-background-color: derive(-fx-base, -7%);
-  -fx-font-size: 11px;
 }
-.timeline-group-swatch {
-  -fx-background-radius: 2;
+.timeline-range-preview {
+  -fx-border-color: -fx-accent;
+  -fx-border-radius: 5;
+  -fx-border-style: dashed;
+}
+.timeline-range-handle {
+  -fx-padding: 0;
+  -fx-background-color: -fx-accent;
+  -fx-background-insets: 0 2;
+  -fx-background-radius: 4;
+}
+.timeline-range-handle:focused {
+  -fx-border-color: -fx-text-background-color;
+  -fx-border-radius: 4;
+  -fx-border-insets: 0 2;
 }
 .timeline-group-arrow,
 .timeline-transport-icon {

@@ -3948,6 +3948,119 @@ class WorkbenchUiTest {
     }
 
     @Test
+    void createsEditsRollsAndReopensTimelineGroups() throws Exception {
+        var plane = Feature.Plane.origin("XY");
+        var base = new Feature.Sketch("base", "outline", plane, new Feature.Rectangle(0, 0, 20, 10));
+        var wall = new Feature.Extrude("wall", new Feature.ProfileRef("base", "outline"), 5);
+        var inset = new Feature.Sketch("inset", "outline", plane, new Feature.Rectangle(24, 0, 10, 10));
+        var boss = new Feature.Extrude("boss", new Feature.ProfileRef("inset", "outline"), 3);
+        List<Feature> history = List.of(base, wall, inset, boss);
+        var source = directory.resolve("timeline-original.vxb");
+        DocumentWriter.save(new CadDocument("timeline", history, 4), source, false);
+        open(source);
+        double originalVolume = volume();
+
+        click("history-1");
+        var last = centerOf("history-2");
+        fx(() -> {
+            robot.mouseMove(last);
+            robot.keyPress(KeyCode.SHIFT);
+            robot.mouseClick(MouseButton.PRIMARY);
+            robot.keyRelease(KeyCode.SHIFT);
+            return null;
+        });
+        rightClickTimeline("history-2");
+        click("timeline-group-create");
+        text("timeline-group-name", "Housing");
+        choice("timeline-group-color", 1);
+        click("timeline-group-apply");
+        var group = document().timelineGroups().getFirst();
+        assertThat(group.firstFeatureId()).isEqualTo("wall");
+        assertThat(group.lastFeatureId()).isEqualTo("inset");
+        assertThat(group.color()).isEqualTo(dev.voxelbrew.api.model.TimelineGroup.Color.BLUE);
+        assertThat(volume()).isCloseTo(originalVolume, within(.001));
+        assertThat(fx(() -> workbench.controller().dirty())).isTrue();
+
+        String header = "timeline-group-" + group.id();
+        rightClickTimeline(header);
+        click("timeline-group-edit-range");
+        choice("timeline-group-last", 3);
+        click("timeline-group-apply");
+        rightClickTimeline(header);
+        click("timeline-group-change-color");
+        choice("timeline-group-color", 2);
+        click("timeline-group-apply");
+        assertThat(document().timelineGroups().getFirst().lastFeatureId()).isEqualTo("boss");
+        assertThat(document().timelineGroups().getFirst().color())
+                .isEqualTo(dev.voxelbrew.api.model.TimelineGroup.Color.TEAL);
+        fx(() -> {
+            Screenshot.save(
+                    node("#feature-timeline"),
+                    Path.of(System.getProperty("voxelbrew.ui.artifacts"), "timeline-group-unrolled.png"));
+            return null;
+        });
+
+        click("timeline-previous");
+        ready();
+        assertThat(document().cursor()).isEqualTo(3);
+        rightClickTimeline(header);
+        click("timeline-group-toggle");
+        ready();
+        assertThat(document().cursor()).isEqualTo(4);
+        assertThat(volume()).isCloseTo(originalVolume, within(.001));
+        assertThat(fx(() -> workbench.lookup("#history-1"))).isNull();
+        fx(() -> {
+            Screenshot.save(
+                    node("#feature-timeline"),
+                    Path.of(System.getProperty("voxelbrew.ui.artifacts"), "timeline-group-rolled.png"));
+            return null;
+        });
+        click("timeline-previous");
+        ready();
+        assertThat(document().cursor()).isEqualTo(1);
+        click("timeline-next");
+        ready();
+        assertThat(document().cursor()).isEqualTo(4);
+
+        var saved = directory.resolve("timeline-grouped.vxb");
+        save(saved);
+        var savedGroup = document().timelineGroups().getFirst();
+        open(saved);
+        assertThat(document().timelineGroups()).containsExactly(savedGroup);
+        assertThat(document().cursor()).isEqualTo(4);
+        assertThat(fx(() -> workbench.controller().dirty())).isFalse();
+        assertThat(fx(() -> workbench.lookup("#history-1"))).isNull();
+
+        var edited = new Feature.Extrude("wall", wall.profile(), 6);
+        fx(() -> {
+            workbench.controller().replaceFeature(edited);
+            return null;
+        });
+        ready();
+        click("undo");
+        ready();
+        assertThat(document().features()).isEqualTo(history);
+        assertThat(document().timelineGroups().getFirst().rolled()).isFalse();
+        assertThat(fx(() -> workbench.lookup("#history-1"))).isNotNull();
+        click("redo");
+        ready();
+        assertThat(document().features().get(1)).isEqualTo(edited);
+        rightClickTimeline(header);
+        click("timeline-group-ungroup");
+        assertThat(document().timelineGroups()).isEmpty();
+        assertThat(document().features()).containsExactly(base, edited, inset, boss);
+    }
+
+    private void rightClickTimeline(String id) throws Exception {
+        var point = centerOf(id);
+        fx(() -> {
+            robot.mouseMove(point);
+            robot.mouseClick(MouseButton.SECONDARY);
+            return null;
+        });
+    }
+
+    @Test
     void editsAnEarlierExtrusionProfileAndRebuildsItsDependents() throws Exception {
         var entities = List.of(
                 Sketches.entity("small", SketchGeometry.Kind.CIRCLE, false, 0, 0, 2),

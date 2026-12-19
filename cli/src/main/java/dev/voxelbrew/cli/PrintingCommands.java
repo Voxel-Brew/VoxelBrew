@@ -592,7 +592,8 @@ final class PrintingCommands {
                     document.bodyNames(),
                     document.featureNames(),
                     document.gcode(),
-                    document.printArtifacts());
+                    document.printArtifacts(),
+                    document.timelineGroups());
         }
 
         Slice(

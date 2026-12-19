@@ -347,7 +347,8 @@ final class SessionCommand implements Callable<Integer> {
                     previous.bodyNames(),
                     previous.featureNames(),
                     Map.of(),
-                    Map.of());
+                    Map.of(),
+                    previous.timelineGroups());
         }
     }
 

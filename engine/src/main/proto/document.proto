@@ -25,9 +25,18 @@ message Document {
   map<string, string> feature_names = 22;
   map<string, Gcode> gcode = 24;
   map<string, PrintArtifact> print_artifacts = 25;
+  repeated TimelineGroup timeline_groups = 26;
   uint64 file_version =
       23;  // Successful saves; zero for unsaved/legacy documents.
   reserved 6 to 15;
+}
+message TimelineGroup {
+  string id = 1;
+  string name = 2;
+  string color = 3;
+  string first_feature_id = 4;
+  string last_feature_id = 5;
+  bool rolled = 6;
 }
 message Gcode {
   repeated string lines = 1;

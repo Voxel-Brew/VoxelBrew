@@ -497,7 +497,8 @@ public final class DocumentController implements AutoCloseable {
                 document.bodyNames(),
                 document.featureNames(),
                 document.gcode(),
-                document.printArtifacts());
+                document.printArtifacts(),
+                document.timelineGroups());
     }
 
     public DocumentController(Consumer<Runnable> dispatch) {
@@ -567,7 +568,8 @@ public final class DocumentController implements AutoCloseable {
                 document.bodyNames(),
                 document.featureNames(),
                 document.gcode(),
-                document.printArtifacts());
+                document.printArtifacts(),
+                document.timelineGroups());
         return CompletableFuture.runAsync(
                 () -> {
                     try {
@@ -873,6 +875,18 @@ public final class DocumentController implements AutoCloseable {
         if (ioBusy || rebuilding || hasPreview()) throw new IllegalStateException("Wait for the current operation");
         session.renameFeature(featureId, name);
         schedule(session.document(), false);
+    }
+
+    void editTimelineGroups(Consumer<ModelSession> edit) {
+        if (ioBusy || rebuilding || hasPreview()) throw new IllegalStateException("Wait for the current operation");
+        var before = session.snapshot();
+        edit.accept(session);
+        var after = session.snapshot();
+        if (before.document().cursor() != after.document().cursor()) {
+            schedule(after.document(), false);
+        } else if (before.revision() != after.revision()) {
+            onChanged.run();
+        }
     }
 
     public void cursor(int position) {

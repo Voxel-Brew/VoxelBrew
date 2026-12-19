@@ -1086,7 +1086,8 @@ public final class Workbench extends BorderPane implements AutoCloseable {
                 this::selectFeature,
                 this::editSelectedFeature,
                 this::shortName,
-                (from, to) -> attempt(() -> controller.deleteFeatures(from, to)));
+                (from, to) -> attempt(() -> controller.deleteFeatures(from, to)),
+                edit -> attempt(() -> controller.editTimelineGroups(edit)));
         progress.setPrefSize(16, 16);
         progress.setMaxSize(16, 16);
         status.setId("status");

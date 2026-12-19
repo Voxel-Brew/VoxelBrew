@@ -193,14 +193,15 @@ public final class PrintController implements AutoCloseable {
         if (plates.isEmpty()) throw new IllegalArgumentException("Add objects to at least one plate");
         var requests = plates.stream()
                 .map(plate -> new CadDocument(
-                        document.id(),
-                        document.features(),
-                        document.cursor(),
-                        document.printSetup().selectPlate(plate.id()),
-                        document.parameters(),
-                        document.bodyStyles(),
-                        document.bodyNames(),
-                        document.featureNames()))
+                                document.id(),
+                                document.features(),
+                                document.cursor(),
+                                document.printSetup().selectPlate(plate.id()),
+                                document.parameters(),
+                                document.bodyStyles(),
+                                document.bodyNames(),
+                                document.featureNames())
+                        .withTimelineGroups(document.timelineGroups()))
                 .toList();
         return startJobs(document, provider, window, requests);
     }

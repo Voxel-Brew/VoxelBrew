@@ -3,21 +3,27 @@ package dev.voxelbrew.gui;
 import dev.voxelbrew.api.i18n.TranslationService;
 import dev.voxelbrew.api.model.CadDocument;
 import dev.voxelbrew.api.model.Feature;
+import dev.voxelbrew.api.model.TimelineGroup;
 import dev.voxelbrew.engine.model.BodyEmboss;
 import dev.voxelbrew.engine.model.BodyExtrusion;
 import dev.voxelbrew.engine.model.BodyRevolution;
 import dev.voxelbrew.engine.model.Evaluation;
+import dev.voxelbrew.engine.model.ModelSession;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.IntConsumer;
 import javafx.animation.PauseTransition;
+import javafx.css.PseudoClass;
 import javafx.geometry.Pos;
 import javafx.scene.Cursor;
 import javafx.scene.Group;
 import javafx.scene.Node;
 import javafx.scene.control.*;
+import javafx.scene.input.ContextMenuEvent;
 import javafx.scene.input.KeyCode;
 import javafx.scene.input.KeyEvent;
 import javafx.scene.input.MouseButton;
@@ -29,7 +35,8 @@ import lombok.extern.slf4j.Slf4j;
 /** Compact feature history. Moving its marker changes rollback, never the undo stack. */
 @Slf4j
 final class FeatureTimeline extends HBox implements AutoCloseable {
-    private static final double STEP = 38, INSET = 16, HEIGHT = 56;
+    private static final double INSET = 16, HEIGHT = 56, GROUP_HEADER_HEIGHT = 23;
+    private static final PseudoClass RANGE_SELECTED = PseudoClass.getPseudoClass("range-selected");
 
     private final TranslationService translations;
 
@@ -42,6 +49,9 @@ final class FeatureTimeline extends HBox implements AutoCloseable {
     private final java.util.function.BiConsumer<Integer, Integer> delete;
 
     private final Function<Feature, String> name;
+    private final Consumer<Consumer<ModelSession>> groupEdit;
+    private final Map<Integer, Button> featureButtons = new HashMap<>();
+    private final Map<String, Button> groupButtons = new HashMap<>();
 
     private final Pane track = new Pane();
 
@@ -62,6 +72,10 @@ final class FeatureTimeline extends HBox implements AutoCloseable {
     private final PauseTransition playback = new PauseTransition(Duration.millis(650));
 
     private List<Feature> definitions = List.of();
+    private List<TimelineGroup> groups = List.of();
+    private TimelineLayout layout = TimelineLayout.of(definitions, groups);
+    private int anchor = -1, rangeEnd = -1;
+    private double groupOffset;
 
     private String documentId;
 
@@ -70,7 +84,7 @@ final class FeatureTimeline extends HBox implements AutoCloseable {
 
     private double dragStartX;
 
-    private int dragStartPosition;
+    private double dragStartPosition;
 
     private static SVGPath path(String content, String style) {
         var path = new SVGPath();
@@ -142,21 +156,24 @@ final class FeatureTimeline extends HBox implements AutoCloseable {
             Consumer<String> select,
             Runnable editSelectedFeature,
             Function<Feature, String> name,
-            java.util.function.BiConsumer<Integer, Integer> delete) {
+            java.util.function.BiConsumer<Integer, Integer> delete,
+            Consumer<Consumer<ModelSession>> groupEdit) {
         this.translations = translations;
         this.moveCursor = moveCursor;
         this.select = select;
         this.editSelectedFeature = editSelectedFeature;
         this.name = name;
         this.delete = delete;
+        this.groupEdit = groupEdit;
         setId("feature-timeline");
         getStyleClass().add("timeline");
         setAlignment(Pos.CENTER_LEFT);
         setSpacing(8);
         first = transport("timeline-first", "M4 3H6V17H4Z M17 3L7 10L17 17Z", () -> seek(0));
-        previous = transport("timeline-previous", "M5 3H7V17H5Z M16 4L8 10L16 16Z", () -> seek(position - 1));
+        previous =
+                transport("timeline-previous", "M5 3H7V17H5Z M16 4L8 10L16 16Z", () -> seek(layout.step(position, -1)));
         play = transport("timeline-play", "M5 3L17 10L5 17Z", this::togglePlayback);
-        next = transport("timeline-next", "M13 3H15V17H13Z M4 4L12 10L4 16Z", () -> seek(position + 1));
+        next = transport("timeline-next", "M13 3H15V17H13Z M4 4L12 10L4 16Z", () -> seek(layout.step(position, 1)));
         last = transport("timeline-last", "M14 3H16V17H14Z M3 3L13 10L3 17Z", () -> seek(definitions.size()));
         var navigation = new HBox(2, first, previous, play, next, last);
         navigation.setAlignment(Pos.CENTER);
@@ -199,14 +216,14 @@ final class FeatureTimeline extends HBox implements AutoCloseable {
             stop();
             dragging = true;
             dragStartX = track.sceneToLocal(e.getSceneX(), e.getSceneY()).getX();
-            dragStartPosition = position;
+            dragStartPosition = layout.coordinate(position);
             marker.requestFocus();
             e.consume();
         });
         marker.setOnMouseDragged(e -> {
             if (!dragging || unavailable) return;
             double x = track.sceneToLocal(e.getSceneX(), e.getSceneY()).getX();
-            request(dragStartPosition + (int) Math.round((x - dragStartX) / STEP));
+            request(layout.nearest(dragStartPosition + x - dragStartX));
             revealMarker();
             e.consume();
         });
@@ -223,8 +240,8 @@ final class FeatureTimeline extends HBox implements AutoCloseable {
             int target = switch (e.getCode()) {
                 case HOME -> 0;
                 case END -> definitions.size();
-                case LEFT, DOWN -> position - 1;
-                case RIGHT, UP -> position + 1;
+                case LEFT, DOWN -> layout.step(position, -1);
+                case RIGHT, UP -> layout.step(position, 1);
                 default -> -1;
             };
             if (target >= 0 || e.getCode() == KeyCode.LEFT || e.getCode() == KeyCode.DOWN) {
@@ -235,7 +252,7 @@ final class FeatureTimeline extends HBox implements AutoCloseable {
         track.getChildren().addAll(rail, ticks, features, empty, marker);
         track.setOnMousePressed(e -> {
             if (e.getButton() == MouseButton.PRIMARY && e.getTarget() == track) {
-                seek((int) Math.round((e.getX() - INSET) / STEP));
+                seek(layout.nearest(e.getX() - INSET));
                 marker.requestFocus();
             }
         });
@@ -262,15 +279,21 @@ final class FeatureTimeline extends HBox implements AutoCloseable {
             boolean unavailable,
             boolean rebuilding,
             boolean valid) {
-        boolean changed = !Objects.equals(documentId, document.id()) || !definitions.equals(document.features());
+        boolean changed = !Objects.equals(documentId, document.id())
+                || !definitions.equals(document.features())
+                || !groups.equals(document.timelineGroups());
         this.unavailable = unavailable;
         this.rebuilding = rebuilding;
         this.failed = !valid && !rebuilding;
         if (changed || unavailable || failed || (playing && document.cursor() != playbackPosition)) stop();
         documentId = document.id();
         definitions = document.features();
+        groups = document.timelineGroups();
         position = document.cursor();
         if (changed) {
+            anchor = -1;
+            rangeEnd = -1;
+            layout = TimelineLayout.of(definitions, groups);
             rebuildFeatures();
             javafx.application.Platform.runLater(() -> {
                 if (!closed) revealMarker();
@@ -283,58 +306,198 @@ final class FeatureTimeline extends HBox implements AutoCloseable {
     private void rebuildFeatures() {
         features.getChildren().clear();
         ticks.getChildren().clear();
-        double width = INSET * 2 + definitions.size() * STEP;
+        featureButtons.clear();
+        groupButtons.clear();
+        groupOffset = groups.isEmpty() ? 0 : GROUP_HEADER_HEIGHT;
+        track.setMinHeight(HEIGHT + groupOffset);
+        scroll.setPrefHeight(HEIGHT + groupOffset + 16);
+        double width = INSET * 2 + layout.width();
         track.setMinWidth(width);
         track.setPrefWidth(width);
-        rail.resizeRelocate(INSET, 46, Math.max(STEP, definitions.size() * STEP), 2);
-        for (int i = 0; i < definitions.size(); i++) {
-            var feature = definitions.get(i);
-            var button = new Button(name.apply(feature), featureIcon(feature));
-            button.setId("history-" + i);
-            final int index = i;
-            button.setOnContextMenuRequested(e -> {
-                stop();
-                var remove = new MenuItem(translations.translate("timeline.deleteFeature"));
-                remove.setDisable(unavailable || rebuilding || index >= position);
-                remove.setOnAction(action -> delete.accept(index, index + 1));
-                var after = new MenuItem(translations.translate("timeline.deleteAfter"));
-                after.setDisable(unavailable || rebuilding || index + 1 == definitions.size());
-                after.setOnAction(action -> delete.accept(index + 1, definitions.size()));
-                new ContextMenu(remove, after).show(button, e.getScreenX(), e.getScreenY());
-                e.consume();
-            });
-            button.setContentDisplay(ContentDisplay.GRAPHIC_ONLY);
-            button.setOnAction(e -> {
-                stop();
-                select.accept(feature.id());
-            });
-            button.resizeRelocate(INSET + i * STEP + 3, 10, STEP - 6, 32);
-            if (opensEditorOnDoubleClick(feature)) {
-                button.setOnMouseClicked(event -> {
-                    if (event.getButton() == MouseButton.PRIMARY && event.getClickCount() == 2 && !rebuilding) {
-                        editSelectedFeature.run();
-                        event.consume();
-                    }
-                });
+        rail.resizeRelocate(INSET, groupOffset + 46, Math.max(38, layout.width()), 2);
+        for (var entry : layout.entries()) {
+            var group = entry.group();
+            if (group != null) {
+                addGroupHeader(entry);
+                if (group.rolled()) {
+                    addTick((entry.left() + entry.right()) / 2);
+                    continue;
+                }
             }
-            button.setMinSize(STEP - 6, 32);
-            button.setMaxSize(STEP - 6, 32);
-            button.setManaged(false);
-            features.getChildren().add(button);
-            var tick = new Region();
-            tick.getStyleClass().add("timeline-tick");
-            tick.setManaged(false);
-            tick.resizeRelocate(INSET + (i + 0.5) * STEP - 1, 42, 2, 6);
-            ticks.getChildren().add(tick);
+            for (int i = entry.first(); i < entry.end(); i++) {
+                addFeatureButton(i);
+            }
         }
         // Pane must not resize the explicitly positioned marker or rail to their preferred size.
         for (var node : track.getChildren()) {
-            if (node != empty) {
-                node.setManaged(false);
-            }
+            if (node != empty) node.setManaged(false);
         }
         empty.setVisible(definitions.isEmpty());
         if (definitions.isEmpty()) track.setMinWidth(220);
+    }
+
+    private void addFeatureButton(int index) {
+        var feature = definitions.get(index);
+        var button = new Button(name.apply(feature), featureIcon(feature));
+        button.setId("history-" + index);
+        button.setOnContextMenuRequested(event -> showFeatureMenu(index, button, event));
+        button.setContentDisplay(ContentDisplay.GRAPHIC_ONLY);
+        button.addEventFilter(javafx.scene.input.MouseEvent.MOUSE_PRESSED, event -> {
+            if (event.getButton() != MouseButton.PRIMARY || !event.isShiftDown()) return;
+            stop();
+            if (anchor < 0) anchor = index;
+            rangeEnd = index;
+            updateRangeSelection();
+            event.consume();
+        });
+        button.setOnAction(e -> {
+            stop();
+            anchor = index;
+            rangeEnd = -1;
+            updateRangeSelection();
+            select.accept(feature.id());
+        });
+        double center = (layout.coordinate(index) + layout.coordinate(index + 1)) / 2;
+        button.resizeRelocate(INSET + center - 16, groupOffset + 10, 32, 32);
+        if (opensEditorOnDoubleClick(feature)) {
+            button.setOnMouseClicked(event -> {
+                if (event.getButton() == MouseButton.PRIMARY
+                        && event.getClickCount() == 2
+                        && !event.isShiftDown()
+                        && !rebuilding) {
+                    editSelectedFeature.run();
+                    event.consume();
+                }
+            });
+        }
+        button.setMinSize(32, 32);
+        button.setMaxSize(32, 32);
+        button.setManaged(false);
+        featureButtons.put(index, button);
+        features.getChildren().add(button);
+        addTick(center);
+    }
+
+    private void showFeatureMenu(int index, Button button, ContextMenuEvent event) {
+        stop();
+        var remove = new MenuItem(translations.translate("timeline.deleteFeature"));
+        remove.setDisable(unavailable || rebuilding || index >= position);
+        remove.setOnAction(action -> delete.accept(index, index + 1));
+        var after = new MenuItem(translations.translate("timeline.deleteAfter"));
+        after.setDisable(unavailable || rebuilding || index + 1 == definitions.size());
+        after.setOnAction(action -> delete.accept(index + 1, definitions.size()));
+        int start = Math.min(anchor, rangeEnd);
+        int end = Math.max(anchor, rangeEnd);
+        boolean selected = rangeEnd >= 0 && index >= start && index <= end;
+        var create = groupAction(
+                TimelineGroupDialog.Edit.CREATE.label(translations),
+                () -> showGroupDialog(
+                        TimelineGroupDialog.Edit.CREATE, null, selected ? start : index, selected ? end : index));
+        create.setId("timeline-group-create");
+        new ContextMenu(create, new SeparatorMenuItem(), remove, after)
+                .show(button, event.getScreenX(), event.getScreenY());
+        event.consume();
+    }
+
+    private void addTick(double center) {
+        var tick = new Region();
+        tick.getStyleClass().add("timeline-tick");
+        tick.setManaged(false);
+        tick.resizeRelocate(INSET + center - 1, groupOffset + 42, 2, 6);
+        ticks.getChildren().add(tick);
+    }
+
+    private void updateRangeSelection() {
+        int first = Math.min(anchor, rangeEnd);
+        int last = Math.max(anchor, rangeEnd);
+        featureButtons.forEach((index, button) ->
+                button.pseudoClassStateChanged(RANGE_SELECTED, rangeEnd >= 0 && index >= first && index <= last));
+    }
+
+    private void addGroupHeader(TimelineLayout.Entry entry) {
+        var group = entry.group();
+        var arrow = group.rolled()
+                ? path("M2 1L7 5L2 9Z", "timeline-group-arrow")
+                : path("M1 2L5 7L9 2Z", "timeline-group-arrow");
+        var graphic = new HBox(6, arrow, TimelineGroupDialog.swatch(group.color()));
+        graphic.setAlignment(Pos.CENTER_LEFT);
+        var button = new Button(group.name(), graphic);
+        button.setId("timeline-group-" + group.id());
+        button.getStyleClass().add("timeline-group");
+        button.setAlignment(Pos.CENTER_LEFT);
+        button.setManaged(false);
+        button.resizeRelocate(
+                INSET + entry.left() + 3,
+                group.rolled() ? groupOffset + 10 : 2,
+                entry.right() - entry.left() - 6,
+                group.rolled() ? 32 : 20);
+        Runnable toggle =
+                () -> groupEdit.accept(session -> session.setTimelineGroupRolled(group.id(), !group.rolled()));
+        button.setOnAction(event -> {
+            stop();
+            toggle.run();
+        });
+        button.setOnContextMenuRequested(event -> {
+            stop();
+            var disclosure = groupAction(
+                    translations.translate(group.rolled() ? "timeline.group.unroll" : "timeline.group.roll"), toggle);
+            disclosure.setId("timeline-group-toggle");
+            var rename = groupDialogAction(TimelineGroupDialog.Edit.RENAME, entry);
+            rename.setId("timeline-group-rename");
+            var color = groupDialogAction(TimelineGroupDialog.Edit.COLOR, entry);
+            color.setId("timeline-group-change-color");
+            var range = groupDialogAction(TimelineGroupDialog.Edit.RANGE, entry);
+            range.setId("timeline-group-edit-range");
+            var ungroup = groupAction(
+                    translations.translate("timeline.group.ungroup"),
+                    () -> groupEdit.accept(session -> session.ungroupTimeline(group.id())));
+            ungroup.setId("timeline-group-ungroup");
+            new ContextMenu(disclosure, rename, color, range, new SeparatorMenuItem(), ungroup)
+                    .show(button, event.getScreenX(), event.getScreenY());
+            event.consume();
+        });
+        groupButtons.put(group.id(), button);
+        features.getChildren().add(button);
+    }
+
+    private MenuItem groupAction(String label, Runnable action) {
+        var item = new MenuItem(label);
+        item.setDisable(unavailable || rebuilding);
+        item.setOnAction(event -> action.run());
+        return item;
+    }
+
+    private MenuItem groupDialogAction(TimelineGroupDialog.Edit edit, TimelineLayout.Entry entry) {
+        return groupAction(
+                edit.label(translations), () -> showGroupDialog(edit, entry.group(), entry.first(), entry.end() - 1));
+    }
+
+    private void showGroupDialog(TimelineGroupDialog.Edit edit, TimelineGroup group, int first, int last) {
+        var initial = new TimelineGroupDialog.Values(
+                group == null ? "" : group.name(),
+                group == null ? TimelineGroup.Color.GRAY : group.color(),
+                first,
+                last);
+        TimelineGroupDialog.show(
+                        getScene().getWindow(),
+                        translations,
+                        edit,
+                        initial,
+                        layout,
+                        group == null ? null : group.id(),
+                        definitions.size(),
+                        index -> name.apply(definitions.get(index)))
+                .ifPresent(values -> {
+                    String firstId = definitions.get(values.first()).id();
+                    String lastId = definitions.get(values.last()).id();
+                    if (group == null) {
+                        groupEdit.accept(
+                                session -> session.createTimelineGroup(values.name(), values.color(), firstId, lastId));
+                    } else {
+                        groupEdit.accept(session -> session.updateTimelineGroup(new TimelineGroup(
+                                group.id(), values.name(), values.color(), firstId, lastId, group.rolled())));
+                    }
+                });
     }
 
     private Button transport(String id, String shape, Runnable action) {
@@ -388,7 +551,7 @@ final class FeatureTimeline extends HBox implements AutoCloseable {
                 stop();
                 return;
             }
-            request(position + 1);
+            request(layout.step(position, 1));
             revealMarker();
         }
         if (playing) playback.playFromStart();
@@ -418,7 +581,7 @@ final class FeatureTimeline extends HBox implements AutoCloseable {
             scroll.setHvalue(position == 0 ? 0 : 1);
             return;
         }
-        double left = scroll.getHvalue() * overflow, x = INSET + position * STEP;
+        double left = scroll.getHvalue() * overflow, x = INSET + layout.coordinate(position);
         if (x < left + 12) scroll.setHvalue(Math.max(0, (x - 12) / overflow));
         else if (x > left + viewport - 12) {
             scroll.setHvalue(Math.min(1, (x - viewport + 12) / overflow));
@@ -433,7 +596,7 @@ final class FeatureTimeline extends HBox implements AutoCloseable {
 
     private void updateControls() {
         count.setText(position + " / " + definitions.size());
-        marker.resizeRelocate(INSET + position * STEP - 7, 3, 14, 48);
+        marker.resizeRelocate(INSET + layout.coordinate(position) - 7, groupOffset + 3, 14, 48);
         marker.setAccessibleHelp(translations.translate("timeline.markerPosition", position, definitions.size())
                 + " "
                 + translations.translate("help.history-cursor"));
@@ -446,32 +609,61 @@ final class FeatureTimeline extends HBox implements AutoCloseable {
     }
 
     private void updateDiagnostics(String selection, List<Evaluation.Diagnostic> diagnostics) {
-        for (int i = 0; i < definitions.size(); i++) {
+        var errors = new HashMap<String, Evaluation.Diagnostic>();
+        for (var diagnostic : diagnostics) {
+            if (diagnostic.state() == Evaluation.State.FAILED || diagnostic.state() == Evaluation.State.BLOCKED) {
+                errors.putIfAbsent(diagnostic.featureId(), diagnostic);
+            }
+        }
+        featureButtons.forEach((i, button) -> {
             var feature = definitions.get(i);
-            var button = (Button) features.getChildren().get(i);
             String displayName = name.apply(feature);
             button.setText(displayName);
             button.setAccessibleText((i + 1) + ". " + displayName);
             button.getStyleClass()
                     .setAll("button", "timeline-feature", i < position ? "history-active" : "history-future");
             if (feature.id().equals(selection)) button.getStyleClass().add("history-selected");
-            var diagnostic = diagnostics.stream()
-                    .filter(d -> d.featureId().equals(feature.id())
-                            && (d.state() == Evaluation.State.FAILED || d.state() == Evaluation.State.BLOCKED))
-                    .findFirst();
+            var diagnostic = errors.get(feature.id());
             // Diagnostics belong to the evaluated prefix, never to rolled-back future operations.
-            boolean broken = i < position && !rebuilding && diagnostic.isPresent();
+            boolean broken = i < position && !rebuilding && diagnostic != null;
             if (broken) button.getStyleClass().add("history-error");
             String description = (i + 1)
                     + " · "
                     + displayName
                     + "\n"
                     + translations.translate(i < position ? "timeline.evaluated" : "timeline.rolledBack")
-                    + (broken ? "\n" + diagnostic.orElseThrow().message() : "")
+                    + (broken ? "\n" + diagnostic.message() : "")
                     + "\n"
                     + translations.translate("help.history-feature");
             UiHelp.describe(button, description);
             button.setDisable(unavailable);
+        });
+        for (var entry : layout.entries()) {
+            if (entry.group() != null) updateGroupHeader(entry, errors);
         }
+    }
+
+    private void updateGroupHeader(TimelineLayout.Entry entry, Map<String, Evaluation.Diagnostic> errors) {
+        var group = entry.group();
+        var button = groupButtons.get(group.id());
+        String action = translations.translate(group.rolled() ? "timeline.group.unroll" : "timeline.group.roll");
+        String description = translations.translate(
+                "timeline.group.description",
+                group.name(),
+                TimelineGroupDialog.colorName(translations, group.color()),
+                action);
+        var diagnostic =
+                definitions.subList(entry.first(), Math.max(entry.first(), Math.min(position, entry.end()))).stream()
+                        .map(feature -> errors.get(feature.id()))
+                        .filter(Objects::nonNull)
+                        .findFirst()
+                        .orElse(null);
+        boolean broken = !rebuilding && diagnostic != null;
+        button.getStyleClass().setAll("button", "timeline-group");
+        if (entry.first() >= position) button.getStyleClass().add("history-future");
+        if (broken) button.getStyleClass().add("history-error");
+        button.setAccessibleText(description);
+        UiHelp.describe(button, broken ? description + "\n" + diagnostic.message() : description);
+        button.setDisable(unavailable || rebuilding);
     }
 }

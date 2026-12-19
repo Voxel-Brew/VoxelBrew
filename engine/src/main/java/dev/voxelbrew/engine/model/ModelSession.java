@@ -5,10 +5,16 @@ import dev.voxelbrew.api.model.CadDocument;
 import dev.voxelbrew.api.model.ConstructionFeature;
 import dev.voxelbrew.api.model.Feature;
 import dev.voxelbrew.api.model.ModelException;
+import dev.voxelbrew.api.model.TimelineGroup;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
 
 /** Both frontends submit these transactions. Undo/redo snapshots exclude the timeline cursor. */
 @lombok.extern.slf4j.Slf4j
@@ -18,6 +24,7 @@ public final class ModelSession {
     private final Deque<State> undo = new ArrayDeque<>();
     private final Deque<State> redo = new ArrayDeque<>();
     private List<Feature> features;
+    private List<TimelineGroup> groups;
     private dev.voxelbrew.api.model.printing.PrintSetup printSetup;
     private dev.voxelbrew.api.model.parameters.ParameterSet parameters;
     private java.util.Map<String, BodyStyle> bodyStyles;
@@ -36,7 +43,8 @@ public final class ModelSession {
             dev.voxelbrew.api.model.parameters.ParameterSet parameters,
             java.util.Map<String, BodyStyle> bodyStyles,
             java.util.Map<String, String> bodyNames,
-            java.util.Map<String, String> featureNames) {}
+            java.util.Map<String, String> featureNames,
+            List<TimelineGroup> groups) {}
 
     public record Snapshot(CadDocument document, long revision, boolean canUndo, boolean canRedo) {}
 
@@ -215,6 +223,49 @@ public final class ModelSession {
                 .feature(feature.id());
     }
 
+    private static Map<String, Integer> positions(List<Feature> features) {
+        var result = new HashMap<String, Integer>();
+        for (int i = 0; i < features.size(); i++) {
+            result.put(features.get(i).id(), i);
+        }
+        return result;
+    }
+
+    private static boolean containsAffected(
+            TimelineGroup group, List<Feature> features, Map<String, Integer> positions, Set<String> affected) {
+        int first = positions.get(group.firstFeatureId());
+        int last = positions.get(group.lastFeatureId());
+        return features.subList(first, last + 1).stream().anyMatch(feature -> affected.contains(feature.id()));
+    }
+
+    private static Set<String> changedFeatures(State before, State after) {
+        var affected = new HashSet<String>();
+        var afterPositions = positions(after.features());
+        var beforePositions = positions(before.features());
+        for (var feature : before.features()) {
+            String id = feature.id();
+            Integer index = afterPositions.get(id);
+            if (index == null
+                    || !feature.equals(after.features().get(index))
+                    || !java.util.Objects.equals(
+                            before.featureNames().get(id), after.featureNames().get(id))) {
+                affected.add(id);
+            }
+        }
+        for (var feature : after.features()) {
+            if (!beforePositions.containsKey(feature.id())) affected.add(feature.id());
+        }
+        if (!before.parameters().equals(after.parameters())) {
+            before.parameters()
+                    .bindings()
+                    .forEach(binding -> affected.add(binding.target().featureId()));
+            after.parameters()
+                    .bindings()
+                    .forEach(binding -> affected.add(binding.target().featureId()));
+        }
+        return affected;
+    }
+
     public ModelSession(CadDocument document) {
         id = document.id();
         uuidGenerator = document.uuidGenerator();
@@ -225,6 +276,7 @@ public final class ModelSession {
         bodyNames = document.bodyNames();
         featureNames = document.featureNames();
         cursor = document.cursor();
+        groups = revealCursor(document.timelineGroups());
         gcode = document.gcode();
         printArtifacts = document.printArtifacts();
     }
@@ -240,7 +292,8 @@ public final class ModelSession {
                 bodyNames,
                 featureNames,
                 gcode,
-                printArtifacts);
+                printArtifacts,
+                groups);
     }
 
     public synchronized void setGcode(java.util.Map<String, List<String>> jobs) {
@@ -324,7 +377,17 @@ public final class ModelSession {
                         .toList(),
                 uuidGenerator,
                 parameters.builtins());
-        commit(next, printSetup, expressions);
+        var remainingGroups = new ArrayList<TimelineGroup>();
+        for (var group : groups) {
+            var members = features.subList(index(group.firstFeatureId()), index(group.lastFeatureId()) + 1).stream()
+                    .filter(feature -> !removed.contains(feature.id()))
+                    .toList();
+            if (!members.isEmpty()) {
+                remainingGroups.add(group.withRange(
+                        members.getFirst().id(), members.getLast().id()));
+            }
+        }
+        commit(next, printSetup, expressions, bodyStyles, bodyNames, remainingGroups);
         cursor = nextCursor;
     }
 
@@ -415,9 +478,72 @@ public final class ModelSession {
         commit(next, printSetup, unbound);
     }
 
+    public synchronized void createTimelineGroup(
+            String name, TimelineGroup.Color color, String firstFeatureId, String lastFeatureId) {
+        var next = new ArrayList<>(groups);
+        next.add(new TimelineGroup(UUID.randomUUID().toString(), name, color, firstFeatureId, lastFeatureId, false));
+        commitGroups(next);
+    }
+
+    public synchronized void updateTimelineGroup(TimelineGroup replacement) {
+        var next = new ArrayList<>(groups);
+        var previous = timelineGroup(replacement.id());
+        next.set(next.indexOf(previous), replacement.withRolled(previous.rolled()));
+        commitGroups(next);
+    }
+
+    public synchronized void ungroupTimeline(String groupId) {
+        var next = new ArrayList<>(groups);
+        next.remove(timelineGroup(groupId));
+        commitGroups(next);
+    }
+
+    public synchronized void setTimelineGroupRolled(String groupId, boolean rolled) {
+        var group = timelineGroup(groupId);
+        if (group.rolled() == rolled) return;
+        if (rolled && cursorInside(group, positions(features))) {
+            cursor = index(group.lastFeatureId()) + 1;
+            invalidateGcode();
+        }
+        groups = groups.stream()
+                .map(candidate -> candidate.equals(group) ? group.withRolled(rolled) : candidate)
+                .toList();
+        revision++;
+    }
+
+    private TimelineGroup timelineGroup(String groupId) {
+        return groups.stream()
+                .filter(group -> group.id().equals(groupId))
+                .findFirst()
+                .orElseThrow(() -> new IllegalArgumentException("Unknown timeline group: " + groupId));
+    }
+
+    private void commitGroups(List<TimelineGroup> next) {
+        var validated = document().withTimelineGroups(next).timelineGroups();
+        if (validated.equals(groups)) return;
+        saveUndo();
+        groups = revealCursor(validated);
+        revision++;
+    }
+
+    private List<TimelineGroup> revealCursor(List<TimelineGroup> candidates) {
+        if (candidates.stream().noneMatch(TimelineGroup::rolled)) return List.copyOf(candidates);
+        var positions = positions(features);
+        return candidates.stream()
+                .map(group -> group.rolled() && cursorInside(group, positions) ? group.withRolled(false) : group)
+                .toList();
+    }
+
+    private boolean cursorInside(TimelineGroup group, Map<String, Integer> positions) {
+        return cursor > positions.get(group.firstFeatureId()) && cursor <= positions.get(group.lastFeatureId());
+    }
+
     public synchronized void setCursor(int newCursor) {
-        new CadDocument(id, features, newCursor);
+        if (newCursor < 0 || newCursor > features.size()) {
+            throw new IllegalArgumentException("cursor must be between 0 and " + features.size());
+        }
         cursor = newCursor;
+        groups = revealCursor(groups);
         invalidateGcode();
         revision++;
         log.debug("Document {} moved to cursor {} at revision {}", id, cursor, revision);
@@ -427,18 +553,8 @@ public final class ModelSession {
         if (undo.isEmpty()) {
             return false;
         }
-        redo.push(new State(features, printSetup, parameters, bodyStyles, bodyNames, featureNames));
-        var previous = undo.pop();
-        cursor = restoredCursor(previous.features());
-        invalidateGcode();
-        log.debug("Undo in document {} from revision {}", id, revision);
-        features = previous.features();
-        printSetup = previous.printSetup();
-        parameters = previous.parameters();
-        bodyStyles = previous.bodyStyles();
-        bodyNames = previous.bodyNames();
-        featureNames = previous.featureNames();
-        revision++;
+        redo.push(state());
+        restore(undo.pop());
         return true;
     }
 
@@ -446,19 +562,59 @@ public final class ModelSession {
         if (redo.isEmpty()) {
             return false;
         }
-        undo.push(new State(features, printSetup, parameters, bodyStyles, bodyNames, featureNames));
-        var next = redo.pop();
-        cursor = restoredCursor(next.features());
-        invalidateGcode();
-        log.debug("Redo in document {} from revision {}", id, revision);
-        features = next.features();
-        printSetup = next.printSetup();
-        parameters = next.parameters();
-        bodyStyles = next.bodyStyles();
-        bodyNames = next.bodyNames();
-        featureNames = next.featureNames();
-        revision++;
+        undo.push(state());
+        restore(redo.pop());
         return true;
+    }
+
+    private State state() {
+        return new State(features, printSetup, parameters, bodyStyles, bodyNames, featureNames, groups);
+    }
+
+    private void saveUndo() {
+        undo.push(state());
+        redo.clear();
+    }
+
+    private void restore(State target) {
+        int nextCursor = restoredCursor(target.features());
+        var current = state();
+        if (nextCursor != cursor
+                || !features.equals(target.features())
+                || !printSetup.equals(target.printSetup())
+                || !parameters.equals(target.parameters())
+                || !bodyStyles.equals(target.bodyStyles())
+                || !bodyNames.equals(target.bodyNames())) {
+            invalidateGcode();
+        }
+        var affected = changedFeatures(current, target);
+        var beforePositions = positions(features);
+        var afterPositions = positions(target.features());
+        var beforeGroups = new HashMap<String, TimelineGroup>();
+        groups.forEach(group -> beforeGroups.put(group.id(), group));
+        var restored = target.groups().stream()
+                .map(group -> {
+                    var before = beforeGroups.get(group.id());
+                    boolean rolled = before == null ? group.rolled() : before.rolled();
+                    if (rolled
+                            && (containsAffected(group, target.features(), afterPositions, affected)
+                                    || (before != null
+                                            && containsAffected(
+                                                    before, current.features(), beforePositions, affected)))) {
+                        rolled = false;
+                    }
+                    return group.withRolled(rolled);
+                })
+                .toList();
+        cursor = nextCursor;
+        features = target.features();
+        printSetup = target.printSetup();
+        parameters = target.parameters();
+        bodyStyles = target.bodyStyles();
+        bodyNames = target.bodyNames();
+        featureNames = target.featureNames();
+        groups = revealCursor(restored);
+        revision++;
     }
 
     private int restoredCursor(List<Feature> restored) {
@@ -561,8 +717,7 @@ public final class ModelSession {
             next.put(featureId, name);
         }
         if (next.equals(featureNames)) return;
-        undo.push(new State(features, printSetup, parameters, bodyStyles, bodyNames, featureNames));
-        redo.clear();
+        saveUndo();
         featureNames = java.util.Map.copyOf(next);
         revision++;
     }
@@ -573,7 +728,28 @@ public final class ModelSession {
             dev.voxelbrew.api.model.parameters.ParameterSet expressions,
             java.util.Map<String, BodyStyle> styles,
             java.util.Map<String, String> names) {
-        var document = new CadDocument(id, next, Math.min(cursor, next.size()), setup, expressions, styles, names);
+        commit(next, setup, expressions, styles, names, groups);
+    }
+
+    private void commit(
+            List<Feature> next,
+            dev.voxelbrew.api.model.printing.PrintSetup setup,
+            dev.voxelbrew.api.model.parameters.ParameterSet expressions,
+            Map<String, BodyStyle> styles,
+            Map<String, String> names,
+            List<TimelineGroup> nextGroups) {
+        var document = new CadDocument(
+                id,
+                next,
+                Math.min(cursor, next.size()),
+                setup,
+                expressions,
+                styles,
+                names,
+                featureNames,
+                Map.of(),
+                Map.of(),
+                nextGroups);
         List<Feature> validated = document.features();
         if (validated.equals(features)
                 && setup.equals(printSetup)
@@ -582,9 +758,9 @@ public final class ModelSession {
                 && names.equals(bodyNames)) {
             return;
         }
-        undo.push(new State(features, printSetup, parameters, bodyStyles, bodyNames, featureNames));
-        redo.clear();
+        saveUndo();
         features = validated;
+        groups = document.timelineGroups();
         invalidateGcode();
         printSetup = setup;
         parameters = document.parameters().withUuidGenerator(uuidGenerator);

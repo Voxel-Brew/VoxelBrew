@@ -215,8 +215,8 @@ final class FeatureTimeline extends HBox implements AutoCloseable {
         count.getStyleClass().add("timeline-count");
         count.setMinWidth(Region.USE_PREF_SIZE);
         UiHelp.describe(count, translations.translate("timeline.positionHelp"));
-        rangeEditor =
-                new TimelineRangeEditor(translations, INSET, scroll, this::revealCoordinate, this::finishRangeEdit);
+        rangeEditor = new TimelineRangeEditor(
+                translations, INSET, this::revealCoordinate, this::updateTrackWidth, this::finishRangeEdit);
         getChildren().addAll(navigation, divider, scroll, count);
         addEventFilter(KeyEvent.KEY_PRESSED, event -> {
             if (event.getCode() == KeyCode.ESCAPE && rangeEditor.active()) {
@@ -363,12 +363,9 @@ final class FeatureTimeline extends HBox implements AutoCloseable {
         featureButtons.clear();
         groupButtons.clear();
         groupOffset = groups.isEmpty() ? 0 : GROUP_HEADER_HEIGHT;
-        double height = HEIGHT + groupOffset + (rangeEditor.active() ? TimelineRangeEditor.ACTIONS_HEIGHT : 0);
-        track.setMinHeight(height);
-        scroll.setPrefHeight(height + 16);
-        double width = INSET * 2 + layout.width();
-        track.setMinWidth(width);
-        track.setPrefWidth(width);
+        track.setMinHeight(HEIGHT + groupOffset);
+        scroll.setPrefHeight(HEIGHT + groupOffset + 16);
+        updateTrackWidth(0);
         rail.resizeRelocate(INSET, groupOffset + 46, Math.max(38, layout.width()), 2);
         for (var entry : layout.entries()) {
             var group = entry.group();
@@ -397,6 +394,12 @@ final class FeatureTimeline extends HBox implements AutoCloseable {
             groupBackgrounds.getChildren().add(preview);
             rangeEditor.layout(layout, groupOffset + 8, groupButtons.get(edited.id()), groupLabelWidth(edited));
         }
+    }
+
+    private void updateTrackWidth(double rightEdge) {
+        double width = Math.max(INSET * 2 + layout.width(), rightEdge + INSET);
+        track.setMinWidth(width);
+        track.setPrefWidth(width);
     }
 
     private void addGroupBackground(TimelineLayout.Entry entry) {

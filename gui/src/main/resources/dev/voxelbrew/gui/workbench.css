@@ -795,6 +795,10 @@
   -fx-border-radius: 5;
   -fx-border-style: dashed;
 }
+.timeline-range-action {
+  -fx-padding: 0;
+  -fx-font-size: 13px;
+}
 .timeline-range-handle {
   -fx-padding: 0;
   -fx-background-color: -fx-accent;

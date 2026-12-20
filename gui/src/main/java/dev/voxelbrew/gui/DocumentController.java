@@ -2,7 +2,9 @@ package dev.voxelbrew.gui;
 
 import dev.voxelbrew.api.model.*;
 import dev.voxelbrew.api.model.mesh.*;
+import dev.voxelbrew.api.model.parameters.ParameterSet;
 import dev.voxelbrew.api.model.sketch.SketchGeometry.Entity;
+import dev.voxelbrew.engine.geometry.SurfaceAnalysis;
 import dev.voxelbrew.engine.model.*;
 import dev.voxelbrew.importer.ImportRuntime;
 import java.nio.file.Path;
@@ -88,12 +90,16 @@ public final class DocumentController implements AutoCloseable {
     private Path path;
 
     private Feature preview;
+    private SweepAnalysis previewAnalysis = SweepAnalysis.NONE;
+    private ParameterSet sweepPreviewParameters = ParameterSet.empty();
 
     private Map<String, String> previewExpressions = Map.of();
 
     @Getter
     @Accessors(fluent = true)
     private Build build = new Build(List.of(), List.of(), true);
+
+    private Build committedBuild = build;
 
     @Getter
     @Accessors(fluent = true)
@@ -133,9 +139,26 @@ public final class DocumentController implements AutoCloseable {
 
         @Override
         public Build apply(CadDocument document) {
-            try (var evaluation = Evaluator.evaluate(document, pluginDirectory)) {
+            return apply(document, "", SweepAnalysis.NONE);
+        }
+
+        Build apply(CadDocument document, String sweep, SweepAnalysis analysis) {
+            try (var evaluation = Evaluator.evaluate(document, pluginDirectory, true)) {
                 if (!evaluation.valid()) {
-                    return new Build(List.of(), evaluation.diagnostics(), false, evaluation.resolvedFeatures());
+                    // Keep upstream output names available for repairing references in the inspector.
+                    return new Build(
+                            List.of(),
+                            evaluation.diagnostics(),
+                            false,
+                            evaluation.resolvedFeatures(),
+                            Map.of(),
+                            Map.of(),
+                            Map.of(),
+                            evaluation.bodyIds(),
+                            new BodyLabels(List.of(), Map.of()),
+                            evaluation.sweepTraces(),
+                            Map.of(),
+                            Map.of());
                 }
                 var active = evaluation.resolvedFeatures().subList(0, document.cursor());
                 var reusable = UnchangedGeometry.between(
@@ -147,17 +170,28 @@ public final class DocumentController implements AutoCloseable {
                             && cached.id().equals(b.id())) {
                         return cached;
                     }
+                    var mesh = b.solid().tessellate(MeshOptions.DEFAULT);
                     return new Body(
                             b.id(),
                             b.output(),
-                            b.solid().tessellate(MeshOptions.DEFAULT),
+                            mesh,
                             b.solid().volume(),
                             b.solid().planarFaces(),
+                            b.solid().cylindricalFaces(),
+                            TechnicalEdges.from(mesh),
                             b.solid().faceEdges(),
                             b.solid().edgeSamples(),
                             b.solid().bounds());
                 });
-                var result = build(evaluation, bodies);
+                var samples = new LinkedHashMap<String, SurfaceAnalysis>();
+                if (analysis != SweepAnalysis.NONE) {
+                    for (var body : evaluation.bodies()) {
+                        if (body.output().featureId().equals(sweep)) {
+                            samples.put(body.id(), body.solid().surfaceAnalysis(analysis == SweepAnalysis.ISOCURVES));
+                        }
+                    }
+                }
+                var result = build(evaluation, bodies, samples);
                 documentId = document.id();
                 previousFeatures = List.copyOf(active);
                 previousBodies =
@@ -173,6 +207,7 @@ public final class DocumentController implements AutoCloseable {
             MeshData mesh,
             double volume,
             List<dev.voxelbrew.api.model.geometry.PlanarFace> planarFaces,
+            List<dev.voxelbrew.engine.geometry.CylindricalFace> cylindricalFaces,
             TechnicalEdges edges,
             int[] faceEdges,
             double[] edgeSamples,
@@ -207,11 +242,22 @@ public final class DocumentController implements AutoCloseable {
                 int[] faceEdges,
                 double[] edgeSamples,
                 dev.voxelbrew.api.model.geometry.Bounds bounds) {
-            this(id, output, mesh, volume, planarFaces, TechnicalEdges.from(mesh), faceEdges, edgeSamples, bounds);
+            this(
+                    id,
+                    output,
+                    mesh,
+                    volume,
+                    planarFaces,
+                    List.of(),
+                    TechnicalEdges.from(mesh),
+                    faceEdges,
+                    edgeSamples,
+                    bounds);
         }
 
         public Body {
             planarFaces = List.copyOf(planarFaces);
+            cylindricalFaces = List.copyOf(cylindricalFaces);
             faceEdges = faceEdges.clone();
             edgeSamples = edgeSamples.clone();
         }
@@ -280,7 +326,10 @@ public final class DocumentController implements AutoCloseable {
             Map<ConstructionFeature.Input, Integer> constructionInputs,
             Map<String, List<Entity>> projections,
             Map<Feature.BodyRef, String> bodyIds,
-            BodyLabels labels) {
+            BodyLabels labels,
+            Map<String, Evaluation.SweepTrace> sweepTraces,
+            Map<String, String> bodyComponents,
+            Map<String, SurfaceAnalysis> sweepAnalysis) {
         public Build(
                 List<Body> bodies,
                 List<Evaluation.Diagnostic> diagnostics,
@@ -299,7 +348,10 @@ public final class DocumentController implements AutoCloseable {
                     constructionInputs,
                     projections,
                     bodyIds,
-                    new BodyLabels(bodies, Map.of()));
+                    new BodyLabels(bodies, Map.of()),
+                    Map.of(),
+                    Map.of(),
+                    Map.of());
         }
 
         public Build(
@@ -339,11 +391,39 @@ public final class DocumentController implements AutoCloseable {
             construction = Map.copyOf(construction);
             constructionInputs = java.util.Collections.unmodifiableMap(new LinkedHashMap<>(constructionInputs));
             projections = Map.copyOf(projections);
+            sweepTraces = Map.copyOf(sweepTraces);
+            bodyComponents = Map.copyOf(bodyComponents);
+            sweepAnalysis = Map.copyOf(sweepAnalysis);
             bodyIds = Map.copyOf(bodyIds);
+        }
+
+        Build withPreviewDiagnostics(List<Evaluation.Diagnostic> failures) {
+            return new Build(
+                    bodies,
+                    failures,
+                    false,
+                    features,
+                    construction,
+                    constructionInputs,
+                    projections,
+                    bodyIds,
+                    labels,
+                    sweepTraces,
+                    bodyComponents,
+                    sweepAnalysis);
         }
     }
 
-    private record Request(long sequence, long generation, long revision, CadDocument document, boolean preview) {}
+    private record Request(
+            long sequence,
+            long generation,
+            long revision,
+            CadDocument document,
+            boolean preview,
+            String sweep,
+            SweepAnalysis analysis) {}
+
+    record RevolutionPreview(Map<String, MeshData> meshes, Evaluation.Diagnostic diagnostic) {}
 
     static CadDocument newDesktopDocument() {
         var document = CadDocument.empty();
@@ -367,7 +447,7 @@ public final class DocumentController implements AutoCloseable {
         return expression.matches("[+-]?(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)(?:[eE][+-]?[0-9]+)?");
     }
 
-    private static Build build(Evaluation evaluation, List<Body> bodies) {
+    private static Build build(Evaluation evaluation, List<Body> bodies, Map<String, SurfaceAnalysis> samples) {
         var inputs = new LinkedHashMap<ConstructionFeature.Input, Integer>();
         var zero = new dev.voxelbrew.api.model.construction.ConstructionGeometry.Vector(0, 0, 0);
         for (var body : evaluation.bodies()) {
@@ -399,7 +479,10 @@ public final class DocumentController implements AutoCloseable {
                 inputs,
                 evaluation.projections(),
                 evaluation.bodyIds(),
-                new BodyLabels(bodies, evaluation.patternCopies()));
+                new BodyLabels(bodies, evaluation.patternCopies()),
+                evaluation.sweepTraces(),
+                evaluation.bodyComponents(),
+                samples);
     }
 
     private static CadDocument withWorkspace(CadDocument document, Map<String, String> settings) {
@@ -414,7 +497,8 @@ public final class DocumentController implements AutoCloseable {
                 document.bodyNames(),
                 document.featureNames(),
                 document.gcode(),
-                document.printArtifacts());
+                document.printArtifacts(),
+                document.timelineGroups());
     }
 
     public DocumentController(Consumer<Runnable> dispatch) {
@@ -484,7 +568,8 @@ public final class DocumentController implements AutoCloseable {
                 document.bodyNames(),
                 document.featureNames(),
                 document.gcode(),
-                document.printArtifacts());
+                document.printArtifacts(),
+                document.timelineGroups());
         return CompletableFuture.runAsync(
                 () -> {
                     try {
@@ -574,12 +659,63 @@ public final class DocumentController implements AutoCloseable {
     }
 
     String extrusionPreviewId() {
-        return preview != null && displayedPreview ? preview.id() : null;
+        return preview != null && displayedPreview && build.valid() ? preview.id() : null;
+    }
+
+    String ribPreviewIssue() {
+        if (rebuilding || !displayedPreview || preview == null || !Rib.matches(preview) || build.valid()) return "";
+        return build.diagnostics().stream()
+                .filter(diagnostic -> diagnostic.state() == Evaluation.State.FAILED)
+                .map(Evaluation.Diagnostic::message)
+                .findFirst()
+                .orElse(error);
     }
 
     boolean canCommitExtrusion() {
+        return preview != null && (preview instanceof Feature.Extrude || canCommitBodyPreview());
+    }
+
+    boolean canCommitBodyPreview() {
+        return preview != null && !rebuilding && displayedPreview && build.valid();
+    }
+
+    void previewBodyFeature(
+            Feature candidate, dev.voxelbrew.api.model.parameters.ParameterSet parameters, boolean editing) {
+        var temporary = new ModelSession(session.document());
+        if (editing) temporary.replace(candidate, parameters);
+        else temporary.add(candidate, parameters);
+        preview = candidate;
+        previewExpressions = Map.of();
+        schedule(temporary.document(), true);
+    }
+
+    boolean canCommitSweep() {
         return preview != null
-                && (preview instanceof Feature.Extrude || !rebuilding && displayedPreview && build.valid());
+                && dev.voxelbrew.engine.model.BodySweep.matches(preview)
+                && !rebuilding
+                && displayedPreview
+                && build.valid();
+    }
+
+    void previewSweep(Feature candidate, boolean replace, SweepAnalysis analysis, ParameterSet parameters) {
+        if (candidate.equals(preview) && previewAnalysis == analysis && sweepPreviewParameters.equals(parameters)) {
+            return;
+        }
+        var temporary = new ModelSession(session.document());
+        if (replace) temporary.replace(candidate, parameters);
+        else temporary.add(candidate, parameters);
+        preview = candidate;
+        previewAnalysis = analysis;
+        sweepPreviewParameters = parameters;
+        previewExpressions = Map.of();
+        schedule(temporary.document(), true);
+    }
+
+    CompletableFuture<Build> sweepInputsBefore(int cursor) {
+        var temporary = new ModelSession(session.document());
+        temporary.setCursor(cursor);
+        var document = temporary.document();
+        return CompletableFuture.supplyAsync(() -> new DisplayEvaluator(pluginDirectory).apply(document), worker);
     }
 
     boolean hasEditableBodies() {
@@ -625,6 +761,7 @@ public final class DocumentController implements AutoCloseable {
         documentGeneration.incrementAndGet();
         installed.run();
         build = new Build(List.of(), List.of(), true);
+        committedBuild = build;
         schedule(saved, false);
     }
 
@@ -738,6 +875,18 @@ public final class DocumentController implements AutoCloseable {
         if (ioBusy || rebuilding || hasPreview()) throw new IllegalStateException("Wait for the current operation");
         session.renameFeature(featureId, name);
         schedule(session.document(), false);
+    }
+
+    void editTimelineGroups(Consumer<ModelSession> edit) {
+        if (ioBusy || rebuilding || hasPreview()) throw new IllegalStateException("Wait for the current operation");
+        var before = session.snapshot();
+        edit.accept(session);
+        var after = session.snapshot();
+        if (before.document().cursor() != after.document().cursor()) {
+            schedule(after.document(), false);
+        } else if (before.revision() != after.revision()) {
+            onChanged.run();
+        }
     }
 
     public void cursor(int position) {
@@ -1259,7 +1408,15 @@ public final class DocumentController implements AutoCloseable {
         rebuilding = true;
         error = "";
         synchronized (queueLock) {
-            pending = new Request(ticket, documentGeneration.get(), session.revision(), document, isPreview);
+            boolean sweep = isPreview && BodySweep.matches(preview);
+            pending = new Request(
+                    ticket,
+                    documentGeneration.get(),
+                    session.revision(),
+                    document,
+                    isPreview,
+                    sweep ? preview.id() : "",
+                    sweep ? previewAnalysis : SweepAnalysis.NONE);
             if (!running) {
                 running = true;
                 worker.execute(this::drain);
@@ -1282,7 +1439,9 @@ public final class DocumentController implements AutoCloseable {
             Build result;
             String message = "";
             try {
-                result = evaluator.apply(request.document());
+                result = evaluator instanceof DisplayEvaluator display && request.analysis() != SweepAnalysis.NONE
+                        ? display.apply(request.document(), request.sweep(), request.analysis())
+                        : evaluator.apply(request.document());
             } catch (RuntimeException | LinkageError failure) {
                 log.error(
                         "Rebuild {} failed for document {}",
@@ -1314,13 +1473,70 @@ public final class DocumentController implements AutoCloseable {
                         "Published rebuild {} with {} bodies",
                         request.sequence(),
                         complete.bodies().size());
-                build = complete;
+                publishGeometry(complete, request.preview());
                 rebuilding = false;
                 displayedPreview = request.preview();
                 error = failureMessage;
                 onChanged.run();
             });
         }
+    }
+
+    CompletableFuture<Build> buildBefore(CadDocument document, String featureId) {
+        var historical = new ModelSession(document);
+        historical.setCursor(featureIndex(document, featureId));
+        var prefix = historical.document();
+        return CompletableFuture.supplyAsync(() -> evaluate(prefix, pluginDirectory), worker);
+    }
+
+    private int featureIndex(CadDocument document, String featureId) {
+        int cursor = 0;
+        while (cursor < document.features().size()
+                && !document.features().get(cursor).id().equals(featureId)) {
+            cursor++;
+        }
+        if (cursor == document.features().size()) throw new IllegalArgumentException("Unknown feature " + featureId);
+        return cursor;
+    }
+
+    CompletableFuture<RevolutionPreview> previewRevolution(
+            Feature feature, dev.voxelbrew.api.model.parameters.ParameterSet parameters, boolean editing) {
+        var captured = session.document();
+        return CompletableFuture.supplyAsync(
+                () -> {
+                    var draft = new ModelSession(captured);
+                    if (editing) {
+                        draft.replace(feature, parameters);
+                        draft.setCursor(featureIndex(captured, feature.id()) + 1);
+                    } else {
+                        draft.add(feature, parameters);
+                    }
+                    try (var evaluation = draft.evaluate(pluginDirectory)) {
+                        if (!evaluation.valid()) {
+                            var diagnostic = evaluation.diagnostics().stream()
+                                    .filter(d -> d.state() == Evaluation.State.FAILED
+                                            || d.state() == Evaluation.State.BLOCKED)
+                                    .findFirst()
+                                    .orElseThrow();
+                            return new RevolutionPreview(Map.of(), diagnostic);
+                        }
+                        var meshes = new LinkedHashMap<String, MeshData>();
+                        for (var body : evaluation.bodies()) {
+                            if (body.output().featureId().equals(feature.id())) {
+                                meshes.put(body.id(), body.solid().tessellate(MeshOptions.DEFAULT));
+                            }
+                        }
+                        return new RevolutionPreview(Map.copyOf(meshes), null);
+                    }
+                },
+                worker);
+    }
+
+    private void publishGeometry(Build complete, boolean previewRequest) {
+        if (!previewRequest) committedBuild = complete;
+        build = previewRequest && !complete.valid() && preview != null && Rib.matches(preview)
+                ? committedBuild.withPreviewDiagnostics(complete.diagnostics())
+                : complete;
     }
 
     public CompletableFuture<dev.voxelbrew.api.model.construction.ConstructionGeometry.Datum> previewConstruction(

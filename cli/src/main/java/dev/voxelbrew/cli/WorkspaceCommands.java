@@ -33,6 +33,8 @@ final class WorkspaceCommands {
                 Map.entry("circle", "designer sketch circle"),
                 Map.entry("sketch", "designer sketch"),
                 Map.entry("extrude", "designer solid extrude"),
+                Map.entry("revolve", "designer solid revolve"),
+                Map.entry("emboss", "designer solid emboss"),
                 Map.entry("loft", "designer solid loft"),
                 Map.entry("cut", "designer solid cut"),
                 Map.entry("split", "designer solid split"),

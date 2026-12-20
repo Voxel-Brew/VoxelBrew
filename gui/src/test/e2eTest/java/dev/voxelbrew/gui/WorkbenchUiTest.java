@@ -35,6 +35,7 @@ import dev.voxelbrew.util.i18n.TranslationCatalogs;
 import dev.voxelbrew.util.i18n.TranslationServiceImpl;
 import dev.voxelbrew.util.preferences.UserConfigServiceImpl;
 import dev.voxelbrew.util.update.ReleaseVersion;
+import dev.voxelbrew.util.update.UpdateLevel;
 import java.nio.ByteBuffer;
 import java.nio.file.*;
 import java.security.MessageDigest;
@@ -53,6 +54,7 @@ import javafx.scene.control.*;
 import javafx.scene.input.*;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Pane;
+import javafx.scene.layout.Region;
 import javafx.scene.robot.Robot;
 import javafx.scene.shape.Polygon;
 import javafx.stage.*;
@@ -3947,6 +3949,179 @@ class WorkbenchUiTest {
     }
 
     @Test
+    void createsEditsRollsAndReopensTimelineGroups() throws Exception {
+        var plane = Feature.Plane.origin("XY");
+        var base = new Feature.Sketch("base", "outline", plane, new Feature.Rectangle(0, 0, 20, 10));
+        var wall = new Feature.Extrude("wall", new Feature.ProfileRef("base", "outline"), 5);
+        var inset = new Feature.Sketch("inset", "outline", plane, new Feature.Rectangle(24, 0, 10, 10));
+        var boss = new Feature.Extrude("boss", new Feature.ProfileRef("inset", "outline"), 3);
+        List<Feature> history = List.of(base, wall, inset, boss);
+        var source = directory.resolve("timeline-original.vxb");
+        DocumentWriter.save(new CadDocument("timeline", history, 4), source, false);
+        open(source);
+        double originalVolume = volume();
+
+        click("history-1");
+        var last = centerOf("history-2");
+        fx(() -> {
+            robot.mouseMove(last);
+            robot.keyPress(KeyCode.SHIFT);
+            robot.mouseClick(MouseButton.PRIMARY);
+            robot.keyRelease(KeyCode.SHIFT);
+            return null;
+        });
+        rightClickTimeline("history-2");
+        click("timeline-group-create");
+        text("timeline-group-name", "Housing");
+        choice("timeline-group-color", 1);
+        click("timeline-group-apply");
+        var group = document().timelineGroups().getFirst();
+        assertThat(group.firstFeatureId()).isEqualTo("wall");
+        assertThat(group.lastFeatureId()).isEqualTo("inset");
+        assertThat(group.color()).isEqualTo(dev.voxelbrew.api.model.TimelineGroup.Color.BLUE);
+        assertThat(volume()).isCloseTo(originalVolume, within(.001));
+        assertThat(fx(() -> workbench.controller().dirty())).isTrue();
+
+        String header = "timeline-group-" + group.id();
+        var originalTint = fx(() -> ((Region) node("#timeline-group-members-" + group.id())).getBackground());
+        rightClickTimeline(header);
+        click("timeline-group-edit-range");
+        double initialWidth = fx(() -> node("#" + header).getBoundsInParent().getWidth());
+        dragTimelineHandle("timeline-range-last", centerOf("history-3").getX() + 10);
+        assertThat(document().timelineGroups()).containsExactly(group);
+        fx(() -> {
+            var label = node("#" + header);
+            var apply = (Button) node("#timeline-range-apply");
+            var cancel = (Button) node("#timeline-range-cancel");
+            var labelBounds = label.localToScreen(label.getBoundsInLocal());
+            var applyBounds = apply.localToScreen(apply.getBoundsInLocal());
+            var cancelBounds = cancel.localToScreen(cancel.getBoundsInLocal());
+            assertThat(labelBounds.getWidth()).isGreaterThan(initialWidth);
+            assertThat(apply.getText()).isEqualTo("✓");
+            assertThat(cancel.getText()).isEqualTo("×");
+            assertThat(applyBounds.getMinX() - labelBounds.getMaxX()).isBetween(0.0, 8.0);
+            assertThat(cancelBounds.getMinX() - applyBounds.getMaxX()).isBetween(0.0, 6.0);
+            assertThat(applyBounds.getCenterY()).isCloseTo(labelBounds.getCenterY(), within(2.0));
+            Screenshot.save(
+                    node("#feature-timeline"),
+                    Path.of(System.getProperty("voxelbrew.ui.artifacts"), "timeline-group-range-edit.png"));
+            return null;
+        });
+        click("timeline-range-apply");
+        assertThat(document().timelineGroups().getFirst().lastFeatureId()).isEqualTo("boss");
+        rightClickTimeline(header);
+        click("timeline-group-change-color");
+        choice("timeline-group-color", 2);
+        click("timeline-group-apply");
+        assertThat(document().timelineGroups().getFirst().lastFeatureId()).isEqualTo("boss");
+        assertThat(document().timelineGroups().getFirst().color())
+                .isEqualTo(dev.voxelbrew.api.model.TimelineGroup.Color.TEAL);
+        double unrolledWidth = fx(() -> {
+            var members = (Region) node("#timeline-group-members-" + group.id());
+            assertThat(members.getBackground()).isNotEqualTo(originalTint);
+            return node("#" + header).getBoundsInParent().getWidth();
+        });
+        fx(() -> {
+            Screenshot.save(
+                    node("#feature-timeline"),
+                    Path.of(System.getProperty("voxelbrew.ui.artifacts"), "timeline-group-unrolled.png"));
+            return null;
+        });
+
+        click("timeline-previous");
+        ready();
+        assertThat(document().cursor()).isEqualTo(3);
+        rightClickTimeline(header);
+        click("timeline-group-toggle");
+        ready();
+        assertThat(document().cursor()).isEqualTo(4);
+        assertThat(volume()).isCloseTo(originalVolume, within(.001));
+        assertThat(fx(() -> workbench.lookup("#history-1"))).isNull();
+        assertThat(fx(() -> node("#" + header).getBoundsInParent().getWidth())).isLessThan(unrolledWidth);
+        var rolledGroup = document().timelineGroups().getFirst();
+        rightClickTimeline(header);
+        click("timeline-group-edit-range");
+        assertThat(fx(() -> workbench.lookup("#history-1"))).isNotNull();
+        dragTimelineHandle("timeline-range-first", centerOf("history-1").getX() + 10);
+        click("timeline-range-cancel");
+        assertThat(document().timelineGroups()).containsExactly(rolledGroup);
+        assertThat(fx(() -> workbench.lookup("#history-1"))).isNull();
+        fx(() -> {
+            Screenshot.save(
+                    node("#feature-timeline"),
+                    Path.of(System.getProperty("voxelbrew.ui.artifacts"), "timeline-group-rolled.png"));
+            return null;
+        });
+        click("timeline-previous");
+        ready();
+        assertThat(document().cursor()).isEqualTo(1);
+        click("timeline-next");
+        ready();
+        assertThat(document().cursor()).isEqualTo(4);
+
+        var saved = directory.resolve("timeline-grouped.vxb");
+        save(saved);
+        var savedGroup = document().timelineGroups().getFirst();
+        open(saved);
+        assertThat(document().timelineGroups()).containsExactly(savedGroup);
+        assertThat(document().cursor()).isEqualTo(4);
+        assertThat(fx(() -> workbench.controller().dirty())).isFalse();
+        assertThat(fx(() -> workbench.lookup("#history-1"))).isNull();
+
+        var edited = new Feature.Extrude("wall", wall.profile(), 6);
+        fx(() -> {
+            workbench.controller().replaceFeature(edited);
+            return null;
+        });
+        ready();
+        click("undo");
+        ready();
+        assertThat(document().features()).isEqualTo(history);
+        assertThat(document().timelineGroups().getFirst().rolled()).isFalse();
+        assertThat(fx(() -> workbench.lookup("#history-1"))).isNotNull();
+        click("redo");
+        ready();
+        assertThat(document().features().get(1)).isEqualTo(edited);
+        rightClickTimeline(header);
+        click("timeline-group-ungroup");
+        assertThat(document().timelineGroups()).isEmpty();
+        assertThat(document().features()).containsExactly(base, edited, inset, boss);
+    }
+
+    private void dragTimelineHandle(String id, double targetX) throws Exception {
+        var start = centerOf(id);
+        fx(() -> {
+            robot.mouseMove(start);
+            robot.mousePress(MouseButton.PRIMARY);
+            return null;
+        });
+        try {
+            for (int step = 1; step <= 4; step++) {
+                double x = start.getX() + (targetX - start.getX()) * step / 4;
+                fx(() -> {
+                    robot.mouseMove(x, start.getY());
+                    return null;
+                });
+                Thread.sleep(45);
+            }
+        } finally {
+            fx(() -> {
+                robot.mouseRelease(MouseButton.PRIMARY);
+                return null;
+            });
+        }
+    }
+
+    private void rightClickTimeline(String id) throws Exception {
+        var point = centerOf(id);
+        fx(() -> {
+            robot.mouseMove(point);
+            robot.mouseClick(MouseButton.SECONDARY);
+            return null;
+        });
+    }
+
+    @Test
     void editsAnEarlierExtrusionProfileAndRebuildsItsDependents() throws Exception {
         var entities = List.of(
                 Sketches.entity("small", SketchGeometry.Kind.CIRCLE, false, 0, 0, 2),
@@ -5400,6 +5575,449 @@ class WorkbenchUiTest {
     }
 
     @Test
+    void revolvesASketchFromTheSolidMenuAndEditsTheAngleInHistory() throws Exception {
+        var sketch =
+                new Feature.Sketch("profile", "section", Feature.Plane.origin("XY"), new Feature.Rectangle(2, 0, 2, 3));
+        var input = directory.resolve("revolution.vxb");
+        DocumentWriter.save(new CadDocument("revolution", List.of(sketch), 1), input, false);
+        open(input);
+        click("history-0");
+        click("operations-menu");
+        fx(() -> {
+            assertThat(revolveMenuItem().isDisable()).isFalse();
+            var hint = (javafx.scene.text.Text) node("#revolve").lookup(".shortcut-key");
+            assertThat(hint).isNotNull();
+            assertThat(hint.getText()).isEqualTo("R");
+            assertThat(hint.isUnderline()).isTrue();
+            return null;
+        });
+        key(KeyCode.ESCAPE);
+        key(KeyCode.R);
+        ready();
+        assertThat(awaitRevolutionPreview()).hasSize(1);
+        assertThat(document().features()).containsExactly(sketch);
+        fx(() -> {
+            assertThat(((ComboBox<?>) node("#revolve-axis")).getItems())
+                    .noneMatch(item -> item instanceof BodyRevolution.AxisReference ref
+                            && ref.input().index() == 2);
+            ((ComboBox<?>) node("#revolve-extent")).getSelectionModel().select(1);
+            return null;
+        });
+        text("revolve-angle", "90");
+        var partial = awaitRevolutionPreview().getFirst();
+        assertThat(fx(() -> partial.getBoundsInLocal().getWidth())).isCloseTo(4, within(1e-4));
+        assertThat(document().features()).containsExactly(sketch);
+        fx(() -> {
+            Screenshot.save(stage.getScene(), Path.of(System.getProperty("voxelbrew.ui.artifacts"), "revolve.png"));
+            return null;
+        });
+        click("revolve-apply");
+        ready();
+        assertThat(fx(() -> revolutionPreview().getChildren().isEmpty())).isTrue();
+        var created = document().features().getLast();
+        assertThat(BodyRevolution.from(created).angle()).isEqualTo(90);
+        assertThat(volume()).isCloseTo(9 * Math.PI, within(1e-6));
+
+        click("history-1");
+        click("edit-revolution");
+        awaitRevolutionEditor();
+        text("revolve-angle", "180");
+        var editedPreview = awaitRevolutionPreview().getFirst();
+        assertThat(fx(() -> editedPreview.getBoundsInLocal().getWidth())).isCloseTo(8, within(1e-4));
+        assertThat(document().features().getLast()).isEqualTo(created);
+        click("cancel-tool");
+        assertThat(fx(() -> revolutionPreview().getChildren().isEmpty())).isTrue();
+        assertThat(document().features().getLast()).isEqualTo(created);
+        click("edit-revolution");
+        awaitRevolutionEditor();
+        text("revolve-angle", "180");
+        awaitRevolutionPreview();
+        click("revolve-apply");
+        ready();
+        var edited = document().features().getLast();
+        assertThat(edited.id()).isEqualTo(created.id());
+        assertThat(BodyRevolution.from(edited).angle()).isEqualTo(180);
+        assertThat(volume()).isCloseTo(18 * Math.PI, within(1e-6));
+    }
+
+    @Test
+    void revolveRejectsAZeroVolumeAxisPickedFromAnotherSketch() throws Exception {
+        var profile =
+                new Feature.Sketch("profile", "section", Feature.Plane.origin("XY"), new Feature.Rectangle(2, 0, 2, 3));
+        var line = new SketchGeometry.Entity("line", SketchGeometry.Kind.LINE, List.of(1d, 0d, 1d, 6d), true);
+        var axis = new Feature.Sketch(
+                "axis",
+                "axis",
+                Feature.Plane.origin("XZ"),
+                new Feature.Constrained(new SketchGeometry(List.of(line), List.of(), List.of())));
+        var file = directory.resolve("zero-volume-axis.vxb");
+        DocumentWriter.save(new CadDocument("zero-volume", List.of(profile, axis), 2), file, false);
+        fx(() -> workbench.controller().openOriginal(file)).get(20, TimeUnit.SECONDS);
+        ready();
+        fx(() -> {
+            ((Button) workbench.lookup("#history-0")).fire();
+            assertThat(revolveMenuItem().isDisable()).isFalse();
+            revolveMenuItem().fire();
+            return null;
+        });
+        awaitRevolutionPreview();
+        var invalid = new BodyRevolution.SketchLine("axis", "line");
+        fx(() -> {
+            var choices = (ComboBox<?>) workbench.lookup("#revolve-axis");
+            int index = choices.getItems().indexOf(invalid);
+            assertThat(index).isNotNegative();
+            choices.getSelectionModel().select(index);
+            assertThat(workbench.lookup("#revolve-apply").isDisabled()).isTrue();
+            return null;
+        });
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+        while (System.nanoTime() < deadline
+                && fx(() -> workbench.lookup("#revolve-preview-error") == null
+                        || !workbench.lookup("#revolve-preview-error").isVisible())) {
+            Thread.sleep(25);
+        }
+        fx(() -> {
+            var choices = (ComboBox<?>) workbench.lookup("#revolve-axis");
+            assertThat(choices.getValue()).isNull();
+            assertThat(choices.getItems().stream().anyMatch(invalid::equals)).isFalse();
+            assertThat(((Label) workbench.lookup("#revolve-preview-error")).getText())
+                    .contains("zero volume");
+            assertThat(workbench.lookup("#revolve-apply").isDisabled()).isTrue();
+            Screenshot.save(
+                    stage.getScene(), Path.of(System.getProperty("voxelbrew.ui.artifacts"), "revolve-zero-volume.png"));
+            return null;
+        });
+        assertThat(document().features()).containsExactly(profile, axis);
+    }
+
+    @Test
+    void editsRevolutionUsingBodiesAndEdgesFromBeforeLaterModifiers() throws Exception {
+        var plane = Feature.Plane.origin("XY");
+        var block = new Feature.BodyRef("block", "body");
+        var section = new Feature.ProfileRef("section", "profile");
+        var y = new BodyRevolution.AxisReference(new dev.voxelbrew.api.model.ConstructionFeature.Input(
+                dev.voxelbrew.api.model.ConstructionFeature.Selection.ORIGIN_AXIS,
+                "",
+                "",
+                1,
+                new dev.voxelbrew.api.model.construction.ConstructionGeometry.Vector(0, 0, 0)));
+        var revolution = new BodyRevolution(
+                new BodyRevolution.SketchProfile(section),
+                y,
+                false,
+                BodyRevolution.Extent.FULL,
+                0,
+                0,
+                BodyRevolution.Operation.NEW_BODY,
+                List.of());
+        var document = new CadDocument(
+                "historical-revolution",
+                List.of(
+                        new Feature.Sketch("base", "profile", plane, new Feature.Rectangle(-5, -2, 10, 10)),
+                        new Feature.Extrude("block", new Feature.ProfileRef("base", "profile"), 6),
+                        new Feature.Sketch("section", "profile", plane, new Feature.Rectangle(0, 0, 2, 3)),
+                        revolution.feature("revolution"),
+                        new Feature.EdgeFinish("round", block, Feature.EdgeFinish.Kind.FILLET, .25, List.of(1))),
+                5);
+        var file = directory.resolve("historical-revolution.vxb");
+        DocumentWriter.save(document, file, false);
+        open(file);
+        var historical = fx(() -> {
+                    assertThat(workbench.controller().build().bodies())
+                            .extracting(DocumentController.Body::output)
+                            .contains(new Feature.BodyRef("round", "body"))
+                            .doesNotContain(block);
+                    return workbench.controller().buildBefore(document, "revolution");
+                })
+                .get(20, TimeUnit.SECONDS);
+        click("history-3");
+        click("edit-revolution");
+        awaitRevolutionEditor();
+        fx(() -> {
+            var axis = (ComboBox<?>) node("#revolve-axis");
+            var edge = axis.getItems().stream()
+                    .filter(item -> item instanceof BodyRevolution.AxisReference ref
+                            && ref.input().selection() == dev.voxelbrew.api.model.ConstructionFeature.Selection.EDGE
+                            && ref.input().source().equals("block")
+                            && ref.input().index() == 0)
+                    .findFirst()
+                    .orElseThrow();
+            var body = historical.bodies().getFirst();
+            pickFirstRevolutionEdge(body);
+            assertThat(axis.getValue()).isEqualTo(edge);
+            axis.getSelectionModel().select(axis.getItems().indexOf(y));
+            ((ComboBox<?>) node("#revolve-operation"))
+                    .getSelectionModel()
+                    .select(BodyRevolution.Operation.CUT.ordinal());
+            assertThat(((ComboBox<?>) node("#revolve-target")).getValue()).isEqualTo(block);
+            return null;
+        });
+        var cutPreview = awaitRevolutionPreview();
+        assertThat(cutPreview).extracting(Node::getId).containsExactly("revolution-preview-block.body");
+        assertThat(BodyRevolution.from(document().features().get(3)).operation())
+                .isEqualTo(BodyRevolution.Operation.NEW_BODY);
+        click("revolve-apply");
+        ready();
+        var edited = BodyRevolution.from(document().features().get(3));
+        assertThat(edited.operation()).isEqualTo(BodyRevolution.Operation.CUT);
+        assertThat(edited.targets()).containsExactly(block);
+        assertThat(document().cursor()).isEqualTo(5);
+        fx(() -> {
+            workbench.controller().cursor(4);
+            return null;
+        });
+        ready();
+        assertThat(volume()).isCloseTo(600 - 6 * Math.PI, within(1e-6));
+    }
+
+    private void pickFirstRevolutionEdge(DocumentController.Body body) {
+        var view = findBodyView(workbench.viewport(), "body-" + body.id());
+        assertThat(view).isNotNull();
+        var mesh = body.mesh();
+        int triangle = java.util.stream.IntStream.range(0, mesh.triangleCount())
+                .filter(index -> body.edgesOnFace(mesh.faceIndex(index)).contains(1))
+                .findFirst()
+                .orElseThrow();
+        double[] samples = body.edgeSamples();
+        assertThat(samples[16]).isEqualTo(1);
+        var sample = workbench.viewport().modelToScreen(new Point3D(samples[17], samples[18], samples[19]));
+        var pick = new PickResult(view, Point3D.ZERO, 0, triangle, null);
+        view.fireEvent(new MouseEvent(
+                MouseEvent.MOUSE_CLICKED,
+                0,
+                0,
+                sample.getX(),
+                sample.getY(),
+                MouseButton.PRIMARY,
+                1,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                true,
+                pick));
+    }
+
+    private void awaitRevolutionEditor() throws Exception {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+        while (System.nanoTime() < deadline) {
+            if (fx(() -> workbench.lookup("#revolve-axis") != null)) return;
+            Thread.sleep(25);
+        }
+        fail("The revolution editor did not finish loading its historical inputs");
+    }
+
+    private Group revolutionPreview() {
+        return (Group)
+                ((SubScene) workbench.lookup("#viewport-scene")).getRoot().lookup("#revolution-preview");
+    }
+
+    private List<Node> awaitRevolutionPreview() throws Exception {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+        while (System.nanoTime() < deadline) {
+            var results = fx(() -> List.copyOf(revolutionPreview().getChildren()));
+            if (!results.isEmpty()) return results;
+            Thread.sleep(25);
+        }
+        throw new AssertionError("Missing revolution preview");
+    }
+
+    @Test
+    void polishRibPicksAnOpenCurveAndCommitsThePreview() throws Exception {
+        var plane = Feature.Plane.origin("XY");
+        var base = new Feature.Sketch("base", "base-profile", plane, new Feature.Rectangle(0, 0, 40, 10));
+        var solid = new Feature.Extrude("solid", new Feature.ProfileRef("base", "base-profile"), 10);
+        var first = Sketches.entity("a", SketchGeometry.Kind.LINE, false, 8, 11, 32, 11);
+        var second = Sketches.entity("b", SketchGeometry.Kind.LINE, false, 8, 13, 32, 13);
+        var geometry = new SketchGeometry(List.of(first, second), List.of(), List.of());
+        var profile = new Feature.Sketch(
+                "section", "section-profile", new Feature.Plane("section-plane", 5), new Feature.Constrained(geometry));
+        var input = directory.resolve("open rib profile.vxb");
+        DocumentWriter.save(new CadDocument("rib-preview", List.of(base, solid, profile), 3), input, false);
+        fx(() -> workbench.controller().openOriginal(input)).get(20, TimeUnit.SECONDS);
+        ready();
+
+        fx(() -> {
+            var item = ((MenuButton) node("#operations-menu"))
+                    .getItems().stream()
+                            .filter(command -> "rib".equals(command.getId()))
+                            .findFirst()
+                            .orElseThrow();
+            assertThat(item.getText()).isEqualTo("Żebro");
+            var caption = (Label) ((CustomMenuItem) item).getContent();
+            var fragments = ((Pane) caption.getGraphic()).getChildren().getLast();
+            var letter =
+                    (javafx.scene.text.Text) ((Pane) fragments).getChildren().get(1);
+            assertThat(((javafx.scene.text.Text)
+                                    ((Pane) fragments).getChildren().getFirst())
+                            .getText())
+                    .isEqualTo("Żebro (");
+            assertThat(letter.getText()).isEqualTo("I");
+            assertThat(letter.isUnderline()).isTrue();
+            assertThat(item.getAccelerator()).isEqualTo(KeyboardShortcuts.primary("rib"));
+            workbench.fireEvent(new KeyEvent(KeyEvent.KEY_PRESSED, "", "", KeyCode.I, false, false, false, false));
+            assertThat(node("#rib-profile")).isNotNull();
+            workbench.viewport().standardView("Top");
+            return null;
+        });
+        ready();
+        fx(() -> {
+            var viewport = node("#viewport-scene");
+            var screen = workbench.viewport().modelToScreen(new Point3D(10, 13, 5));
+            var local = viewport.screenToLocal(screen);
+            viewport.fireEvent(new MouseEvent(
+                    MouseEvent.MOUSE_CLICKED,
+                    local.getX(),
+                    local.getY(),
+                    screen.getX(),
+                    screen.getY(),
+                    MouseButton.PRIMARY,
+                    1,
+                    false,
+                    false,
+                    false,
+                    false,
+                    false,
+                    false,
+                    false,
+                    true,
+                    false,
+                    true,
+                    new PickResult(viewport, local.getX(), local.getY())));
+            return null;
+        });
+        ready();
+        fx(() -> {
+            assertThat(((ComboBox<?>) node("#rib-profile")).getSelectionModel().getSelectedIndex())
+                    .isEqualTo(1);
+            ((FormulaField) node("#rib-thickness")).setText("1 mm + 2 mm");
+            return null;
+        });
+        ready();
+        fx(() -> {
+            ((CheckBox) node("#rib-reverse")).setSelected(true);
+            return null;
+        });
+        ready();
+        assertThat(volume()).isCloseTo(4000, within(1e-6));
+        fx(() -> {
+            var message = (Label) node("#tool-error");
+            assertThat(message.getText()).contains("Część profilu omija bryłę");
+            assertThat(message.getHeight()).isGreaterThan(30);
+            assertThat(node("#rib-apply").isDisabled()).isTrue();
+            Screenshot.save(
+                    stage.getScene(), Path.of(System.getProperty("voxelbrew.ui.artifacts"), "rib-preview-error.png"));
+            ((CheckBox) node("#rib-reverse")).setSelected(false);
+            ((ComboBox<?>) node("#rib-extent")).getSelectionModel().select(1);
+            var depth = (FormulaField) node("#rib-depth");
+            depth.setText("2 mm + 2 mm");
+            depth.requestFocus();
+            return null;
+        });
+        ready();
+        fx(() -> {
+            ((ScrollPane) node("#modeling-properties-scroll")).setVvalue(1);
+            stage.getScene().getRoot().layout();
+            Screenshot.save(stage.getScene(), Path.of(System.getProperty("voxelbrew.ui.artifacts"), "rib-preview.png"));
+            var apply = (Button) node("#rib-apply");
+            assertThat(apply.isDisabled()).isFalse();
+            apply.fire();
+            return null;
+        });
+        ready();
+        var saved = document();
+        var feature = saved.features().getLast();
+        var rib = Rib.from(feature);
+        assertThat(rib.thickness()).isEqualTo(3);
+        assertThat(saved.parameters().binding(new ParameterSet.Target(feature.id(), "thickness")))
+                .isEqualTo("1 mm + 2 mm");
+        assertThat(saved.parameters().binding(new ParameterSet.Target(feature.id(), "depth")))
+                .isEqualTo("2 mm + 2 mm");
+        assertThat(volume()).isCloseTo(4216, within(1e-6));
+        fx(() -> {
+            ((Button) node("#edit-rib")).fire();
+            assertThat(((FormulaField) node("#rib-thickness")).getText()).isEqualTo("1 mm + 2 mm");
+            assertThat(((FormulaField) node("#rib-depth")).getText()).isEqualTo("2 mm + 2 mm");
+            return null;
+        });
+    }
+
+    @Test
+    void savedRibCanBeRetargetedToAnotherEarlierBody() throws Exception {
+        retargetSavedRib(false);
+    }
+
+    @Test
+    void savedRibWithMissingTargetCanBeRepaired() throws Exception {
+        retargetSavedRib(true);
+    }
+
+    private void retargetSavedRib(boolean missingTarget) throws Exception {
+        var plane = Feature.Plane.origin("XY");
+        var first = new Feature.Sketch("first", "rectangle", plane, new Feature.Rectangle(0, 0, 40, 10));
+        var firstBody = new Feature.Extrude("first-body", new Feature.ProfileRef("first", "rectangle"), 10);
+        var second = new Feature.Sketch("second", "rectangle", plane, new Feature.Rectangle(0, 16, 40, 10));
+        var secondBody = new Feature.Extrude("second-body", new Feature.ProfileRef("second", "rectangle"), 10);
+        var line = Sketches.entity("line", SketchGeometry.Kind.LINE, false, 8, 13, 32, 13);
+        var geometry = new SketchGeometry(List.of(line), List.of(), List.of());
+        var section = new Feature.Sketch(
+                "section", "profile", new Feature.Plane("section-plane", 5), new Feature.Constrained(geometry));
+        var open = dev.voxelbrew.engine.sketch.SketchProfiles.openProfiles(geometry)
+                .getFirst();
+        var firstTarget = new Feature.BodyRef(firstBody.id(), "body");
+        var secondTarget = new Feature.BodyRef(secondBody.id(), "body");
+        var savedTarget = missingTarget ? new Feature.BodyRef("missing-body", "body") : firstTarget;
+        var rib = new Rib(
+                new Feature.ProfileRef(section.id(), open.id()),
+                savedTarget,
+                2,
+                Rib.ThicknessDirection.SYMMETRIC,
+                false,
+                null);
+        var features = List.of(first, firstBody, second, secondBody, section, rib.feature("rib-feature"));
+        var input = directory.resolve("saved rib.vxb");
+        DocumentWriter.save(new CadDocument("saved-rib", features, features.size()), input, false);
+        fx(() -> workbench.controller().openOriginal(input)).get(20, TimeUnit.SECONDS);
+        ready();
+
+        fx(() -> {
+            ((Button) node("#history-5")).fire();
+            ((Button) node("#edit-rib")).fire();
+            var targets = (ComboBox<?>) node("#rib-target");
+            assertThat(targets.getItems().stream()
+                            .map(Feature.BodyRef.class::cast)
+                            .toList())
+                    .containsExactlyElementsOf(
+                            missingTarget
+                                    ? List.of(firstTarget, secondTarget, savedTarget)
+                                    : List.of(firstTarget, secondTarget));
+            assertThat(targets.getValue()).isEqualTo(savedTarget);
+            targets.getSelectionModel().select(1);
+            ((CheckBox) node("#rib-reverse")).setSelected(true);
+            return null;
+        });
+        ready();
+        fx(() -> {
+            var apply = (Button) node("#rib-apply");
+            assertThat(apply.isDisabled()).isFalse();
+            apply.fire();
+            return null;
+        });
+        ready();
+        var saved = directory.resolve("retargeted rib.vxb");
+        DocumentWriter.save(document(), saved, false);
+        fx(() -> workbench.controller().openOriginal(saved)).get(20, TimeUnit.SECONDS);
+        ready();
+        assertThat(Rib.from(document().features().getLast()).target()).isEqualTo(secondTarget);
+        assertThat(volume()).isCloseTo(8144, within(1e-6));
+    }
+
+    @Test
     void extrusionOffersPlanarBodyFacesAndPicksTheClickedFace() throws Exception {
         var plane = Feature.Plane.origin("XY");
         var base = new Feature.Sketch("base", "base-profile", plane, new Feature.Rectangle(0, 0, 25, 20));
@@ -5460,6 +6078,92 @@ class WorkbenchUiTest {
                         .bounds()
                         .minZ()))
                 .isCloseTo(12, within(1e-6));
+    }
+
+    @Test
+    void embossPicksTheBodyFaceAndSignedDepthSelectsTheEffect() throws Exception {
+        var plane = Feature.Plane.origin("XY");
+        var base = new Feature.Sketch("base", "base-profile", plane, new Feature.Rectangle(0, 0, 25, 20));
+        var solid = new Feature.Extrude("solid", new Feature.ProfileRef("base", "base-profile"), 12);
+        var profile = new Feature.Sketch("profile", "circle", plane, new Feature.Circle(10, 10, 4));
+        var input = directory.resolve("emboss.vxb");
+        DocumentWriter.save(new CadDocument("emboss-face", List.of(base, solid, profile), 3), input, false);
+        fx(() -> workbench.controller().openOriginal(input)).get(20, TimeUnit.SECONDS);
+        ready();
+        fx(() -> {
+            ((Button) node("#history-2")).fire();
+            var operations = (MenuButton) node("#operations-menu");
+            var item = (CustomMenuItem) operations.getItems().stream()
+                    .filter(candidate -> "emboss".equals(candidate.getId()))
+                    .findFirst()
+                    .orElseThrow();
+            var caption = (Label) item.getContent();
+            var graphic = (javafx.scene.layout.HBox) caption.getGraphic();
+            var fragments = (javafx.scene.layout.HBox) graphic.getChildren().getLast();
+            var underlined = (javafx.scene.text.Text) fragments.lookup(".shortcut-key");
+            assertThat(underlined.getText()).isEqualTo("b");
+            assertThat(underlined.isUnderline()).isTrue();
+            caption.setText("Wypukłość");
+            assertThat(fragments.getChildren())
+                    .extracting(fragment -> ((javafx.scene.text.Text) fragment).getText())
+                    .containsExactly("Wypukłość (", "B", ")");
+            assertThat(fragments.lookup(".shortcut-key")).isNull();
+            caption.setText(item.getText());
+            operations.requestFocus();
+            javafx.event.Event.fireEvent(
+                    operations, new KeyEvent(KeyEvent.KEY_PRESSED, "", "", KeyCode.B, false, false, false, false));
+            assertThat(node("#commit-emboss").isDisabled()).isTrue();
+            var body = workbench.controller().build().bodies().getFirst();
+            var top = body.planarFaces().stream()
+                    .filter(face -> face.nz() > .99)
+                    .findFirst()
+                    .orElseThrow();
+            int triangle = java.util.stream.IntStream.range(0, body.mesh().triangleCount())
+                    .filter(index -> body.mesh().faceIndex(index) == top.faceIndex())
+                    .findFirst()
+                    .orElseThrow();
+            var view = findBodyView(workbench.viewport(), "body-" + body.id());
+            assertThat(view).isNotNull();
+            view.fireEvent(new MouseEvent(
+                    view,
+                    view,
+                    MouseEvent.MOUSE_CLICKED,
+                    0,
+                    0,
+                    0,
+                    0,
+                    MouseButton.PRIMARY,
+                    1,
+                    false,
+                    false,
+                    false,
+                    false,
+                    false,
+                    false,
+                    false,
+                    false,
+                    false,
+                    true,
+                    new PickResult(view, Point3D.ZERO, 0, triangle, null)));
+            return null;
+        });
+        ready();
+        fx(() -> {
+            assertThat(node("#commit-emboss").isDisabled()).isFalse();
+            ((TextField) node("#emboss-depth")).setText("-2");
+            assertThat(((ComboBox<?>) node("#emboss-effect"))
+                            .getSelectionModel()
+                            .getSelectedIndex())
+                    .isEqualTo(1);
+            ((Button) node("#commit-emboss")).fire();
+            return null;
+        });
+        ready();
+        var definition =
+                dev.voxelbrew.engine.model.BodyEmboss.from(document().features().getLast());
+        assertThat(definition.depth()).isEqualTo(-2);
+        assertThat(fx(() -> workbench.controller().build().bodies().getFirst().volume()))
+                .isCloseTo(6000 - 8 * Math.PI, within(1e-5));
     }
 
     @Test
@@ -7722,6 +8426,8 @@ class WorkbenchUiTest {
     void mcpCredentialsStartMaskedAndCanBeRevealed() throws Exception {
         click("menu-settings");
         click("mcp-server");
+        assertThat(fx(() -> node("#mcp-client-setup").isDisabled())).isTrue();
+        assertThat(fx(() -> node("#mcp-client-copy").isDisabled())).isTrue();
         assertThat(fx(() -> node("#mcp-token"))).isInstanceOf(PasswordField.class);
         assertThat(fx(() -> stage.getScene().lookup("#mcp-token-visible"))).isNull();
         assertThat(fx(() -> ((Button) node("#mcp-token-toggle")).getGraphic()))
@@ -7731,11 +8437,15 @@ class WorkbenchUiTest {
                 .isFalse();
         click("mcp-token-toggle");
         assertThat(fx(() -> stage.getScene().lookup("#mcp-token-visible"))).isNull();
+        click("mcp-start");
+        assertThat(fx(() -> node("#mcp-client-setup").isDisabled())).isFalse();
+        assertThat(fx(() -> node("#mcp-client-copy").isDisabled())).isFalse();
         fx(() -> {
             Screenshot.save(
                     stage.getScene(), Path.of(System.getProperty("voxelbrew.ui.artifacts"), "mcp-settings.png"));
             return null;
         });
+        click("mcp-stop");
         key(KeyCode.ESCAPE);
     }
 
@@ -8089,7 +8799,7 @@ class WorkbenchUiTest {
         ready();
         // One translated dialog wiring check; message/resource matrices live in UiTextTest.
         click("about");
-        waitForAbout("Dostępna nowa wersja: 1.1.0");
+        waitForAbout("Dostępna nowa wersja: 1.6.1");
         assertThat(fx(() -> ((Label) node("#about-version")).getText())).isEqualTo("Wersja " + Version.version());
         assertThat(fx(() -> ((Hyperlink) node("#about-updates")).getText())).isEqualTo("Otwórz aktualizator…");
         assertThat(fx(() -> ((Hyperlink) node("#about-license"))
@@ -8308,6 +9018,15 @@ class WorkbenchUiTest {
             return null;
         });
         ready();
+    }
+
+    @Test
+    void openProjectStartsInDefaultSaveFolder() throws Exception {
+        ready();
+        click("open");
+        assertThat(fx(() -> ((FormulaField) node("#file-path")).getText()))
+                .isEqualTo(FileDialog.projectsFolder().resolve("Untitled.vxb").toString());
+        key(KeyCode.ESCAPE);
     }
 
     @Test
@@ -9097,9 +9816,9 @@ class WorkbenchUiTest {
                 .as("Startup must not contact the release service")
                 .isEqualTo(0);
         for (int palette : List.of(1, 2)) {
-            choice("appearance", palette);
-            click("about");
-            waitForAbout("New version available: 1.1.0");
+            applyUpdateTestPalette(palette);
+            openUpdateMenuEntry("about");
+            waitForAbout("New version available: 1.6.1");
             assertThat(fx(() -> ((Label) node("#about-version")).getText()))
                     .isEqualTo("Version " + dev.voxelbrew.util.Version.version());
             fx(() -> {
@@ -9127,16 +9846,19 @@ class WorkbenchUiTest {
                     .isTrue();
             click("about-legal-close");
             click("about-updates");
-            assertThat(fx(() -> node("#update-check"))).isNotNull();
+            waitForUpdate("Update available: 1.6.1");
+            assertThat(fx(() -> node("#update-download").isDisabled())).isFalse();
+            assertThat(updates.requests.get()).isEqualTo(palette);
+            assertThat(updates.assetRequests.get()).isZero();
             click("update-cancel");
             ready();
         }
     }
 
     @Test
-    void aboutCheckFailureRetryAndCancellation() throws Exception {
+    void aboutUpdateCheckFailureRetryAndCancellation() throws Exception {
         updates.slow = true;
-        click("about");
+        openUpdateMenuEntry("about");
         waitForAbout("Checking for updates");
         // Synchronize with the server: initial HTTP-client startup can exceed five seconds on CI.
         assertThat(updates.requestReceived.await(30, TimeUnit.SECONDS))
@@ -9144,24 +9866,84 @@ class WorkbenchUiTest {
                 .isTrue();
         assertThat(fx(() -> node("#about-check").isDisabled())).isTrue();
         click("about-close");
+        assertThat(updates.lookupCancelled.await(10, TimeUnit.SECONDS)).isTrue();
         ready();
         updates.failureStatus = 503;
         updates.slow = false;
-        click("about");
+        openUpdateMenuEntry("about");
         waitForAbout("Could not check for updates");
         assertThat(fx(() -> node("#about-check").isDisabled())).isFalse();
         updates.failureStatus = 0;
         updates.current = true;
         click("about-check");
-        waitForAbout("You are up to date. Latest published version: 1.0.0");
+        waitForAbout("No eligible updates found.");
         updates.current = false;
         updates.development = true;
         click("about-check");
         waitForAbout("Development runs are not replaced");
-        assertThat(fx(() -> ((Label) node("#about-status")).getText().startsWith("New version available: 1.1.0")))
+        assertThat(fx(() -> ((Label) node("#about-status")).getText().startsWith("New version available: 1.6.1")))
                 .isTrue();
         click("about-close");
         ready();
+        updates.development = false;
+        updates.majorOnly = true;
+        openUpdateMenuEntry("about");
+        waitForAbout("No eligible updates found.");
+        click("about-updates");
+        click("update-check");
+        waitForUpdate("Update available: 2.0.3");
+        click("update-cancel");
+    }
+
+    @Test
+    void updaterContinuesPendingAboutCheckUntilItCompletes() throws Exception {
+        updates.slow = true;
+        openUpdateMenuEntry("about");
+        assertThat(updates.requestReceived.await(30, TimeUnit.SECONDS)).isTrue();
+        click("about-updates");
+        assertThat(fx(() -> ((Label) node("#update-status")).getText())).contains("Checking GitHub releases");
+        assertThat(fx(() -> node("#update-check").isDisabled())).isTrue();
+        assertThat(fx(() -> stage.getScene().lookup("#update-download").isVisible()))
+                .isFalse();
+        updates.slow = false;
+        waitForUpdate("Update available: 1.6.1");
+        assertThat(updates.requests.get()).isOne();
+        assertThat(updates.assetRequests.get()).isZero();
+        click("update-download");
+        waitForUpdate("Verified and ready");
+        assertThat(updates.requests.get()).isOne();
+        assertThat(updates.assetRequests.get()).isEqualTo(2);
+        click("update-cancel");
+    }
+
+    @Test
+    void closingUpdaterCancelsPendingAboutCheck() throws Exception {
+        updates.slow = true;
+        openUpdateMenuEntry("about");
+        assertThat(updates.requestReceived.await(30, TimeUnit.SECONDS)).isTrue();
+        click("about-updates");
+        waitForUpdate("Checking GitHub releases");
+        click("update-cancel");
+        assertThat(updates.lookupCancelled.await(10, TimeUnit.SECONDS)).isTrue();
+        assertThat(updates.requests.get()).isOne();
+        assertThat(updates.assetRequests.get()).isZero();
+    }
+
+    @Test
+    void updaterShowsFailedAboutCheckAndAllowsRetry() throws Exception {
+        updates.failureStatus = 503;
+        openUpdateMenuEntry("about");
+        waitForAbout("Could not check for updates");
+        click("about-updates");
+        assertThat(fx(() -> ((Label) node("#update-status")).getText())).contains("Update failed", "HTTP 503");
+        assertThat(updates.requests.get()).isOne();
+        assertThat(updates.assetRequests.get()).isZero();
+        updates.failureStatus = 0;
+        click("update-check");
+        waitForUpdate("Update available: 1.6.1");
+        assertThat(updates.requests.get()).isEqualTo(2);
+        assertThat(updates.assetRequests.get()).isZero();
+        click("update-cancel");
     }
 
     private void waitForAbout(String message) throws Exception {
@@ -9179,8 +9961,9 @@ class WorkbenchUiTest {
         var translations = startupTranslations(configuration, CONFIG_FILE_NAME);
         var version = ReleaseVersion.release("1.1.0");
         for (int palette : List.of(1, 2)) {
-            choice("appearance", palette);
-            var prompt = new FutureTask<>(() -> UpdateDialog.showAvailable(stage, translations, version));
+            applyUpdateTestPalette(palette);
+            var prompt = new FutureTask<>(
+                    () -> UpdateDialog.showAvailable(stage, translations, ReleaseVersion.release("1.0.0"), version));
             Platform.runLater(prompt);
             fx(() -> {
                 var overlay = stage.getScene().lookup(".dialog-overlay");
@@ -9204,12 +9987,45 @@ class WorkbenchUiTest {
     }
 
     @Test
+    void polishStartupPromptOpensUpdaterWithDetectedRelease() throws Exception {
+        var translations = startupTranslations(configuration, CONFIG_FILE_NAME);
+        fx(() -> {
+            var application =
+                    new dev.voxelbrew.util.di.ApplicationModule(configuration, updates::service, translations);
+            WorkbenchApplication.checkForUpdates(stage, workbench, application);
+            return null;
+        });
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
+        while (fx(() -> stage.getScene().lookup("#update-prompt-download")) == null && System.nanoTime() < deadline) {
+            Thread.sleep(30);
+        }
+        assertThat(updates.requests.get()).isOne();
+        assertThat(updates.assetRequests.get()).isZero();
+        click("update-prompt-download");
+        assertThat(fx(() -> ((Label) node("#update-status")).getText())).isEqualTo("Dostępna aktualizacja: 1.6.1");
+        assertThat(fx(() -> ((Button) node("#update-download")).getText())).isEqualTo("Pobierz");
+        assertThat(updates.requests.get()).isOne();
+        assertThat(updates.assetRequests.get()).isZero();
+        fx(() -> {
+            Screenshot.save(
+                    stage.getScene(),
+                    Path.of(System.getProperty("voxelbrew.ui.artifacts"), "update-startup-result-pl.png"));
+            return null;
+        });
+        click("update-download");
+        waitForUpdate(translations.translate("update.ready"));
+        assertThat(updates.requests.get()).isOne();
+        assertThat(updates.assetRequests.get()).isEqualTo(2);
+        click("update-cancel");
+    }
+
+    @Test
     void polishUpdateCheckShowsLocalizedCurrentRelease() throws Exception {
         updates.current = true;
         updates.development = true;
-        click("updates");
+        openUpdateMenuEntry("updates");
         click("update-check");
-        waitForUpdate("Masz aktualną wersję. Najnowsze opublikowane wydanie: 1.0.0");
+        waitForUpdate("Nie znaleziono aktualizacji pasujących do ustawień.");
         waitForUpdate("Instalacja aktualizacji wymaga opublikowanego pakietu aplikacji.");
         fx(() -> {
             Screenshot.save(
@@ -9221,22 +10037,105 @@ class WorkbenchUiTest {
     }
 
     @Test
-    void updatesCheckCancelAndProtectUnsavedDocument() throws Exception {
+    void polishUpdateChoicesShowLabelsInBothPalettesAndSaveTheNotificationLevel() throws Exception {
         for (int palette : List.of(1, 2)) {
-            choice("appearance", palette);
+            applyUpdateTestPalette(palette);
+            openUpdateMenuEntry("updates");
+            click("update-check");
+            waitForUpdate("Dostępna aktualizacja:");
+            assertUpdateLabels(
+                    List.of("Tylko poprawki", "Nowe wersje poboczne i poprawki", "Wszystkie aktualizacje"),
+                    List.of("Wydanie z poprawkami 1.4.8", "Wydanie poboczne 1.6.1", "Wydanie główne 2.0.3"));
+            fx(() -> {
+                Screenshot.save(
+                        stage.getScene(),
+                        Path.of(System.getProperty("voxelbrew.ui.artifacts"), "update-choices-pl-" + palette + ".png"));
+                return null;
+            });
+            choice("update-level", palette == 1 ? 0 : 2);
+            click("update-cancel");
+            openUpdateMenuEntry("about");
+            waitForAbout("Dostępna nowa wersja: " + (palette == 1 ? "1.4.8" : "2.0.3"));
+            click("about-close");
+        }
+    }
+
+    @Test
+    void startupUpdateUsesTheSavedLevelAndCarriesTheSuggestionWithoutAnotherLookup() throws Exception {
+        openUpdateMenuEntry("updates");
+        choice("update-level", 0);
+        click("update-cancel");
+        var restarted = new UserConfigServiceImpl(directory, CONFIG_FILE_NAME);
+        var application = new dev.voxelbrew.util.di.ApplicationModule(
+                restarted, updates::service, startupTranslations(restarted, CONFIG_FILE_NAME));
+        for (var level : UpdateLevel.values()) {
+            if (level != UpdateLevel.PATCH) level.save(restarted);
+            String expected = switch (level) {
+                case PATCH -> "1.4.8";
+                case MINOR -> "1.6.1";
+                case MAJOR -> "2.0.3";
+            };
+            int before = updates.requests.get();
+            fx(() -> {
+                WorkbenchApplication.checkForUpdates(stage, workbench, application);
+                return null;
+            });
+            click("update-prompt-download");
+            waitForUpdate("Update available: " + expected);
+            assertThat(updates.requests.get()).isEqualTo(before + 1);
+            assertThat(fx(() -> ((ComboBox<?>) node("#update-level")).getValue()))
+                    .isEqualTo(level);
+            click("update-cancel");
+        }
+        assertThat(updates.downloaded).isEmpty();
+    }
+
+    private void assertUpdateLabels(List<String> levels, List<String> versions) throws Exception {
+        assertThat(fx(() -> updateLabels((ComboBox<?>) node("#update-level")))).containsExactlyElementsOf(levels);
+        assertThat(fx(() -> updateLabels((ComboBox<?>) node("#update-version"))))
+                .containsExactlyElementsOf(versions);
+    }
+
+    private void applyUpdateTestPalette(int palette) throws Exception {
+        fx(() -> {
+            command(workbench, palette == 1 ? "appearance-light" : "appearance-dark")
+                    .fire();
+            return null;
+        });
+    }
+
+    private void openUpdateMenuEntry(String id) {
+        Platform.runLater(() -> command(workbench, id).fire());
+    }
+
+    private <T> List<String> updateLabels(ComboBox<T> combo) {
+        return combo.getItems().stream().map(combo.getConverter()::toString).toList();
+    }
+
+    @Test
+    void manualUpdateCheckCancelsAndProtectsUnsavedDocument() throws Exception {
+        for (int palette : List.of(1, 2)) {
+            applyUpdateTestPalette(palette);
             updates.slow = true;
-            click("updates");
+            openUpdateMenuEntry("updates");
             click("update-check");
             int request = updates.requests.get();
             click("update-cancel");
             updates.slow = false;
-            click("updates");
-            assertThat(fx(() -> stage.getScene().lookup("#update-version"))).isNull();
+            openUpdateMenuEntry("updates");
+            assertThat(fx(() -> stage.getScene()
+                            .lookup("#update-version")
+                            .getParent()
+                            .isVisible()))
+                    .isFalse();
             assertThat(fx(() -> stage.getScene().lookup("#update-download").isVisible()))
                     .isFalse();
             click("update-force");
             click("update-check");
             waitForUpdate("Update available");
+            assertUpdateLabels(
+                    List.of("Patches only", "Minor and patch updates", "All updates"),
+                    List.of("Patch release 1.4.8", "Minor release 1.6.1", "Major release 2.0.3"));
             assertThat(fx(() -> node("#update-download").getParent()))
                     .isSameAs(fx(() -> node("#update-cancel").getParent()));
             assertThat(updates.requests.get() > request).isTrue();
@@ -9261,11 +10160,15 @@ class WorkbenchUiTest {
         });
         ready();
         var before = document();
-        click("updates");
+        openUpdateMenuEntry("updates");
         click("update-check");
         waitForUpdate("Update available");
+        choice("update-version", 0);
+        waitForUpdate("Update available: 1.4.8");
         click("update-download");
         waitForUpdate("Verified and ready");
+        assertThat(updates.downloaded).containsExactly(ReleaseVersion.release("1.4.8"));
+        assertThat(UpdateLevel.load(configuration)).isEqualTo(UpdateLevel.MINOR);
         fx(() -> {
             var restart = (Button) node("#update-install");
             assertThat(restart.getText()).isEqualTo("Install and restart");
@@ -10910,6 +11813,281 @@ class WorkbenchUiTest {
     }
 
     @Test
+    void sweepPreviewsCommitsAndEditsItsDistance() throws Exception {
+        var circle = Sketches.entity("curve", SketchGeometry.Kind.CIRCLE, false, 0, 0, 2);
+        var section = new Feature.Sketch(
+                "section",
+                "profile",
+                Feature.Plane.origin("XY"),
+                new Feature.Constrained(new SketchGeometry(List.of(circle), List.of(), List.of("curve"))));
+        var line = Sketches.entity("spine", SketchGeometry.Kind.LINE, false, 0, 0, 0, 24);
+        var path = new Feature.Sketch(
+                "path",
+                "path-profile",
+                new Feature.Plane("path-plane", 0, Transform.rotation(90, 0, 0), null),
+                new Feature.Constrained(new SketchGeometry(List.of(line), List.of(), List.of())));
+        Path input = directory.resolve("sweep.vxb");
+        DocumentWriter.save(new CadDocument("sweep-test", List.of(section, path), 2), input, false);
+        fx(() -> workbench.controller().openOriginal(input)).get(20, TimeUnit.SECONDS);
+        ready();
+        fx(() -> {
+            ((MenuButton) node("#operations-menu")).show();
+            return null;
+        });
+        fx(() -> {
+            var hint = (javafx.scene.text.Text) node("#sweep").lookup(".shortcut-key");
+            assertThat(hint).isNotNull();
+            assertThat(hint.getText()).isEqualTo("p");
+            assertThat(hint.isUnderline()).isTrue();
+            ((MenuButton) node("#operations-menu")).hide();
+            workbench.viewport().requestFocus();
+            workbench
+                    .viewport()
+                    .fireEvent(new KeyEvent(KeyEvent.KEY_PRESSED, "", "", KeyCode.P, false, false, false, false));
+            stage.getScene().getRoot().applyCss();
+            stage.getScene().getRoot().layout();
+            return null;
+        });
+        fx(() -> {
+            ((ComboBox<?>) sweepField("#sweep-section")).getSelectionModel().selectFirst();
+            var pathField = (ComboBox<?>) sweepField("#sweep-path");
+            pathField
+                    .getSelectionModel()
+                    .select(pathField.getItems().indexOf(new BodySweep.SketchCurve("path", "spine")));
+            sweepDistance().setText("50");
+            return null;
+        });
+        ready();
+        assertThat(document().features()).hasSize(2);
+        assertThat(fx(() -> workbench.viewport().handleScreenPosition())).isNotNull();
+        fx(() -> {
+            sweepDistance().setText("50.0");
+            assertThat(node("#sweep-apply").isDisabled()).isFalse();
+            assertSweepFormulaBounds();
+            sweepDistance().setText("= 25 * 2");
+            return null;
+        });
+        ready();
+        fx(() -> {
+            Screenshot.save(stage.getScene(), Path.of(System.getProperty("voxelbrew.ui.artifacts"), "sweep.png"));
+            return null;
+        });
+        applySweep();
+        ready();
+        assertThat(BodySweep.from(document().features().getLast()).settings().distance())
+                .isEqualTo(.5);
+        var selectedProfile = (BodySweep.Profile)
+                BodySweep.from(document().features().getLast()).section();
+        assertThat(selectedProfile.ref().profileId()).startsWith("profile/region/");
+        var distanceTarget =
+                new ParameterSet.Target(document().features().getLast().id(), "distance");
+        assertThat(document().parameters().binding(distanceTarget)).isEqualTo("= 25 * 2");
+        assertThat(volume()).isCloseTo(48 * Math.PI, within(.001));
+        Path saved = directory.resolve("saved sweep.vxb");
+        DocumentWriter.save(document(), saved, false);
+        fx(() -> workbench.controller().openOriginal(saved)).get(20, TimeUnit.SECONDS);
+        ready();
+        fx(() -> {
+            ((Button) node("#history-2")).fire();
+            ((Button) node("#edit-sweep")).fire();
+            return null;
+        });
+        var deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        while (fx(() -> stage.getScene().lookup("#sweep-tabs")) == null && System.nanoTime() < deadline) {
+            Thread.sleep(40);
+        }
+        fx(() -> {
+            assertThat(sweepDistance().getText()).isEqualTo("= 25 * 2");
+            sweepDistance().setText("25%");
+            return null;
+        });
+        ready();
+        applySweep();
+        ready();
+        assertThat(document().features()).hasSize(3);
+        assertThat(document().parameters().binding(distanceTarget)).isEmpty();
+        assertThat(volume()).isCloseTo(24 * Math.PI, within(.001));
+    }
+
+    private FormulaField sweepDistance() {
+        return (FormulaField) sweepField("#sweep-distance");
+    }
+
+    private void assertSweepFormulaBounds() {
+        var distance = sweepDistance();
+        var rail = (FormulaField) sweepField("#sweep-railDistance");
+        var taper = (FormulaField) sweepField("#sweep-taper");
+        var twist = (FormulaField) sweepField("#sweep-twist");
+        assertThat(distance.bounds()).isEqualTo(new NumericFieldBounds(0, false, 100, true));
+        assertThat(rail.bounds()).isEqualTo(distance.bounds());
+        assertThat(taper.bounds()).isEqualTo(new NumericFieldBounds(-90, false, 90, false));
+        assertThat(twist.bounds()).isEqualTo(new NumericFieldBounds(-3600, true, 3600, true));
+        taper.setText("90 deg");
+        assertThatThrownBy(taper::value).isInstanceOf(IllegalArgumentException.class);
+        assertThat(node("#sweep-apply").isDisabled()).isTrue();
+        taper.setExpression("0");
+        twist.setText("= pi / 2 rad");
+        assertThat(twist.value()).isCloseTo(90, within(1e-8));
+        twist.setExpression("0");
+    }
+
+    private Node sweepField(String selector) {
+        var tabs = (TabPane) node("#sweep-tabs");
+        var input = tabs.getTabs().getFirst().getContent().lookup(selector);
+        assertThat(input).as(selector).isNotNull();
+        return input;
+    }
+
+    private void startSweep() throws Exception {
+        fx(() -> {
+            var menu = (MenuButton) node("#operations-menu");
+            var command = menu.getItems().stream()
+                    .filter(item -> "sweep".equals(item.getId()))
+                    .findFirst()
+                    .orElseThrow();
+            assertThat(command.isDisable()).isFalse();
+            command.fire();
+            return null;
+        });
+    }
+
+    private void applySweep() throws Exception {
+        fx(() -> {
+            var apply = (Button) node("#sweep-apply");
+            assertThat(apply.isDisabled()).isFalse();
+            apply.fire();
+            return null;
+        });
+    }
+
+    @Test
+    void sweepShowsEachAnalysisAndCommitsANewComponent() throws Exception {
+        var section = new Feature.Sketch("section", "circle", Feature.Plane.origin("XY"), new Feature.Circle(0, 0, 4));
+        var curve = Sketches.entity("spine", SketchGeometry.Kind.LINE, false, 0, 0, 0, 24);
+        var path = new Feature.Sketch(
+                "path",
+                "path-profile",
+                new Feature.Plane("path-plane", 0, Transform.rotation(90, 0, 0), null),
+                new Feature.Constrained(new SketchGeometry(List.of(curve), List.of(), List.of())));
+        Path input = directory.resolve("sweep-analysis.vxb");
+        DocumentWriter.save(new CadDocument("sweep-analysis-test", List.of(section, path), 2), input, false);
+        fx(() -> workbench.controller().openOriginal(input)).get(20, TimeUnit.SECONDS);
+        ready();
+        startSweep();
+        fx(() -> {
+            ((ComboBox<?>) sweepField("#sweep-section")).getSelectionModel().selectFirst();
+            ((ComboBox<?>) sweepField("#sweep-path")).getSelectionModel().selectFirst();
+            ((ComboBox<?>) sweepField("#sweep-operation"))
+                    .getSelectionModel()
+                    .select(BodySweep.Operation.NEW_COMPONENT.ordinal());
+            ((TabPane) node("#sweep-tabs")).getSelectionModel().select(1);
+            return null;
+        });
+        for (var mode : List.of(SweepAnalysis.ZEBRA, SweepAnalysis.CURVATURE, SweepAnalysis.ISOCURVES)) {
+            fx(() -> {
+                var tabs = (TabPane) node("#sweep-tabs");
+                var analysis = (ComboBox<?>) tabs.getTabs().get(1).getContent().lookup("#sweep-analysis");
+                analysis.getSelectionModel().select(mode.ordinal());
+                return null;
+            });
+            ready();
+            assertThat(fx(() -> workbench.controller().build().sweepAnalysis())).hasSize(1);
+            assertThat(document().features()).hasSize(2);
+            if (mode == SweepAnalysis.ZEBRA) assertZebraChangesWithView();
+            fx(() -> {
+                Screenshot.save(
+                        stage.getScene(),
+                        Path.of(
+                                System.getProperty("voxelbrew.ui.artifacts"),
+                                "sweep-" + mode.name().toLowerCase(Locale.ROOT) + ".png"));
+                return null;
+            });
+        }
+        applySweep();
+        ready();
+        var definition = BodySweep.from(document().features().getLast());
+        assertThat(definition.operation()).isEqualTo(BodySweep.Operation.NEW_COMPONENT);
+        String id = document().features().getLast().id();
+        assertThat(fx(() -> workbench.controller().build().bodyComponents())).containsEntry(id + ".body", id);
+        assertThat(fx(() -> workbench.controller().build().sweepAnalysis())).isEmpty();
+    }
+
+    private void assertZebraChangesWithView() throws Exception {
+        fx(() -> {
+            var scene = (SubScene) node("#viewport-scene");
+            var group = (Group) scene.getRoot().lookup("#sweep-analysis-result");
+            assertThat(group).isNotNull();
+            var view = (javafx.scene.shape.MeshView) group.getChildren().getFirst();
+            var mesh = (javafx.scene.shape.TriangleMesh) view.getMesh();
+            var before = mesh.getTexCoords().toArray(null);
+            var bands = new HashSet<Integer>();
+            for (int i = 0; i < before.length; i += 2) bands.add((int) (before[i] * 32));
+            assertThat(bands).hasSizeGreaterThan(2);
+            workbench.viewport().standardView("Right");
+            workbench.viewport().layout();
+            assertThat(mesh.getTexCoords().toArray(null)).isNotEqualTo(before);
+            return null;
+        });
+    }
+
+    @Test
+    void sweepEditingPicksTheBodyBeforeALaterFillet() throws Exception {
+        var plane = Feature.Plane.origin("XY");
+        var rectangle = new Feature.Sketch("base", "profile", plane, new Feature.Rectangle(12, 0, 10, 10));
+        var box = new Feature.Extrude("box", new Feature.ProfileRef("base", "profile"), 10);
+        var source = new Feature.BodyRef("box", "body");
+        var section = new Feature.Sketch("section", "circle", plane, new Feature.Circle(0, 0, 4));
+        var line = Sketches.entity("spine", SketchGeometry.Kind.LINE, false, 0, 0, 0, 10);
+        var path = new Feature.Sketch(
+                "path",
+                "path-profile",
+                new Feature.Plane("path-plane", 0, Transform.rotation(90, 0, 0), null),
+                new Feature.Constrained(new SketchGeometry(List.of(line), List.of(), List.of())));
+        var sweep = new BodySweep(
+                        new BodySweep.Profile(new Feature.ProfileRef("section", "circle")),
+                        new BodySweep.SketchCurve("path", "spine"),
+                        null,
+                        new BodySweep.Settings(1, false, false, BodySweep.Orientation.PERPENDICULAR, 0, 0),
+                        BodySweep.Operation.NEW_BODY,
+                        List.of())
+                .feature("sweep");
+        var fillet = new Feature.EdgeFinish("fillet", source, Feature.EdgeFinish.Kind.FILLET, 1, List.of(1));
+        var file = directory.resolve("sweep-before-fillet.vxb");
+        DocumentWriter.save(
+                new CadDocument("sweep-before-fillet", List.of(rectangle, box, section, path, sweep, fillet), 6),
+                file,
+                false);
+        fx(() -> workbench.controller().openOriginal(file)).get(20, TimeUnit.SECONDS);
+        ready();
+        var finished = new Feature.BodyRef("fillet", "body");
+        assertThat(fx(() -> workbench.viewport().displayedBodyOutput("box.body")))
+                .isEqualTo(finished);
+        fx(() -> {
+            ((Button) node("#history-4")).fire();
+            ((Button) node("#edit-sweep")).fire();
+            return null;
+        });
+        awaitPrinterControl("#sweep-tabs");
+        ready();
+        fx(() -> {
+            var tabs = (TabPane) node("#sweep-tabs");
+            ((Button) tabs.getTabs().getFirst().getContent().lookup("#sweep-path-pick")).fire();
+            assertThat(workbench.viewport().displayedBodyOutput("box.body")).isEqualTo(source);
+            return null;
+        });
+        ready();
+        assertThat(fx(() -> workbench.viewport().displayedBodyOutput("box.body")))
+                .isEqualTo(source);
+        fx(() -> {
+            ((Button) node("#cancel-tool")).fire();
+            return null;
+        });
+        ready();
+        assertThat(fx(() -> workbench.viewport().displayedBodyOutput("box.body")))
+                .isEqualTo(finished);
+    }
+
+    @Test
     void loftPreviewsOrderedSketchSectionsAndCommitsOnlyOnApply() throws Exception {
         var loft = fx(() -> ((MenuButton) node("#operations-menu"))
                 .getItems().stream()
@@ -12324,6 +13502,9 @@ class WorkbenchUiTest {
         click("operations-menu");
         fx(() -> {
             var menu = (MenuButton) node("#operations-menu");
+            assertThat(revolveMenuItem().isDisable())
+                    .as("Revolve requires a profile or planar face")
+                    .isTrue();
             for (var id : List.of("extrude", "split-body")) {
                 var item = menu.getItems().stream()
                         .filter(value -> id.equals(value.getId()))
@@ -12337,6 +13518,8 @@ class WorkbenchUiTest {
             return null;
         });
         key(KeyCode.ESCAPE);
+        key(KeyCode.R);
+        assertThat(fx(() -> workbench.lookup("#revolve-profile"))).isNull();
         click("menu-fit");
         key(KeyCode.E);
         assertThat(fx(() -> workbench.lookup("#extrude-distance")))
@@ -12354,11 +13537,11 @@ class WorkbenchUiTest {
         assertThat(fx(() -> workbench.lookup("#rectangle"))).isNull();
         assertThat(fx(() -> workbench.lookup("#circle"))).isNull();
         var empty = fx(() -> workbench.controller().snapshot());
-        key(KeyCode.R);
+        key(KeyCode.B);
         key(KeyCode.C);
         assertThat(fx(() -> workbench.controller().snapshot())).isEqualTo(empty);
         assertThat(fx(workbench::isDisabled))
-                .as("R/C cannot open a standalone design tool")
+                .as("B/C on an empty document keep the workbench enabled")
                 .isFalse();
         key(KeyCode.K);
         click("choose-plane-xy");
@@ -12576,6 +13759,14 @@ class WorkbenchUiTest {
                     .isTrue();
             return null;
         });
+    }
+
+    private MenuItem revolveMenuItem() {
+        return ((MenuButton) node("#operations-menu"))
+                .getItems().stream()
+                        .filter(item -> "revolve".equals(item.getId()))
+                        .findFirst()
+                        .orElseThrow();
     }
 
     private void saveShortcutLabels(String languageAndPalette) throws Exception {

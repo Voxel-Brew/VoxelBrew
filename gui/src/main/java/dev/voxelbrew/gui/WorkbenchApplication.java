@@ -1,11 +1,8 @@
 package dev.voxelbrew.gui;
 
-import dev.voxelbrew.api.i18n.TranslationService;
 import dev.voxelbrew.api.model.Feature;
 import dev.voxelbrew.util.di.ApplicationModule;
 import dev.voxelbrew.util.update.ApplicationImage;
-import dev.voxelbrew.util.update.UpdateCancellation;
-import dev.voxelbrew.util.update.UpdateService;
 import java.nio.file.Path;
 import javafx.application.Application;
 import javafx.application.ConditionalFeature;
@@ -44,6 +41,27 @@ public final class WorkbenchApplication extends Application {
         return args;
     }
 
+    static void checkForUpdates(Stage stage, Workbench workbench, ApplicationModule application) {
+        var lookup = new UpdateCheck(application.updates(), application.configuration());
+        lookup.setOnSucceeded(event -> {
+            var checked = lookup.getValue();
+            var result = checked.selection();
+            if (result.available()
+                    && result.installable()
+                    && stage.isShowing()
+                    && UpdateDialog.showAvailable(
+                            stage,
+                            application.translations(),
+                            checked.service().currentVersion(),
+                            result.release().version())
+                    && stage.isShowing()) {
+                workbench.openUpdates(lookup);
+            }
+        });
+        lookup.setOnFailed(event -> log.warn("Startup update check failed", lookup.getException()));
+        WindowResources.commonExecutor().execute(lookup);
+    }
+
     @Override
     public void start(Stage stage) throws java.io.IOException {
         var application = ApplicationModule.system(ApplicationImage.Component.GUI);
@@ -76,7 +94,7 @@ public final class WorkbenchApplication extends Application {
         if (open == null && !args.contains("--smoke-test")) workbench.openWithRecovery(null);
         enableFinderOpen(stage, plugins);
         workbench.startMcpIfConfigured();
-        checkForUpdates(stage, translations);
+        checkForUpdates(stage, workbench, application);
         if (args.contains("--smoke-test")) {
             var controller = workbench.controller();
             controller.add(new Feature.Sketch(
@@ -103,26 +121,6 @@ public final class WorkbenchApplication extends Application {
                 } catch (java.io.IOException failure) {
                     log.error("Cannot open window for {}", path, failure);
                 }
-            }
-        });
-    }
-
-    private void checkForUpdates(Stage stage, TranslationService translations) {
-        WindowResources.commonExecutor().execute(() -> {
-            try {
-                var result = UpdateService.system(ApplicationImage.Component.GUI)
-                        .check(new UpdateService.Request(null, false), new UpdateCancellation());
-                if (!result.available() || !result.installable()) return;
-                Platform.runLater(() -> {
-                    if (!stage.isShowing()) return;
-                    if (UpdateDialog.showAvailable(
-                                    stage, translations, result.release().version())
-                            && stage.isShowing()) {
-                        workbench.openUpdates();
-                    }
-                });
-            } catch (Exception failure) {
-                log.warn("Startup update check failed", failure);
             }
         });
     }

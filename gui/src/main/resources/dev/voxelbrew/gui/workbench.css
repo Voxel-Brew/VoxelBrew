@@ -758,6 +758,7 @@
   -fx-font-size: 11px;
 }
 .timeline-transport,
+.timeline-group,
 .timeline-feature {
   -fx-padding: 4;
   -fx-background-color: transparent;
@@ -774,14 +775,42 @@
   -fx-pref-height: 30;
 }
 .timeline-transport:hover,
+.timeline-group:hover,
 .timeline-feature:hover,
+.timeline-feature:range-selected,
 .timeline-transport:playing {
   -fx-background-color: -fx-selection-bar;
 }
 .timeline-transport:focused,
+.timeline-group:focused,
 .timeline-feature:focused {
   -fx-border-color: -fx-accent;
 }
+.timeline-group {
+  -fx-padding: 1 7;
+  -fx-background-color: derive(-fx-base, -7%);
+}
+.timeline-range-preview {
+  -fx-border-color: -fx-accent;
+  -fx-border-radius: 5;
+  -fx-border-style: dashed;
+}
+.timeline-range-action {
+  -fx-padding: 0;
+  -fx-font-size: 13px;
+}
+.timeline-range-handle {
+  -fx-padding: 0;
+  -fx-background-color: -fx-accent;
+  -fx-background-insets: 0 2;
+  -fx-background-radius: 4;
+}
+.timeline-range-handle:focused {
+  -fx-border-color: -fx-text-background-color;
+  -fx-border-radius: 4;
+  -fx-border-insets: 0 2;
+}
+.timeline-group-arrow,
 .timeline-transport-icon {
   -fx-fill: -fx-text-background-color;
 }
@@ -807,6 +836,9 @@
 }
 .history-future {
   -fx-opacity: 0.35;
+}
+.timeline-group.history-future {
+  -fx-opacity: 0.72;
 }
 .history-selected {
   -fx-background-color: -fx-selection-bar;

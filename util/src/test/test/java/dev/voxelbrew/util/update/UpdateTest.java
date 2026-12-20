@@ -152,6 +152,64 @@ class UpdateTest {
     }
 
     @Test
+    void selectsTheHighestNumericVersionInEachGroupAndWithinEachMaximum() throws Exception {
+        var patch = release("1.2.8");
+        var minor = release("1.10.1");
+        var major = release("2.0.3");
+        var updater = service(
+                List.of(major, release("1.2.4"), release("1.9.9"), minor, release("1.2.2"), patch),
+                Optional.empty(),
+                new ArrayList<>());
+        assertThat(updater.choices(false, cancellation))
+                .extracting(choice -> choice.check().release())
+                .containsExactly(patch, minor, major);
+        for (var level : UpdateLevel.values()) {
+            assertThat(updater.check(new UpdateService.Request(null, false, level), cancellation)
+                            .release())
+                    .isEqualTo(
+                            switch (level) {
+                                case PATCH -> patch;
+                                case MINOR -> minor;
+                                case MAJOR -> major;
+                            });
+            assertThat(service(patch, Optional.empty())
+                            .check(new UpdateService.Request(null, false, level), cancellation)
+                            .release())
+                    .isEqualTo(patch);
+        }
+        var majorOnly = service(major, Optional.empty());
+        assertThat(majorOnly
+                        .check(new UpdateService.Request(null, false), cancellation)
+                        .available())
+                .isFalse();
+        assertThat(majorOnly.choices(false, cancellation))
+                .extracting(choice -> choice.check().release())
+                .containsExactly(major);
+    }
+
+    @Test
+    void selectedPatchFailuresNeverDownloadAnotherRelease() throws Exception {
+        var image = image(directory.resolve("installed"), current);
+        var patch = release("1.2.8");
+        var major = release("2.0.3");
+        var downloads = new ArrayList<ReleaseSource.Release>();
+        for (var assets : List.of(
+                Set.of("SHA256SUMS"), Set.of(ApplicationImage.Component.CLI.asset(patch.version(), "linux-x64")))) {
+            var incomplete = new ReleaseSource.Release(patch.version(), assets);
+            var updater = service(List.of(major, incomplete), Optional.of(image), downloads);
+            var check = updater.choices(false, cancellation).getFirst().check();
+            assertThatThrownBy(() -> updater.prepare(check, cancellation, ignored -> {}))
+                    .isInstanceOf(IOException.class);
+            assertThat(downloads).isEmpty();
+        }
+        var updater = service(List.of(major, patch), Optional.of(image), downloads);
+        var check = updater.choices(false, cancellation).getFirst().check();
+        assertThatThrownBy(() -> updater.prepare(check, cancellation, ignored -> {}))
+                .isInstanceOf(IOException.class);
+        assertThat(downloads).containsExactly(patch, patch);
+    }
+
+    @Test
     void verifiesChecksumsAndCancelsWithoutAcceptingPartialData() throws Exception {
         Path archive = Files.writeString(directory.resolve("app.zip"), "original");
         Path checksums = Files.writeString(
@@ -281,6 +339,13 @@ class UpdateTest {
     }
 
     private UpdateService service(ReleaseSource.Release release, Optional<ApplicationImage> installation) {
+        return service(List.of(release), installation, new ArrayList<>());
+    }
+
+    private UpdateService service(
+            List<ReleaseSource.Release> releases,
+            Optional<ApplicationImage> installation,
+            List<ReleaseSource.Release> downloads) {
         return new UpdateService(
                 ApplicationImage.Component.CLI,
                 current,
@@ -288,14 +353,25 @@ class UpdateTest {
                 new ReleaseSource() {
                     @Override
                     public Release fetch(ReleaseVersion requested, UpdateCancellation token) {
-                        return release;
+                        return releases.getFirst();
+                    }
+
+                    @Override
+                    public List<Release> list(UpdateCancellation token) {
+                        return releases;
                     }
 
                     @Override
                     public void download(Release selected, String asset, Path destination, UpdateCancellation token)
                             throws IOException {
-                        Files.writeString(destination, "interrupted download");
-                        throw new IOException("fixture network failure");
+                        downloads.add(selected);
+                        if (asset.equals("SHA256SUMS")) {
+                            String archive = ApplicationImage.Component.CLI.asset(selected.version(), "linux-x64");
+                            String digest = UpdateArchive.sha256(destination.resolveSibling(archive), token);
+                            Files.writeString(destination, digest + "  " + archive + "\n");
+                        } else {
+                            Files.writeString(destination, "invalid archive");
+                        }
                     }
                 },
                 installation);

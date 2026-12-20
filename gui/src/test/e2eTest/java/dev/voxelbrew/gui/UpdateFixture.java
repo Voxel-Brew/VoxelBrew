@@ -12,18 +12,21 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.jar.*;
 import org.apache.commons.compress.archivers.zip.*;
 
-/** A small offline release for exercising the real dialog up to the unsaved-document guard. */
+/** Offline releases for exercising the real dialog up to the unsaved-document guard. */
 final class UpdateFixture implements AutoCloseable {
     private final Path directory;
     private final ApplicationImage installed;
-    private final ReleaseSource.Release release;
+    private final List<ReleaseSource.Release> releases;
     private final HttpServer server;
     private final ExecutorService workers = Executors.newVirtualThreadPerTaskExecutor();
     final AtomicInteger requests = new AtomicInteger();
+    final AtomicInteger assetRequests = new AtomicInteger();
     final CountDownLatch requestReceived = new CountDownLatch(1);
+    final CountDownLatch lookupCancelled = new CountDownLatch(1);
+    final List<ReleaseVersion> downloaded = new CopyOnWriteArrayList<>();
     private volatile boolean credentialsSeen;
     volatile boolean slow;
-    volatile boolean current, development;
+    volatile boolean current, development, majorOnly;
     volatile int failureStatus;
     volatile ReleaseVersion requested;
 
@@ -37,10 +40,52 @@ final class UpdateFixture implements AutoCloseable {
 
     UpdateFixture(Path directory) throws Exception {
         this.directory = directory;
-        installed = image(directory.resolve("installed"), "1.0.0");
-        var replacement = image(directory.resolve("replacement"), "1.1.0");
+        installed = image(directory.resolve("installed"), "1.4.2");
+        releases = List.of(publish("2.0.3"), publish("1.6.1"), publish("1.4.8"));
+        server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.setExecutor(workers);
+        server.createContext("/", this::respond);
+        server.start();
+    }
+
+    UpdateService service() {
+        var source = new GitHubReleaseSource(
+                URI.create("http://127.0.0.1:" + server.getAddress().getPort() + "/"));
+        return new UpdateService(
+                ApplicationImage.Component.GUI,
+                installed.version(),
+                installed.platform(),
+                new ReleaseSource() {
+                    @Override
+                    public Release fetch(ReleaseVersion version, UpdateCancellation cancellation) throws IOException {
+                        return source.fetch(version, cancellation);
+                    }
+
+                    @Override
+                    public List<Release> list(UpdateCancellation cancellation) throws IOException {
+                        try {
+                            return source.list(cancellation);
+                        } catch (CancellationException cancelled) {
+                            lookupCancelled.countDown();
+                            throw cancelled;
+                        }
+                    }
+
+                    @Override
+                    public void download(
+                            Release selected, String asset, Path destination, UpdateCancellation cancellation)
+                            throws IOException {
+                        source.download(selected, asset, destination, cancellation);
+                    }
+                },
+                development ? Optional.empty() : Optional.of(installed));
+    }
+
+    private ReleaseSource.Release publish(String version) throws Exception {
+        Path publication = directory.resolve(version);
+        var replacement = image(publication, version);
         String asset = ApplicationImage.Component.GUI.asset(replacement.version(), replacement.platform());
-        Path archive = directory.resolve(asset);
+        Path archive = publication.resolve(asset);
         try (var zip = new ZipArchiveOutputStream(archive);
                 var files = Files.walk(replacement.root())) {
             for (var file : files.filter(Files::isRegularFile).toList()) {
@@ -58,22 +103,16 @@ final class UpdateFixture implements AutoCloseable {
         }
         String digest =
                 HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(archive)));
-        Files.writeString(directory.resolve("SHA256SUMS"), digest + "  " + asset + "\n");
-        release = new ReleaseSource.Release(replacement.version(), Set.of(asset, "SHA256SUMS"));
-        server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-        server.setExecutor(workers);
-        server.createContext("/", this::respond);
-        server.start();
+        Files.writeString(publication.resolve("SHA256SUMS"), digest + "  " + asset + "\n");
+        return new ReleaseSource.Release(replacement.version(), Set.of(asset, "SHA256SUMS"));
     }
 
-    UpdateService service() {
-        return new UpdateService(
-                ApplicationImage.Component.GUI,
-                installed.version(),
-                installed.platform(),
-                new GitHubReleaseSource(
-                        URI.create("http://127.0.0.1:" + server.getAddress().getPort() + "/")),
-                development ? Optional.empty() : Optional.of(installed));
+    private String metadata(ReleaseSource.Release release) {
+        String assets = release.assets().stream()
+                .map(name -> "{\"name\":\"" + name + "\"}")
+                .collect(java.util.stream.Collectors.joining(","));
+        return "{\"tag_name\":\"" + release.tag() + "\",\"draft\":false,\"prerelease\":false,\"assets\":[" + assets
+                + "]}";
     }
 
     private void respond(HttpExchange exchange) throws IOException {
@@ -83,9 +122,8 @@ final class UpdateFixture implements AutoCloseable {
             String path = exchange.getRequestURI().getPath();
             if (path.startsWith("/repos/")) {
                 requests.incrementAndGet();
-                requested = path.endsWith("/latest")
-                        ? null
-                        : ReleaseVersion.release(path.substring(path.lastIndexOf('/') + 1));
+                boolean exact = path.contains("/tags/");
+                requested = exact ? ReleaseVersion.release(path.substring(path.lastIndexOf('/') + 1)) : null;
                 requestReceived.countDown();
                 while (slow) {
                     try {
@@ -99,31 +137,45 @@ final class UpdateFixture implements AutoCloseable {
                     exchange.sendResponseHeaders(failureStatus, -1);
                     return;
                 }
-                var selected = current
-                        ? new ReleaseSource.Release(
+                var available = current
+                        ? List.of(new ReleaseSource.Release(
                                 installed.version(),
                                 Set.of(
                                         ApplicationImage.Component.GUI.asset(installed.version(), installed.platform()),
-                                        "SHA256SUMS"))
-                        : release;
-                String assets = selected.assets().stream()
-                        .map(name -> "{\"name\":\"" + name + "\"}")
-                        .collect(java.util.stream.Collectors.joining(","));
-                byte[] body = ("{\"tag_name\":\""
-                                + selected.tag()
-                                + "\",\"draft\":false,\"prerelease\":false,\"assets\":["
-                                + assets
-                                + "]}")
-                        .getBytes(java.nio.charset.StandardCharsets.UTF_8);
+                                        "SHA256SUMS")))
+                        : majorOnly ? List.of(releases.getFirst()) : releases;
+                String json;
+                if (exact) {
+                    var release = available.stream()
+                            .filter(entry -> entry.version().equals(requested))
+                            .findFirst();
+                    if (release.isEmpty()) {
+                        exchange.sendResponseHeaders(404, -1);
+                        return;
+                    }
+                    json = metadata(release.orElseThrow());
+                } else {
+                    json = available.stream()
+                            .map(this::metadata)
+                            .collect(java.util.stream.Collectors.joining(",", "[", "]"));
+                }
+                byte[] body = json.getBytes(java.nio.charset.StandardCharsets.UTF_8);
                 exchange.sendResponseHeaders(200, body.length);
                 exchange.getResponseBody().write(body);
             } else {
+                assetRequests.incrementAndGet();
                 String name = path.substring(path.lastIndexOf('/') + 1);
-                if (!release.assets().contains(name)) {
+                var release = releases.stream()
+                        .filter(entry -> path.endsWith("/" + entry.tag() + "/" + name)
+                                && entry.assets().contains(name))
+                        .findFirst();
+                if (release.isEmpty()) {
                     exchange.sendResponseHeaders(404, -1);
                     return;
                 }
-                Path file = directory.resolve(name);
+                var version = release.orElseThrow().version();
+                if (!name.equals("SHA256SUMS")) downloaded.add(version);
+                Path file = directory.resolve(version.toString()).resolve(name);
                 exchange.sendResponseHeaders(200, Files.size(file));
                 Files.copy(file, exchange.getResponseBody());
             }

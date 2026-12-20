@@ -4,6 +4,7 @@ import com.google.protobuf.Message;
 import dev.voxelbrew.api.model.BodyInstance;
 import dev.voxelbrew.api.model.CadDocument;
 import dev.voxelbrew.api.model.Feature;
+import dev.voxelbrew.api.model.TimelineGroup;
 import dev.voxelbrew.api.model.Transform;
 import dev.voxelbrew.api.model.printing.*;
 import dev.voxelbrew.engine.persistence.proto.DocumentProto;
@@ -23,7 +24,8 @@ import java.util.List;
  */
 public final class DocumentCodec {
     public static final int SCHEMA_VERSION = 10;
-    public static final int LATEST_SCHEMA_VERSION = 12;
+    public static final int LATEST_SCHEMA_VERSION = 13;
+    private static final int REFERENCE_DIMENSION_SCHEMA_VERSION = 12;
     private static final int PRINT_ARTIFACT_SCHEMA_VERSION = 11;
     private static final byte[] MAGIC = {'J', 'C', 'A', 'D', 13, 37, 13, 37};
     private static final int HEADER = 44;
@@ -41,6 +43,9 @@ public final class DocumentCodec {
                         + "; supported version is "
                         + LATEST_SCHEMA_VERSION
                         + ". File is read-only; no write performed.");
+            }
+            if (message.getTimelineGroupsCount() > 0 && message.getSchemaVersion() < LATEST_SCHEMA_VERSION) {
+                throw new DocumentFormatException("Timeline groups require .vxb schema 13");
             }
             requireSupportedApplicationVersion(message.getApplicationVersion());
             if (unknownFields(message)) {
@@ -85,6 +90,15 @@ public final class DocumentCodec {
                                                             .getPayload()
                                                             .toByteArray()),
                                     e.getValue().getSha256(), e.getValue().getMetadataMap()))));
+            document = document.withTimelineGroups(message.getTimelineGroupsList().stream()
+                    .map(group -> new TimelineGroup(
+                            group.getId(),
+                            group.getName(),
+                            TimelineGroup.Color.valueOf(group.getColor()),
+                            group.getFirstFeatureId(),
+                            group.getLastFeatureId(),
+                            group.getRolled()))
+                    .toList());
             document.parameters().builtins().fileVersion(message.getFileVersion());
             return document;
         } catch (DocumentFormatException failure) {
@@ -286,10 +300,11 @@ public final class DocumentCodec {
         };
     }
 
-    /** Includes CAD definitions and print setup, excluding writer version and derived output. */
+    /** Includes CAD definitions and print setup, excluding timeline groups, writer version and derived output. */
     public static String fingerprint(CadDocument document) {
         var definition = toProto(document.withGcode(java.util.Map.of())).toBuilder()
                 .clearFileVersion()
+                .clearTimelineGroups()
                 .setSchemaVersion(SCHEMA_VERSION);
         var projectGcode = dev.voxelbrew.util.preferences.PrinterProfileGcode.projectSettings(
                 document.printSetup().workspaceSettings());
@@ -301,12 +316,13 @@ public final class DocumentCodec {
     }
 
     private static int schemaVersion(CadDocument document) {
+        if (!document.timelineGroups().isEmpty()) return LATEST_SCHEMA_VERSION;
         for (var feature : document.features()) {
             if (feature instanceof Feature.Sketch sketch
                     && sketch.profile() instanceof Feature.Constrained constrained
                     && constrained.geometry().constraints().stream()
                             .anyMatch(dev.voxelbrew.engine.sketch.SketchConstraints::referenceDimension)) {
-                return LATEST_SCHEMA_VERSION;
+                return REFERENCE_DIMENSION_SCHEMA_VERSION;
             }
         }
         return document.printArtifacts().isEmpty() ? SCHEMA_VERSION : PRINT_ARTIFACT_SCHEMA_VERSION;
@@ -323,6 +339,14 @@ public final class DocumentCodec {
                 .setPrintSetup(toProto(document.printSetup()))
                 .setParameters(ParameterCodec.toProto(document.parameters()));
         document.features().forEach(feature -> message.addFeatures(toProto(feature)));
+        document.timelineGroups()
+                .forEach(group -> message.addTimelineGroups(DocumentProto.TimelineGroup.newBuilder()
+                        .setId(group.id())
+                        .setName(group.name())
+                        .setColor(group.color().name())
+                        .setFirstFeatureId(group.firstFeatureId())
+                        .setLastFeatureId(group.lastFeatureId())
+                        .setRolled(group.rolled())));
         document.printArtifacts().entrySet().stream()
                 .sorted(java.util.Map.Entry.comparingByKey())
                 .forEach(entry -> {

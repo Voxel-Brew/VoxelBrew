@@ -1,29 +1,29 @@
 package dev.voxelbrew.gui;
 
 import dev.voxelbrew.api.i18n.TranslationService;
+import dev.voxelbrew.api.userconfig.UserConfigService;
 import dev.voxelbrew.util.Version;
-import dev.voxelbrew.util.update.*;
+import dev.voxelbrew.util.update.UpdateServiceFactory;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-import java.util.concurrent.*;
+import java.util.Optional;
+import java.util.concurrent.ExecutorService;
 import java.util.function.Supplier;
-import javafx.application.Platform;
 import javafx.geometry.Pos;
 import javafx.scene.control.*;
 import javafx.scene.layout.*;
 import javafx.stage.Window;
 import lombok.extern.slf4j.Slf4j;
 
-/** An explicit, window-local release lookup. Closing it cancels work and rejects late results. */
+/** A window-local release lookup that can be handed to the updater. */
 @Slf4j
 final class AboutDialog {
     private final UpdateServiceFactory factory;
+    private final UserConfigService configuration;
 
     private final TranslationService translations;
 
     private final ExecutorService worker;
-
-    private final UpdateCancellation cancellation = new UpdateCancellation();
 
     private final Dialog<ButtonType> dialog = new Dialog<>();
 
@@ -37,7 +37,8 @@ final class AboutDialog {
 
     private final Button close;
 
-    private boolean closed, openUpdates;
+    private UpdateCheck lookup;
+    private boolean openUpdates;
 
     private static Label label(String text, String id) {
         var label = new Label(text);
@@ -46,8 +47,13 @@ final class AboutDialog {
         return label;
     }
 
-    AboutDialog(UpdateServiceFactory factory, TranslationService translations, Supplier<ExecutorService> workers) {
+    AboutDialog(
+            UpdateServiceFactory factory,
+            UserConfigService configuration,
+            TranslationService translations,
+            Supplier<ExecutorService> workers) {
         this.factory = factory;
+        this.configuration = configuration;
         this.translations = translations;
         dialog.setTitle(translations.translate("about.title"));
         dialog.getDialogPane().getButtonTypes().add(ButtonType.CLOSE);
@@ -96,19 +102,21 @@ final class AboutDialog {
         worker = workers.get();
     }
 
-    boolean show(Window owner) {
+    Optional<UpdateCheck> show(Window owner) {
         log.info("Opening About for VoxelBrew {}", Version.version());
         license.setOnAction(event -> showLegal(owner, "LICENSE", license.getText()));
         notices.setOnAction(event -> showLegal(owner, "THIRD_PARTY_NOTICES.md", notices.getText()));
         try {
             check();
             Dialogs.show(dialog, owner, translations);
-            return openUpdates;
+            return openUpdates ? Optional.of(lookup) : Optional.empty();
         } finally {
-            closed = true;
-            cancellation.cancel();
-            worker.shutdownNow();
-            log.debug("Closed About and cancelled its release lookup");
+            if (lookup != null) {
+                lookup.setOnSucceeded(null);
+                lookup.setOnFailed(null);
+                if (!openUpdates) lookup.stop();
+            }
+            worker.shutdown();
         }
     }
 
@@ -116,36 +124,25 @@ final class AboutDialog {
         check.setDisable(true);
         progress.setVisible(true);
         status.setText(translations.translate("about.checking"));
-        worker.execute(() -> {
-            try {
-                var result = factory.create().check(new UpdateService.Request(null, false), cancellation);
-                Platform.runLater(() -> {
-                    if (closed) return;
-                    String message = result.available()
-                            ? translations.translate(
-                                    "about.available", result.release().version())
-                            : translations.translate(
-                                    "about.current", result.release().version());
-                    if (!result.installable()) {
-                        message += "\n" + translations.translate("about.development");
-                    }
-                    status.setText(message);
-                    finished();
-                });
-            } catch (Exception failure) {
-                if (failure instanceof CancellationException
-                        || Thread.currentThread().isInterrupted()) {
-                    log.debug("About release lookup cancelled");
-                } else {
-                    log.warn("About release lookup failed", failure);
-                }
-                Platform.runLater(() -> {
-                    if (closed) return;
-                    status.setText(translations.translate("about.failed"));
-                    finished();
-                });
+        var task = new UpdateCheck(factory, configuration);
+        task.setOnSucceeded(event -> {
+            var result = task.getValue().selection();
+            String message = result.available()
+                    ? translations.translate("about.available", result.release().version())
+                    : translations.translate("update.none");
+            if (!result.installable()) {
+                message += "\n" + translations.translate("about.development");
             }
+            status.setText(message);
+            finished();
         });
+        task.setOnFailed(event -> {
+            log.warn("About release lookup failed", task.getException());
+            status.setText(translations.translate("about.failed"));
+            finished();
+        });
+        lookup = task;
+        worker.execute(task);
     }
 
     private void finished() {

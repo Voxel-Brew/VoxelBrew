@@ -144,6 +144,13 @@ public final class ConstructionEvaluator {
         };
     }
 
+    public static Axis revolutionAxis(
+            ConstructionFeature.Input input, Map<String, Datum> datums, Function<Feature.BodyRef, Solid> solids) {
+        var operand = resolve(input, datums, solids, .5);
+        if (operand.type() == 2) return new Axis(operand.vector(1), operand.vector(4));
+        return operand.axis();
+    }
+
     /** Whether the topology type can serve as this input, before evaluating geometric constraints. */
     public static boolean acceptsTopology(Tool tool, InputRole role, int type) {
         return switch (role) {

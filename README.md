@@ -39,6 +39,39 @@ The Windows installer, Debian/Ubuntu package, and macOS app register VoxelBrew a
 On other Linux distributions, extract the desktop ZIP and run `./VoxelBrew/bin/VoxelBrewCLI --help`.
 For a CLI-only installation, extract the separate `VoxelBrewCLI` ZIP for your platform.
 
+### Choose which updates to receive
+
+Open **Settings → Updates** to receive patches only, minor and patch updates (the default),
+or all updates, including major upgrades. A manual check in the updater lets you choose any
+available release category for that download.
+
+The CLI uses the same saved preference. Pass one of `--patch`, `--minor`, or `--major` to
+set the largest version change allowed for a single run, or use `--version` for an exact release.
+
+```sh
+VoxelBrewCLI settings update check --major
+VoxelBrewCLI settings update --patch
+VoxelBrewCLI settings update --version 1.0.11
+VoxelBrewCLI settings set --key update.level --value minor
+```
+
+### Connect an MCP client
+
+In **Settings → MCP Server**, choose **Apply and start**, then select **Codex**,
+**Claude Code**, **VS Code**, or **Cursor** under **Set up MCP client**. This adds or
+refreshes the `voxelbrew` entry in that client's user configuration. Close the
+client before writing its settings, then restart or reload it to connect. For
+custom VS Code profiles, missing clients, or settings VoxelBrew cannot safely
+edit, use **Copy client configuration** and merge the snippet into the target
+profile instead of replacing the whole file.
+
+Keep the resulting configuration and clipboard text private: they contain the
+loopback server's access token. Disable MCP server synchronization in VS Code
+Settings Sync before saving or pasting the VS Code configuration; that setting
+can copy the token to other devices. Keep VoxelBrew running while the client is in use.
+Choose a fixed port if you want to keep the same endpoint across restarts. If the
+endpoint changes or you regenerate the token, run setup again for each client.
+
 ### Features
 
 - **Parametric modeling:** create dimensioned sketches, extrude by distance or up to

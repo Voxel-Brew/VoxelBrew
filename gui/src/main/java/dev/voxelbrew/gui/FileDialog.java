@@ -64,9 +64,7 @@ final class FileDialog {
         Path initial = current;
         if (initial == null) {
             try {
-                initial = save
-                        ? projectsFolder().resolve("Untitled." + extension)
-                        : Path.of(System.getProperty("user.home"), "Untitled.vxb");
+                initial = projectsFolder().resolve("Untitled." + extension);
             } catch (IllegalArgumentException failure) {
                 Dialogs.show(
                         new Alert(Alert.AlertType.ERROR, failure.getMessage(), ButtonType.OK), owner, translations);
@@ -144,7 +142,9 @@ final class FileDialog {
             Path parent = selected.getParent();
             Path filename = selected.getFileName();
             if (parent != null && filename != null) {
-                if (save) java.nio.file.Files.createDirectories(parent);
+                if (save || parent.equals(projectsFolder().toAbsolutePath())) {
+                    java.nio.file.Files.createDirectories(parent);
+                }
                 if (java.nio.file.Files.isDirectory(parent)) chooser.setInitialDirectory(parent.toFile());
                 chooser.setInitialFileName(filename.toString());
             }

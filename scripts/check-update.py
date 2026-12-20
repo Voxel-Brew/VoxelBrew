@@ -11,6 +11,7 @@ import stat
 import subprocess
 import sys
 import time
+from urllib.parse import urlsplit
 import zipfile
 
 sys.dont_write_bytecode = True
@@ -108,9 +109,12 @@ class Releases(BaseHTTPRequestHandler):
         if (workspace / "deny-access").exists():
             self.send_error(503, "fixture server unavailable")
             return
-        if self.path in ("/repos/Voxel-Brew/VoxelBrew/releases/latest", "/repos/Voxel-Brew/VoxelBrew/releases/tags/v" + new_version):
-            body = json.dumps({"tag_name": "v" + new_version, "draft": False, "prerelease": False,
-                               "assets": [{"name": asset}, {"name": "SHA256SUMS"}]}).encode()
+        endpoint = urlsplit(self.path).path
+        releases_path = "/repos/Voxel-Brew/VoxelBrew/releases"
+        if endpoint in (releases_path, releases_path + "/tags/v" + new_version):
+            release = {"tag_name": "v" + new_version, "draft": False, "prerelease": False,
+                       "assets": [{"name": asset}, {"name": "SHA256SUMS"}]}
+            body = json.dumps([release] if endpoint == releases_path else release).encode()
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(body)))
@@ -185,7 +189,10 @@ if kind == "cli":
     # Check-only must never download; explicit versions go to the tag endpoint.
     run([cli, "settings", "update", "check", "--version", new_version])
     logged = [json.loads(line) for line in request_log.read_text(encoding="utf-8").splitlines()]
-    assert all(request["path"].startswith("/repos/") for request in logged)
+    assert [urlsplit(request["path"]).path for request in logged] == [
+        "/repos/Voxel-Brew/VoxelBrew/releases",
+        "/repos/Voxel-Brew/VoxelBrew/releases/tags/v" + new_version,
+    ]
     (workspace / "deny-access").touch()
     run([cli, "settings", "update", "check"], expected=1)
     (workspace / "deny-access").unlink()

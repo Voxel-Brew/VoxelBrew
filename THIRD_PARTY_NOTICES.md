@@ -115,6 +115,11 @@ https://github.com/modelcontextprotocol/java-sdk, and **Eclipse Jetty 12.0.16**
 Their separately shipped JARs and transitive Reactor, Reactive Streams, Jackson
 and Jakarta Servlet dependencies retain their upstream license metadata.
 
+MCP client setup also uses **Jackson Core** (Apache-2.0) for JSON/JSONC and
+**Tomlj 1.1.1** (MIT), https://github.com/tomlj/tomlj, for TOML validation.
+Tomlj and its ANTLR runtime (BSD-3-Clause) ship as separate JARs with their
+upstream license metadata.
+
 Physical Bambu connections use [JBambuAPI 1.7.0](https://github.com/magx2/JBambuAPI)
 under LGPL-2.1, as an unmodified separate JAR. Its source and license are available
 from the linked project. It uses Eclipse Paho MQTT 1.2.5 (EPL-1.0 / EDL-1.0)

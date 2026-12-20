@@ -46,6 +46,7 @@ public final class Viewport extends StackPane {
             outlines = new Group(),
             sketches = new Group(),
             aids = new Group(),
+            revolutionPreview = new Group(),
             world = new Group();
     private final Rotate tilt = new Rotate(ViewOrientation.HOME.tilt(), Rotate.X_AXIS);
     private final Rotate orbit = new Rotate(ViewOrientation.HOME.orbit(), Rotate.Y_AXIS);
@@ -91,6 +92,9 @@ public final class Viewport extends StackPane {
     private final Map<SketchDisplay, SketchOverlay> constrainedOverlays = new LinkedHashMap<>();
 
     private final Group handle = new Group();
+    private final Group analysisOverlay = new Group();
+    private final Map<String, Group> analysisBodies = new LinkedHashMap<>();
+    private final Map<String, SweepHandle> sweepHandles = new LinkedHashMap<>();
     private final Group profileHighlights = new Group();
     private final javafx.scene.canvas.Canvas sketchCanvas = new javafx.scene.canvas.Canvas();
 
@@ -121,6 +125,7 @@ public final class Viewport extends StackPane {
     private BiConsumer<String, Integer> selection = (id, face) -> {};
 
     private BiConsumer<String, Integer> edgeSelection = (id, edge) -> {};
+    private java.util.function.BiPredicate<String, String> sketchEntitySelection = (id, entity) -> false;
 
     private boolean edgePickEnabled;
 
@@ -131,7 +136,11 @@ public final class Viewport extends StackPane {
 
     private String shownSketchSelection;
 
-    private String pressedSketch;
+    private SketchPick pressedSketch;
+    private java.util.function.BiPredicate<String, String> sweepSketchPick;
+    private SweepAnalysis analysisMode = SweepAnalysis.NONE;
+    private SweepAnalysis.ReflectionView reflectionView;
+    private Map<String, dev.voxelbrew.engine.geometry.SurfaceAnalysis> analysisData = Map.of();
 
     private Map<String, Group> shownPlanes = Map.of();
     private Consumer<Point3D> planeClick;
@@ -161,13 +170,76 @@ public final class Viewport extends StackPane {
         PLANE
     }
 
-    private record SketchPick(String featureId, Point3D a, Point3D b) {}
+    private record SketchPick(String featureId, String entityId, Point3D a, Point3D b) {}
 
     private record SketchDisplay(String id, boolean selected, boolean outline) {}
 
     private record SketchOverlay(Group group, List<SketchPick> picks) {}
 
     private record CameraView(ViewOrientation orientation, Point3D center, Point3D pan, double distance) {}
+
+    private final class SweepHandle {
+        private final Sphere tip = new Sphere(.8, 12);
+        private final DoubleConsumer change;
+        private double[] trace;
+        private double fraction;
+
+        private SweepHandle(String id, Color color, DoubleConsumer change) {
+            this.change = change;
+            tip.setId(id);
+            tip.setMaterial(new PhongMaterial(color));
+            tip.setDepthTest(DepthTest.DISABLE);
+            tip.setOnMousePressed(MouseEvent::consume);
+            tip.setOnMouseReleased(MouseEvent::consume);
+            tip.setOnMouseDragged(this::drag);
+        }
+
+        private void position(double[] points, double next) {
+            trace = points;
+            fraction = next;
+            double index = (trace.length / 3.0 - 1) * fraction;
+            int segment = Math.min((int) index, trace.length / 3 - 2);
+            var a = point(segment);
+            var b = point(segment + 1);
+            var p = a.add(b.subtract(a).multiply(index - segment));
+            var view = toView(p.getX(), p.getY(), p.getZ());
+            tip.setTranslateX(view.getX());
+            tip.setTranslateY(view.getY());
+            tip.setTranslateZ(view.getZ());
+        }
+
+        private Point3D point(int index) {
+            int offset = index * 3;
+            return new Point3D(trace[offset], trace[offset + 1], trace[offset + 2]);
+        }
+
+        private void drag(MouseEvent event) {
+            int segments = trace.length / 3 - 1;
+            double best = Double.POSITIVE_INFINITY;
+            double next = fraction;
+            var cursor = new javafx.geometry.Point2D(event.getScreenX(), event.getScreenY());
+            for (int i = 0; i < segments; i++) {
+                var a = modelToScreen(point(i));
+                var b = modelToScreen(point(i + 1));
+                if (a == null || b == null) continue;
+                var span = b.subtract(a);
+                double length = span.dotProduct(span);
+                if (length < 1e-6) continue;
+                double t = Math.clamp(cursor.subtract(a).dotProduct(span) / length, 0, 1);
+                double gap = cursor.distance(a.add(span.multiply(t)));
+                if (gap < best) {
+                    best = gap;
+                    next = (i + t) / segments;
+                }
+            }
+            next = Math.clamp(next, 0.0001, 1);
+            if (next != fraction) {
+                position(trace, next);
+                change.accept(next);
+            }
+            event.consume();
+        }
+    }
 
     public static Point3D toView(double x, double y, double z) {
         return new Point3D(x, -z, y);
@@ -193,7 +265,7 @@ public final class Viewport extends StackPane {
         return new Point3D(result[0], result[1], result[2]);
     }
 
-    private static Cylinder line(Point3D a, Point3D b, double radius, Color color) {
+    static Cylinder line(Point3D a, Point3D b, double radius, Color color) {
         Point3D delta = b.subtract(a), middle = a.midpoint(b);
         var line = new Cylinder(radius, delta.magnitude(), 6);
         line.setMaterial(new PhongMaterial(color));
@@ -298,7 +370,9 @@ public final class Viewport extends StackPane {
                 .addAll(
                         aids,
                         bodies,
+                        analysisOverlay,
                         outlines,
+                        revolutionPreview,
                         profileHighlights,
                         sketches,
                         handle,
@@ -308,6 +382,8 @@ public final class Viewport extends StackPane {
                         construction,
                         constructionPreview);
         outlines.setMouseTransparent(true);
+        revolutionPreview.setMouseTransparent(true);
+        revolutionPreview.setId("revolution-preview");
         outlines.setDepthTest(DepthTest.ENABLE);
         faceHighlight.setMouseTransparent(true);
         faceHighlight.setDepthTest(DepthTest.DISABLE);
@@ -398,9 +474,11 @@ public final class Viewport extends StackPane {
             if (point != null) planeClick.accept(point);
             e.consume();
         } else if (pressedSketch != null) {
-            var featureId = pressedSketch;
+            var picked = pressedSketch;
             pressedSketch = null;
-            selection.accept(featureId, -1);
+            if (!pickSketchEntity(picked.featureId(), picked.entityId())) {
+                selection.accept(picked.featureId(), -1);
+            }
             e.consume();
         }
     }
@@ -454,11 +532,16 @@ public final class Viewport extends StackPane {
     }
 
     /** Thin visible curves remain pickable despite native mouse rounding and viewport resizing. */
-    private String nearbySketch(double x, double y) {
+    private SketchPick nearbySketch(double x, double y) {
+        return nearbySketchCurve(x, y, (sketch, entity) -> true);
+    }
+
+    private SketchPick nearbySketchCurve(double x, double y, java.util.function.BiPredicate<String, String> eligible) {
         if (sketches.isMouseTransparent() || !sketches.isVisible()) return null;
         double nearest = 4 * 4; // logical screen pixels, independent of zoom and CAD millimeters
-        String feature = null;
+        SketchPick picked = null;
         for (var candidate : sketchPicks) {
+            if (!eligible.test(candidate.featureId(), candidate.entityId())) continue;
             if (!inFrontOfCamera(candidate.a()) || !inFrontOfCamera(candidate.b())) continue;
             var a = modelToScreen(candidate.a());
             var b = modelToScreen(candidate.b());
@@ -472,10 +555,10 @@ public final class Viewport extends StackPane {
             double squared = px * px + py * py;
             if (squared < nearest) {
                 nearest = squared;
-                feature = candidate.featureId();
+                picked = candidate;
             }
         }
-        return feature;
+        return picked;
     }
 
     private boolean inFrontOfCamera(Point3D model) {
@@ -489,6 +572,14 @@ public final class Viewport extends StackPane {
 
     public void onEdgeSelection(BiConsumer<String, Integer> listener) {
         edgeSelection = listener;
+    }
+
+    void pickSweepSketch(java.util.function.BiPredicate<String, String> picker) {
+        sweepSketchPick = picker;
+    }
+
+    void onSketchEntitySelection(java.util.function.BiPredicate<String, String> listener) {
+        sketchEntitySelection = listener;
     }
 
     public void pickEdges(boolean enabled) {
@@ -539,6 +630,22 @@ public final class Viewport extends StackPane {
 
     public void previewConstruction(dev.voxelbrew.api.model.construction.ConstructionGeometry.Datum value) {
         constructionPreview.preview(value);
+    }
+
+    void showRevolutionPreview(Map<String, MeshData> results) {
+        var visible = results.entrySet().stream()
+                .filter(entry -> !hiddenBodies.contains(entry.getKey()))
+                .map(entry -> {
+                    var view = meshView(entry.getValue());
+                    view.setId("revolution-preview-" + entry.getKey());
+                    view.setMaterial(new PhongMaterial(Color.web("#efb865")));
+                    return view;
+                })
+                .toList();
+        revolutionPreview.getChildren().setAll(visible);
+        // Keep the source topology pickable while showing the result in its place.
+        bodyViews.forEach((id, view) -> view.setOpacity(results.containsKey(id) ? 0 : 1));
+        edgeViews.forEach((id, view) -> view.setOpacity(results.containsKey(id) ? 0 : 1));
     }
 
     void showConstructionTargets(IntPredicate planes, IntPredicate axis, IntConsumer pickPlane, IntConsumer pickAxis) {
@@ -668,6 +775,7 @@ public final class Viewport extends StackPane {
         updateGrid();
         drawProfile();
         drawDimensions();
+        updateSweepReflections();
     }
 
     private void drawDimensions() {
@@ -1008,22 +1116,33 @@ public final class Viewport extends StackPane {
                 for (var segment : segments) {
                     picks.add(new SketchPick(
                             sketch.id(),
+                            entity.id(),
                             sketchPoint(sketch.plane(), segment.a()),
                             sketchPoint(sketch.plane(), segment.b())));
                 }
                 var view = meshView(SketchStrokes.mesh(segments, sketch.plane().offsetZ() + .04, chosen ? .14 : .075));
                 view.getStyleClass().add("sketch-curves");
                 view.setMaterial(new PhongMaterial(Color.web(chosen ? "#dc8d18" : stroke)));
+                view.setUserData(entity.id());
                 group.getChildren().add(view);
             }
         }
-        group.setOnMouseClicked(e -> {
-            if (e.getButton() == MouseButton.PRIMARY && e.isStillSincePress()) {
-                selection.accept(sketch.id(), -1);
-                e.consume();
-            }
-        });
+        group.setOnMouseClicked(e -> selectSketchGeometry(e, sketch.id()));
         return new SketchOverlay(group, List.copyOf(picks));
+    }
+
+    private void selectSketchGeometry(MouseEvent event, String sketchId) {
+        if (event.getButton() != MouseButton.PRIMARY || !event.isStillSincePress()) return;
+        var target = event.getPickResult().getIntersectedNode();
+        if (target == null || !(target.getUserData() instanceof String entity) || !pickSketchEntity(sketchId, entity)) {
+            selection.accept(sketchId, -1);
+        }
+        event.consume();
+    }
+
+    private boolean pickSketchEntity(String sketch, String entity) {
+        return (sweepSketchPick != null && sweepSketchPick.test(sketch, entity))
+                || sketchEntitySelection.test(sketch, entity);
     }
 
     private Path profileOutline(Path path, Feature.Plane plane, String stroke) {
@@ -1044,6 +1163,22 @@ public final class Viewport extends StackPane {
             var local = scene.screenToLocal(event.getScreenX(), event.getScreenY());
             var point = pointOnPlane(local.getX(), local.getY(), 0, inverse);
             if (point != null) pick.accept(point);
+        };
+    }
+
+    void pickRibProfile(RibEditor editor) {
+        extrusionPick = event -> {
+            for (var node = event.getPickResult().getIntersectedNode(); node != null; node = node.getParent()) {
+                if (node == handle) return;
+            }
+            var picked = nearbySketchCurve(event.getScreenX(), event.getScreenY(), editor::canPick);
+            if (picked != null) {
+                editor.pick(picked.featureId(), picked.entityId());
+            } else if (event.getPickResult().getIntersectedNode() instanceof MeshView view
+                    && view.getParent() == bodies) {
+                var body = shownBodies.get(view.getId().substring("body-".length()));
+                if (body != null) editor.pickTarget(body.output());
+            }
         };
     }
 
@@ -1136,6 +1271,21 @@ public final class Viewport extends StackPane {
         profileHighlights.getChildren().clear();
         requestLayout();
         handle.getChildren().clear();
+        sweepHandles.clear();
+    }
+
+    void sweepHandle(String id, double[] trace, double fraction, Color color, DoubleConsumer change) {
+        if (trace.length < 6) {
+            var removed = sweepHandles.remove(id);
+            if (removed != null) handle.getChildren().remove(removed.tip);
+            return;
+        }
+        var marker = sweepHandles.computeIfAbsent(id, key -> {
+            var created = new SweepHandle(key, color, change);
+            handle.getChildren().add(created.tip);
+            return created;
+        });
+        marker.position(trace, fraction);
     }
 
     public void updateExtrusionDistance(double value) {
@@ -1182,14 +1332,66 @@ public final class Viewport extends StackPane {
                     .average()
                     .orElse(0);
         }
-        var point = sketch.plane().placement().apply(x, y, 0);
-        var matrix = sketch.plane().frame().matrix();
+        distanceHandle(sketch.plane(), x, y, value, "extrusion-handle", preview, accept);
+    }
+
+    void ribHandle(RibEditor.Profile profile, double value, boolean reversed, DoubleConsumer update) {
+        handle.getChildren().clear();
+        profileHighlights.getChildren().clear();
+        requestLayout();
+        if (profile == null) return;
+        var plane = profile.sketch().plane();
+        var geometry = ((Feature.Constrained) profile.sketch().profile()).geometry();
+        var path = new Path();
+        for (var id : profile.open().entities()) {
+            var points = geometry.entity(id).sample();
+            var first = points.getFirst();
+            path.getElements().add(new MoveTo(first.x(), first.y()));
+            for (var point : points.subList(1, points.size())) {
+                path.getElements().add(new LineTo(point.x(), point.y()));
+            }
+        }
+        profileHighlights.getTransforms().setAll(viewTransform(plane.frame()));
+        profileHighlights.getChildren().add(profileOutline(path, plane, "#dc8d18"));
+        ribDirection(profile, reversed);
+        var point = profile.open().handle();
+        distanceHandle(profile.sketch().plane(), point.x(), point.y(), value, "rib-thickness-handle", update, () -> {});
+    }
+
+    void ribDirection(RibEditor.Profile profile, boolean reversed) {
+        profileHighlights.getChildren().removeIf(node -> "rib-sweep-arrow".equals(node.getId()));
+        if (profile == null) return;
+        var chain = profile.open();
+        var delta = chain.end().minus(chain.start());
+        double span = Math.hypot(delta.x(), delta.y());
+        double length = Math.clamp(span * .22, 3, 18);
+        double scale = (reversed ? -length : length) / span;
+        double dx = delta.y() * scale, dy = -delta.x() * scale;
+        var anchor = chain.handle();
+        double x = anchor.x(), y = anchor.y();
+        var arrow = new Path(
+                new MoveTo(x, y),
+                new LineTo(x + dx, y + dy),
+                new MoveTo(x + .72 * dx - .16 * dy, y + .72 * dy + .16 * dx),
+                new LineTo(x + dx, y + dy),
+                new LineTo(x + .72 * dx + .16 * dy, y + .72 * dy - .16 * dx));
+        arrow.setId("rib-sweep-arrow");
+        profileHighlights
+                .getChildren()
+                .add(profileOutline(arrow, profile.sketch().plane(), "#dc8d18"));
+        requestLayout();
+    }
+
+    private void distanceHandle(
+            Feature.Plane plane, double x, double y, double value, String id, DoubleConsumer preview, Runnable accept) {
+        var point = plane.placement().apply(x, y, 0);
+        var matrix = plane.frame().matrix();
         var anchor = toView(point[0], point[1], point[2]);
         handleSketchAnchor = anchor;
         handleAnchor = anchor;
         handleNormal = toView(matrix[2], matrix[6], matrix[10]);
         var tip = new Sphere(1.5, 12);
-        tip.setId("extrusion-handle");
+        tip.setId(id);
         tip.setMaterial(new PhongMaterial(Color.web("#f3ad3d")));
         var shaft = line(
                 anchor, anchor.add(handleNormal.multiply(value + Math.copySign(5, value))), 0.35, Color.web("#f3ad3d"));
@@ -1290,9 +1492,15 @@ public final class Viewport extends StackPane {
         queueEdges();
     }
 
+    Feature.BodyRef displayedBodyOutput(String id) {
+        var body = shownBodies.get(id);
+        return body == null ? null : body.output();
+    }
+
     private void applyBodyVisibility() {
-        bodyViews.forEach((id, view) -> view.setVisible(!hiddenBodies.contains(id)));
-        edgeViews.forEach((id, view) -> view.setVisible(!hiddenBodies.contains(id)));
+        bodyViews.forEach((id, view) -> view.setVisible(!hiddenBodies.contains(id) && !analysisBodies.containsKey(id)));
+        edgeViews.forEach((id, view) -> view.setVisible(!hiddenBodies.contains(id) && !analysisBodies.containsKey(id)));
+        analysisBodies.forEach((id, view) -> view.setVisible(!hiddenBodies.contains(id)));
         faceHighlight.setVisible(!hiddenBodies.contains(highlightedBody));
         selectedEdges.setVisible(!hiddenBodies.contains(selectedEdgeBody));
         modelBounds = shownBodies.values().stream()
@@ -1431,6 +1639,42 @@ public final class Viewport extends StackPane {
         if (highlightedBodies.equals(ids)) return;
         highlightedBodies = java.util.Set.copyOf(ids);
         select(selected);
+    }
+
+    void sweepAnalysis(SweepAnalysis mode, Map<String, dev.voxelbrew.engine.geometry.SurfaceAnalysis> data) {
+        if (analysisMode == mode && analysisData.equals(data)) return;
+        analysisMode = mode;
+        analysisData = Map.copyOf(data);
+        analysisBodies.clear();
+        if (mode != SweepAnalysis.NONE) {
+            double maximum = 0;
+            if (mode == SweepAnalysis.CURVATURE) {
+                for (var body : data.values()) {
+                    var values = body.vertices();
+                    for (int i = dev.voxelbrew.engine.geometry.SurfaceAnalysis.CURVATURE;
+                            i < values.length;
+                            i += dev.voxelbrew.engine.geometry.SurfaceAnalysis.VERTEX_STRIDE) {
+                        maximum = Math.max(maximum, values[i]);
+                    }
+                }
+            }
+            double scale = maximum;
+            data.forEach((id, body) -> analysisBodies.put(id, mode.overlay(body, scale)));
+        }
+        analysisOverlay.getChildren().setAll(analysisBodies.values());
+        reflectionView = null;
+        updateSweepReflections();
+        applyBodyVisibility();
+    }
+
+    private void updateSweepReflections() {
+        if (analysisMode != SweepAnalysis.ZEBRA || analysisBodies.isEmpty()) return;
+        var eye = world.parentToLocal(camera.localToParent(Point3D.ZERO));
+        var right = world.parentToLocal(camera.localToParent(new Point3D(1, 0, 0)));
+        var next = new SweepAnalysis.ReflectionView(eye, right.subtract(eye).normalize());
+        if (next.equals(reflectionView)) return;
+        reflectionView = next;
+        analysisBodies.values().forEach(overlay -> SweepAnalysis.updateReflection(overlay, next));
     }
 
     public void setBodyStyles(Map<String, dev.voxelbrew.api.model.BodyStyle> styles) {

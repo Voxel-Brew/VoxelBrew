@@ -1,10 +1,13 @@
 package dev.voxelbrew.gui;
 
 import javafx.geometry.Pos;
+import javafx.scene.Node;
 import javafx.scene.control.ButtonBase;
 import javafx.scene.control.ContentDisplay;
+import javafx.scene.control.Label;
 import javafx.scene.control.Labeled;
 import javafx.scene.control.MenuButton;
+import javafx.scene.control.MenuItem;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Region;
 import javafx.scene.text.Text;
@@ -18,7 +21,21 @@ final class ShortcutLabels {
         KeyboardShortcuts.letter(button.getId()).ifPresent(key -> install(button, key));
     }
 
-    static void install(Labeled label, String key) {
+    static void installMenuCaption(MenuItem item, Node row) {
+        if (item.getAccelerator() == null && row.lookup(".label") instanceof Label label) {
+            KeyboardShortcuts.letter(item.getId()).ifPresent(key -> install(label, key));
+        }
+    }
+
+    static void install(Labeled button, String key) {
+        install(button, key, true);
+    }
+
+    static void installOperationCaption(Labeled label, String key) {
+        install(label, key, false);
+    }
+
+    private static void install(Labeled label, String key, boolean underlineSuffix) {
         if (label.getProperties().putIfAbsent(ShortcutLabels.class, true) != null) return;
         var caption = new HBox();
         caption.getStyleClass().add("shortcut-caption");
@@ -39,11 +56,11 @@ final class ShortcutLabels {
             label.setGraphic(content);
         }
         label.setMinWidth(Region.USE_PREF_SIZE);
-        update(label, caption, key);
-        label.textProperty().addListener((observable, before, after) -> update(label, caption, key));
+        update(label, caption, key, underlineSuffix);
+        label.textProperty().addListener((observable, before, after) -> update(label, caption, key, underlineSuffix));
     }
 
-    private static void update(Labeled label, HBox caption, String key) {
+    private static void update(Labeled label, HBox caption, String key, boolean underlineSuffix) {
         String text = label.getText();
         caption.getChildren().clear();
         if (text == null || text.isEmpty()) return;
@@ -64,7 +81,7 @@ final class ShortcutLabels {
             caption.getChildren()
                     .addAll(
                             fragment(label, text + " (", false),
-                            fragment(label, key, true),
+                            fragment(label, key, underlineSuffix),
                             fragment(label, ")", false));
         }
     }

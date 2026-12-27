@@ -6,9 +6,9 @@ import dev.voxelbrew.api.model.BodyInstance;
 import dev.voxelbrew.api.model.CadDocument;
 import dev.voxelbrew.api.model.Feature;
 import dev.voxelbrew.api.model.Transform;
+import dev.voxelbrew.api.model.printing.BedSettings;
 import dev.voxelbrew.api.model.printing.PrintSetup;
 import dev.voxelbrew.api.model.sketch.SketchGeometry;
-import dev.voxelbrew.engine.printing.BedSettings;
 import dev.voxelbrew.util.di.ApplicationModule;
 import dev.voxelbrew.util.i18n.TranslationCatalogs;
 import java.io.*;
@@ -55,6 +55,45 @@ class WorkspaceCommandsTest {
         var bed = BedSettings.read(reset.printSetup());
         assertThat(bed.overrideCelsius()).isNull();
         assertThat(bed.target(reset).requireCelsius()).isEqualTo(60);
+    }
+
+    @Test
+    void customBedTemperatureCannotBypassTheInstalledSurfaceLimit() {
+        var defaults = CadDocument.empty();
+        var surface = BedSettings.Surface.GRAPHIC_EFFECT;
+        var printed =
+                new CadDocument(defaults.id(), List.of(), 0, new BedSettings(surface, 60).apply(defaults.printSetup()));
+        var document = new AtomicReference<>(printed);
+        var saves = new ArrayList<CadDocument>();
+        var errors = new StringWriter();
+        assertThat(parser(document, saves)
+                        .setErr(new PrintWriter(errors))
+                        .execute(
+                                "--document",
+                                "virtual.vxb",
+                                "slicer",
+                                "process",
+                                "set",
+                                "--build-surface",
+                                "custom",
+                                "--bed-temperature",
+                                "80"))
+                .isNotZero();
+        assertThat(errors.toString()).contains("79");
+        assertThat(saves).isEmpty();
+        assertThat(parser(document, saves)
+                        .execute(
+                                "--document",
+                                "virtual.vxb",
+                                "slicer",
+                                "process",
+                                "set",
+                                "--build-surface",
+                                "custom",
+                                "--bed-temperature",
+                                "79"))
+                .isZero();
+        assertThat(BedSettings.read(saves.getLast().printSetup())).isEqualTo(new BedSettings(surface, 79));
     }
 
     @Test

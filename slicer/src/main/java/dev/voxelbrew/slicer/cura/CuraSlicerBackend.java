@@ -6,7 +6,6 @@ import com.google.gson.JsonParser;
 import dev.voxelbrew.api.model.printing.*;
 import dev.voxelbrew.api.slicer.SlicerException;
 import dev.voxelbrew.engine.printing.*;
-import dev.voxelbrew.engine.printing.BedSettings;
 import dev.voxelbrew.slicer.internal.ProcessRunner;
 import dev.voxelbrew.slicer.internal.ProcessSlicer;
 import java.io.File;
@@ -166,8 +165,8 @@ public final class CuraSlicerBackend implements ProcessSlicer {
             properties.forEach((key, value) -> result.put(key.toString(), value.toString()));
         }
         result.put("machine_gcode_flavor", "RepRap (Marlin/Sprinter)");
-        int tools =
-                PlateFilaments.read(model.setup().workspaceSettings()).slots().size();
+        var filaments = PlateFilaments.read(model.setup().workspaceSettings());
+        int tools = filaments.slots().size();
         result.put("machine_extruder_count", Integer.toString(Math.max(1, tools)));
         result.put("machine_nozzle_size", Double.toString(profile.printer().nozzleMm()));
         for (var key : List.of(
@@ -185,7 +184,8 @@ public final class CuraSlicerBackend implements ProcessSlicer {
                 NozzleTemperature.read(model.setup()).target(profile.material().nozzleTemperature()));
         result.put("material_print_temperature", nozzleTemperature);
         result.put("material_print_temperature_layer_0", nozzleTemperature);
-        String bedTemperature = Integer.toString(BedSettings.read(model.setup()).requireCelsius(model));
+        String bedTemperature =
+                Integer.toString(filaments.bedTarget(model.setup()).requireCelsius());
         result.put("material_bed_temperature", bedTemperature);
         result.put("material_bed_temperature_layer_0", bedTemperature);
         result.put("layer_height", Double.toString(process.layerHeight()));

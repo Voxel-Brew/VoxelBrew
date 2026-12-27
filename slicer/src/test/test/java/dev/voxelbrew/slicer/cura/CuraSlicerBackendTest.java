@@ -4,7 +4,6 @@ import static org.assertj.core.api.Assertions.*;
 
 import dev.voxelbrew.api.model.printing.*;
 import dev.voxelbrew.engine.printing.*;
-import dev.voxelbrew.engine.printing.BedSettings;
 import dev.voxelbrew.util.preferences.PrinterProfileGcode;
 import java.nio.file.*;
 import java.util.*;

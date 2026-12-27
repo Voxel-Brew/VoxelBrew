@@ -14,7 +14,6 @@ import dev.voxelbrew.api.userconfig.UserConfigService;
 import dev.voxelbrew.engine.parameters.*;
 import dev.voxelbrew.engine.persistence.DocumentCodec;
 import dev.voxelbrew.engine.printing.*;
-import dev.voxelbrew.engine.printing.BedSettings;
 import dev.voxelbrew.printer.ProfileHardware;
 import dev.voxelbrew.slicer.SliceService;
 import dev.voxelbrew.slicer.SlicerInstallation;
@@ -353,7 +352,11 @@ final class PrintingPane extends BorderPane implements AutoCloseable {
                 () -> document.snapshot().document().parameters(),
                 this::saveProcess,
                 this::invalidateJob);
-        bedControls = new BedTemperatureControls(translations, this::saveBedSettings, this::updateSlicingActions);
+        bedControls = new BedTemperatureControls(
+                translations,
+                () -> document.snapshot().document().parameters(),
+                this::saveBedSettings,
+                this::updateSlicingActions);
         nozzleTemperatureControls = new NozzleTemperatureControls(
                 translations,
                 () -> document.snapshot().document().parameters(),
@@ -2035,7 +2038,7 @@ final class PrintingPane extends BorderPane implements AutoCloseable {
                 current.printerId(),
                 custom ? current.materialId() : selection,
                 process);
-        next = CustomTemperatures.select(next, custom);
+        if (custom != CustomTemperatures.selected(current)) next = CustomTemperatures.select(next, custom);
         if (backend != null) next = backend.select(next);
         next = next.withWorkspaceSettings(
                 sliceProcessFields.options().forBackend(next.backendId()).applyTo(next.workspaceSettings()));

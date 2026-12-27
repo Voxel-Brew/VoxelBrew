@@ -309,7 +309,7 @@ public final class DocumentCodec {
         var projectGcode = dev.voxelbrew.util.preferences.PrinterProfileGcode.projectSettings(
                 document.printSetup().workspaceSettings());
         var processSettings = dev.voxelbrew.engine.printing.SliceProcessOptions.read(document.printSetup());
-        var bedSettings = dev.voxelbrew.engine.printing.BedSettings.read(document.printSetup());
+        var bedSettings = dev.voxelbrew.api.model.printing.BedSettings.read(document.printSetup());
         definition.setPrintSetup(definition.getPrintSetup().toBuilder()
                 .clearWorkspaceSettings()
                 .putAllWorkspaceSettings(dev.voxelbrew.engine.printing.NozzleTemperatureFormula.copySettings(

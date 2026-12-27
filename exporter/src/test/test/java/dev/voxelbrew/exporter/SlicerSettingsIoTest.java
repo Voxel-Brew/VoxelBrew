@@ -11,7 +11,6 @@ import dev.voxelbrew.engine.model.*;
 import dev.voxelbrew.engine.persistence.DocumentCodec;
 import dev.voxelbrew.engine.persistence.proto.DocumentProto;
 import dev.voxelbrew.engine.printing.*;
-import dev.voxelbrew.engine.printing.BedSettings;
 import dev.voxelbrew.exporter.printing.PrusaConfiguration;
 import dev.voxelbrew.importer.*;
 import java.nio.file.*;
@@ -91,7 +90,8 @@ class SlicerSettingsIoTest {
         var palette = new PlateFilaments(
                 List.of(new BodyStyle("PLA", "#FF0000"), new BodyStyle("PETG", "#00FF00")), Map.of());
         var setup = PrintSetup.empty();
-        setup = new BedSettings(BedSettings.Surface.GENERIC, 60).apply(setup.withWorkspaceSettings(palette.metadata()));
+        setup = new BedSettings(BedSettings.Surface.TEXTURED_PEI, 60)
+                .apply(setup.withWorkspaceSettings(palette.metadata()));
         var profile = PrintProfile.resolve(setup);
         var preset = new ManufacturingModel("settings", "revision", setup, profile, Map.of());
         assertThat(PrusaConfiguration.settings(preset))

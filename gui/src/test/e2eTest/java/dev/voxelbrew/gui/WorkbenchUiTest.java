@@ -14,7 +14,6 @@ import dev.voxelbrew.engine.model.*;
 import dev.voxelbrew.engine.parameters.*;
 import dev.voxelbrew.engine.persistence.proto.DocumentProto;
 import dev.voxelbrew.engine.printing.*;
-import dev.voxelbrew.engine.printing.BedSettings;
 import dev.voxelbrew.engine.sketch.SketchConstraints;
 import dev.voxelbrew.engine.sketch.SketchTools;
 import dev.voxelbrew.engine.sketch.Sketches;
@@ -2655,8 +2654,6 @@ class WorkbenchUiTest {
         Path input = PreparedDocuments.copy("plate-5mm.vxb", directory);
         fx(() -> workbench.controller().open(input)).get(20, TimeUnit.SECONDS);
         ready();
-        click("workspace-print");
-        ready();
         var catalog = new DefaultPrinterProfileCatalog(directory.resolve("bed-profiles")).load();
         var hardware = dev.voxelbrew.printer.ProfileHardware.resolve(catalog.require("bambu-lab-a1-mini"));
         fx(() -> {
@@ -2664,44 +2661,64 @@ class WorkbenchUiTest {
             controller.printSetup(controller.snapshot().document().printSetup().withPrinter(hardware));
             return null;
         });
-        click("print-tab-process");
-        choice("print-build-surface", 2);
+        ready();
+        showBedTemperatureProcessTab();
+        assertThat(fx(() -> ((ComboBox<?>) node("#print-build-surface")).getValue()))
+                .isEqualTo(BedSettings.Surface.TEXTURED_PEI);
         assertThat(fx(() -> ((TextField) node("#print-bed-temperature")).getText()))
                 .isEqualTo("65");
-        choice("print-build-surface", 3);
+        assertThat(fx(() -> node("#print-bed-temperature").isDisabled())).isTrue();
+        Path artifacts = Path.of(System.getProperty("voxelbrew.ui.artifacts"));
+        fx(() -> {
+            Screenshot.save(node("#print-bed-settings"), artifacts.resolve("slicer-default-bed-surface.png"));
+            return null;
+        });
+        choice("print-build-surface", BedSettings.Surface.SUPERTACK.ordinal());
         assertThat(fx(() -> ((TextField) node("#print-bed-temperature")).getText()))
                 .isEqualTo("45");
         assertThat(fx(() -> node("#print-bed-temperature").isDisabled())).isTrue();
-        choice("print-material", 5);
+        choice("print-build-surface", BedSettings.Surface.BAMBU_3D_EFFECT.ordinal());
+        assertThat(fx(() -> ((TextField) node("#print-bed-temperature")).getText()))
+                .isEqualTo("60");
+        choice("print-build-surface", BedSettings.Surface.CUSTOM.ordinal());
         assertThat(fx(() -> node("#print-bed-temperature").isDisabled())).isFalse();
-        text("print-bed-temperature", "81");
+        assertThat(fx(() -> node("#print-nozzle-temperature").isDisabled())).isTrue();
+        assertThat(fx(() -> ((FormulaField) node("#print-bed-temperature")).bounds()))
+                .isEqualTo(new NumericFieldBounds(0, true, 65, true));
+        text("print-bed-temperature", "66");
         key(KeyCode.ENTER);
         assertThat(fx(() -> ((Label) node("#print-bed-temperature-status")).getText()))
-                .contains("80");
+                .contains("65");
         assertThat(fx(() -> node("#print-slice-all").isDisabled())).isTrue();
-        text("print-bed-temperature", "48");
+        text("print-bed-temperature", "60+4");
         key(KeyCode.ENTER);
-        assertThat(BedSettings.read(document().printSetup()).overrideCelsius()).isEqualTo(48);
+        assertThat(BedSettings.read(document().printSetup()))
+                .isEqualTo(new BedSettings(BedSettings.Surface.BAMBU_3D_EFFECT, 64));
         Path saved = directory.resolve("build-surface.vxb");
         fx(() -> workbench.controller().save(saved, false)).get(20, TimeUnit.SECONDS);
         fx(() -> workbench.controller().open(saved)).get(20, TimeUnit.SECONDS);
         ready();
-        click("workspace-print");
-        click("print-tab-process");
+        showBedTemperatureProcessTab();
         assertThat(fx(() -> ((TextField) node("#print-bed-temperature")).getText()))
-                .isEqualTo("48");
+                .isEqualTo("64");
         fx(() -> {
-            Screenshot.save(
-                    node("#print-bed-settings"),
-                    Path.of(System.getProperty("voxelbrew.ui.artifacts"), "slicer-bed-temperature.png"));
+            Screenshot.save(node("#print-bed-settings"), artifacts.resolve("slicer-bed-temperature.png"));
             return null;
         });
-        assertThat(fx(() -> (String) ((ComboBox<?>) node("#print-material")).getValue()))
-                .isEqualTo("custom");
-        choice("print-material", 0);
+        choice("print-build-surface", BedSettings.Surface.SUPERTACK.ordinal());
         assertThat(fx(() -> ((TextField) node("#print-bed-temperature")).getText()))
                 .isEqualTo("45");
+        assertThat(fx(() -> node("#print-bed-temperature").isDisabled())).isTrue();
         assertThat(BedSettings.read(document().printSetup()).overrideCelsius()).isNull();
+        choice("print-material", 1);
+        assertThat(document().printSetup().materialId()).isEqualTo("PETG");
+        assertThat(fx(() -> ((TextField) node("#print-bed-temperature")).getText()))
+                .isEqualTo("70");
+        assertThat(fx(() -> node("#print-bed-temperature").isDisabled())).isTrue();
+        choice("print-build-surface", BedSettings.Surface.BAMBU_3D_EFFECT.ordinal());
+        choice("print-material", 4);
+        assertThat(fx(() -> ((TextField) node("#print-bed-temperature")).getText()))
+                .isEqualTo("40");
         assertThat(fx(() -> node("#print-bed-temperature").isDisabled())).isTrue();
     }
 
@@ -2833,6 +2850,27 @@ class WorkbenchUiTest {
         assertThat(fx(() -> node("#print-bed-temperature").isDisabled())).isFalse();
     }
 
+    private void showBedTemperatureProcessTab() throws Exception {
+        fx(() -> {
+            ((TabPane) node("#workspaces")).getSelectionModel().select(1);
+            return null;
+        });
+        ready();
+        fx(() -> {
+            workbench.applyCss();
+            workbench.layout();
+            var tabs = (TabPane) node("#print-controls");
+            tabs.getSelectionModel()
+                    .select(tabs.getTabs().stream()
+                            .filter(tab -> "print-tab-process".equals(tab.getId()))
+                            .findFirst()
+                            .orElseThrow());
+            workbench.applyCss();
+            workbench.layout();
+            return null;
+        });
+    }
+
     @Test
     void sliceAllPlatesStoresSeparateJobsWithoutChangingSelection() throws Exception {
         ready();
@@ -2847,7 +2885,7 @@ class WorkbenchUiTest {
         ready();
         fx(() -> {
             var controller = workbench.controller();
-            controller.printSetup(new BedSettings(BedSettings.Surface.GENERIC, 53)
+            controller.printSetup(new BedSettings(BedSettings.Surface.TEXTURED_PEI, 53)
                     .apply(controller.snapshot().document().printSetup()));
             return null;
         });

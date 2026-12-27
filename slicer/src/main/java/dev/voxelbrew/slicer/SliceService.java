@@ -3,7 +3,6 @@ package dev.voxelbrew.slicer;
 import dev.voxelbrew.api.model.printing.*;
 import dev.voxelbrew.api.slicer.*;
 import dev.voxelbrew.engine.printing.*;
-import dev.voxelbrew.engine.printing.BedSettings;
 import dev.voxelbrew.importer.GcodeReader;
 import dev.voxelbrew.util.preferences.PrinterProfileGcode;
 import java.io.*;
@@ -136,11 +135,7 @@ public class SliceService {
         var settings = nozzle.applyTo(
                 bed.applyTo(options.applyTo(PrinterProfileGcode.projectSettings(setup.workspaceSettings()))));
         settings.putAll(filaments.metadata());
-        var bedTarget = bed.target(
-                setup,
-                filaments.slots().stream()
-                        .map(dev.voxelbrew.api.model.BodyStyle::material)
-                        .toList());
+        var bedTarget = filaments.bedTarget(setup);
         if (bedTarget.issue() != null) throw new SlicerException.UnsupportedInput(bedTarget.problem());
         var profile = model.profile();
         var material = profile.material();

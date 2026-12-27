@@ -6,14 +6,13 @@ import dev.voxelbrew.api.model.parameters.ParameterSet;
 import dev.voxelbrew.api.model.parameters.ParameterUnit;
 import dev.voxelbrew.api.model.printing.BedSettings;
 import dev.voxelbrew.api.model.printing.BedSettings.Surface;
+import dev.voxelbrew.engine.printing.CustomTemperatures;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 import javafx.beans.binding.Bindings;
-import javafx.beans.property.SimpleStringProperty;
-import javafx.beans.property.StringProperty;
 import javafx.collections.FXCollections;
 import javafx.collections.ObservableSet;
 import javafx.scene.control.ComboBox;
@@ -26,7 +25,6 @@ final class BedTemperatureControls extends VBox {
     private final ComboBox<Surface> surface = new ComboBox<>();
     private final ObservableSet<Surface> unavailableSurfaces =
             FXCollections.observableSet(EnumSet.noneOf(Surface.class));
-    private final StringProperty customLabel = new SimpleStringProperty();
     private final FormulaField temperature;
     private final Label status = new Label();
     private final TranslationService translations;
@@ -35,6 +33,7 @@ final class BedTemperatureControls extends VBox {
     private BedSettings.Target target;
     private String displayed = "";
     private Integer draft;
+    private boolean customMaterial;
     private boolean loading;
     private boolean valid = true;
 
@@ -50,7 +49,6 @@ final class BedTemperatureControls extends VBox {
         surface.setId("print-build-surface");
         surface.setMaxWidth(Double.MAX_VALUE);
         surface.getItems().setAll(Surface.values());
-        customLabel.set(translations.translate("print.bed.custom"));
         surface.setButtonCell(surfaceCell());
         surface.setCellFactory(list -> {
             var cell = surfaceCell();
@@ -111,6 +109,7 @@ final class BedTemperatureControls extends VBox {
 
     void load(CadDocument document) {
         var setup = document.printSetup();
+        customMaterial = CustomTemperatures.selected(setup);
         settings = BedSettings.read(setup);
         target = settings.target(document);
         displayed = Objects.toString(settings.custom() ? settings.overrideCelsius() : presetTemperature(), "");
@@ -121,7 +120,7 @@ final class BedTemperatureControls extends VBox {
             var maximum = target.maximumCelsius();
             temperature.bounds(0, true, maximum == null ? Double.POSITIVE_INFINITY : maximum, maximum != null);
             temperature.setExpression(displayed);
-            temperature.setDisable(!settings.custom());
+            temperature.setDisable(selectedSurface() != Surface.CUSTOM);
         } finally {
             loading = false;
         }
@@ -147,7 +146,7 @@ final class BedTemperatureControls extends VBox {
             return;
         }
         if (selected == Surface.CUSTOM) {
-            if (!settings.custom()) {
+            if (!settings.custom() && !customMaterial) {
                 commit.accept(new BedSettings(settings.surface(), presetTemperature(), true));
                 temperature.requestFocus();
             }
@@ -157,17 +156,17 @@ final class BedTemperatureControls extends VBox {
     }
 
     private Surface selectedSurface() {
-        return settings.custom() ? Surface.CUSTOM : settings.surface();
+        return customMaterial || settings.custom() ? Surface.CUSTOM : settings.surface();
     }
 
     private void updateSurfaceChoices(CadDocument document) {
-        customLabel.set(customSurfaceName());
         var setup = document.printSetup();
         var filament = List.of(setup.materialId());
         for (var candidate : surface.getItems()) {
             if (candidate == Surface.CUSTOM) continue;
             var preset = new BedSettings(candidate, null);
-            if (preset.target(setup, filament).issue() == null
+            if (!customMaterial
+                    && preset.target(setup, filament).issue() == null
                     && preset.target(document).issue() == null) {
                 unavailableSurfaces.remove(candidate);
             } else {
@@ -181,9 +180,7 @@ final class BedTemperatureControls extends VBox {
             @Override
             protected void updateItem(Surface item, boolean empty) {
                 super.updateItem(item, empty);
-                textProperty().unbind();
-                if (item == Surface.CUSTOM && !empty) textProperty().bind(customLabel);
-                else setText(empty || item == null ? null : surfaceName(item));
+                setText(empty || item == null ? null : surfaceName(item));
             }
         };
     }
@@ -196,16 +193,8 @@ final class BedTemperatureControls extends VBox {
             case HIGH_TEMP -> translations.translate("print.bed.highTemp");
             case BAMBU_3D_EFFECT -> "Bambu 3D Effect Plate";
             case GRAPHIC_EFFECT -> "Snapmaker Graphic Effect Plate";
-            case CUSTOM -> customLabel.get();
+            case CUSTOM -> translations.translate("print.bed.custom");
         };
-    }
-
-    private String customSurfaceName() {
-        String label = translations.translate("print.bed.custom");
-        if (settings == null || settings.surface() == Surface.CUSTOM) {
-            return label;
-        }
-        return label + " (" + surfaceName(settings.surface()) + ")";
     }
 
     private Integer presetTemperature() {

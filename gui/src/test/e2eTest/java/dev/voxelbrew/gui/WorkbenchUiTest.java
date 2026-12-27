@@ -2690,7 +2690,11 @@ class WorkbenchUiTest {
         choice("print-build-surface", BedSettings.Surface.BAMBU_3D_EFFECT.ordinal());
         assertThat(fx(() -> ((TextField) node("#print-bed-temperature")).getText()))
                 .isEqualTo("60");
-        choice("print-build-surface", BedSettings.Surface.CUSTOM.ordinal());
+        click("print-build-surface");
+        key(KeyCode.END);
+        assertThat(fx(() -> ((ComboBox<?>) node("#print-build-surface")).getValue()))
+                .isEqualTo(BedSettings.Surface.CUSTOM);
+        key(KeyCode.ENTER);
         assertThat(fx(() -> node("#print-bed-temperature").isDisabled())).isFalse();
         assertThat(fx(() -> node("#print-nozzle-temperature").isDisabled())).isTrue();
         assertThat(fx(() -> ((FormulaField) node("#print-bed-temperature")).bounds()))
@@ -2905,10 +2909,32 @@ class WorkbenchUiTest {
                 .isEqualTo(new BedSettings(BedSettings.Surface.TEXTURED_PEI, 60));
         assertThat(fx(() -> node("#print-nozzle-temperature").isDisabled())).isFalse();
         assertThat(fx(() -> node("#print-bed-temperature").isDisabled())).isFalse();
-        choice("print-build-surface", BedSettings.Surface.SMOOTH_PEI.ordinal());
+        var surfaces = fx(() -> (ComboBox<?>) node("#print-build-surface"));
+        var skin = fx(() -> (javafx.scene.control.skin.ComboBoxListViewSkin<?>) surfaces.getSkin());
+        assertThat(fx(() -> ((Labeled) skin.getDisplayNode()).getText())).isEqualTo("Custom");
+        click("print-build-surface");
+        fx(() -> {
+            var popup = skin.getPopupContent();
+            var cells = popup.lookupAll(".list-cell").stream()
+                    .map(ListCell.class::cast)
+                    .filter(cell -> !cell.isEmpty())
+                    .toList();
+            assertThat(cells).hasSize(BedSettings.Surface.values().length);
+            assertThat(cells.stream().filter(cell -> !cell.isDisabled()).map(Labeled::getText))
+                    .containsExactly("Custom");
+            Screenshot.save(
+                    popup,
+                    Path.of(System.getProperty("voxelbrew.ui.artifacts"), "slicer-custom-material-surfaces.png"));
+            return null;
+        });
+        key(KeyCode.HOME);
+        key(KeyCode.ENTER);
+        assertThat(fx(surfaces::getValue)).isEqualTo(BedSettings.Surface.CUSTOM);
+        assertThat(BedSettings.read(document().printSetup()))
+                .isEqualTo(new BedSettings(BedSettings.Surface.TEXTURED_PEI, 60));
         assertThat(fx(combo::getValue)).isEqualTo("custom");
         assertThat(document().printSetup().materialId()).isEqualTo("TPU");
-        assertThat(fx(() -> node("#print-bed-temperature").isDisabled())).isTrue();
+        assertThat(fx(() -> node("#print-bed-temperature").isDisabled())).isFalse();
         String oldPlate = document().printSetup().activePlateId();
         click("print-add-plate");
         ready();
@@ -2921,9 +2947,28 @@ class WorkbenchUiTest {
         assertThat(document().printSetup().activePlateId()).isEqualTo(oldPlate);
         assertThat(fx(combo::getValue)).isEqualTo("custom");
         assertThat(document().printSetup().materialId()).isEqualTo("TPU");
-        choice("print-material", materials.indexOf("custom"));
+        fx(() -> {
+            var controller = workbench.controller();
+            controller.printSetup(new BedSettings(BedSettings.Surface.SMOOTH_PEI, null)
+                    .apply(controller.snapshot().document().printSetup()));
+            return null;
+        });
+        ready();
+        assertThat(fx(surfaces::getValue)).isEqualTo(BedSettings.Surface.CUSTOM);
+        assertThat(fx(() -> node("#print-bed-temperature").isDisabled())).isFalse();
+        click("print-build-surface");
+        key(KeyCode.HOME);
+        key(KeyCode.ENTER);
         assertThat(BedSettings.read(document().printSetup()))
-                .isEqualTo(new BedSettings(BedSettings.Surface.SMOOTH_PEI, 60));
+                .isEqualTo(new BedSettings(BedSettings.Surface.SMOOTH_PEI, null));
+        text("print-bed-temperature", "55");
+        key(KeyCode.ENTER);
+        assertThat(BedSettings.read(document().printSetup()))
+                .isEqualTo(new BedSettings(BedSettings.Surface.SMOOTH_PEI, 55));
+        choice("print-material", materials.indexOf("TPU"));
+        choice("print-build-surface", BedSettings.Surface.TEXTURED_PEI.ordinal());
+        assertThat(fx(surfaces::getValue)).isEqualTo(BedSettings.Surface.TEXTURED_PEI);
+        assertThat(fx(() -> node("#print-bed-temperature").isDisabled())).isTrue();
     }
 
     private void showBedTemperatureProcessTab() throws Exception {

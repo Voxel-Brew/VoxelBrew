@@ -11,6 +11,7 @@ import dev.voxelbrew.engine.model.*;
 import dev.voxelbrew.engine.persistence.DocumentCodec;
 import dev.voxelbrew.engine.persistence.proto.DocumentProto;
 import dev.voxelbrew.engine.printing.*;
+import dev.voxelbrew.engine.printing.BedSettings;
 import dev.voxelbrew.exporter.printing.PrusaConfiguration;
 import dev.voxelbrew.importer.*;
 import java.nio.file.*;

@@ -8,6 +8,7 @@ import dev.voxelbrew.api.slicer.SlicerProviderRegistry;
 import dev.voxelbrew.api.userconfig.UserConfigService;
 import dev.voxelbrew.engine.model.*;
 import dev.voxelbrew.engine.printing.*;
+import dev.voxelbrew.engine.printing.BedSettings;
 import dev.voxelbrew.importer.DocumentSource;
 import dev.voxelbrew.printer.ProfileHardware;
 import dev.voxelbrew.slicer.SliceService;

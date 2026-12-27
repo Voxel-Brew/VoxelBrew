@@ -1264,6 +1264,31 @@ class WorkflowTest {
     }
 
     @Test
+    void throughAllCutAcceptsAnOffsetRectangleAndTracksThickness() throws Exception {
+        String file = directory.resolve("rectangular through cut.vxb").toString();
+        run(0, "document", "new", file);
+        run(0, "designer", "sketch", "rectangle", file, "--id=base", "--width=40", "--height=30");
+        run(0, "designer", "solid", "extrude", file, "--id=block", "--sketch=base", "--distance=8");
+        run(
+                0,
+                "designer",
+                "sketch",
+                "rectangle",
+                file,
+                "--id=slot",
+                "--x=10",
+                "--y=10",
+                "--width=8",
+                "--height=6",
+                "--offset-z=-1");
+        run(0, "designer", "solid", "cut", file, "--id=slot-cut", "--sketch=slot", "--body-feature=block");
+        assertVolume(9216, run(0, "designer", "inspect", file));
+
+        run(0, "designer", "feature", "set", file, "--feature=block", "--field=distance", "--value=12");
+        assertVolume(13824, run(0, "designer", "inspect", file));
+    }
+
+    @Test
     void splitPlacementSupportAndSlicingAcrossFreshProcesses() throws Exception {
         String file = directory.resolve("manufacturing fixture.vxb").toString();
         run(0, "document", "new", file);

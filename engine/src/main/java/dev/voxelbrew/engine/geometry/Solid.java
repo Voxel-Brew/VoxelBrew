@@ -7,6 +7,9 @@ import dev.voxelbrew.api.model.construction.ConstructionGeometry.Axis;
 import dev.voxelbrew.api.model.geometry.Bounds;
 import dev.voxelbrew.api.model.geometry.PlanarFace;
 import dev.voxelbrew.api.model.geometry.PlanarProfile;
+import dev.voxelbrew.api.model.mesh.MeshData;
+import dev.voxelbrew.api.model.mesh.MeshOptions;
+import dev.voxelbrew.api.model.mesh.MeshValidation;
 import dev.voxelbrew.api.model.sketch.SketchGeometry.Vec;
 import java.util.List;
 import javax.measure.Quantity;
@@ -482,11 +485,19 @@ public final class Solid implements AutoCloseable {
     /**
      * Detached mesh; face IDs are local to this tessellation, never persistent feature references.
      */
-    public dev.voxelbrew.api.model.mesh.MeshData tessellate(dev.voxelbrew.api.model.mesh.MeshOptions options) {
+    public MeshData tessellate(MeshOptions options) {
         synchronized (lock) {
             requireOpen();
-            return TessellationCleanup.removeCollapsedTriangles(NativeKernel.tessellate(
-                    token, options.chordToleranceMm(), value(options.angularTolerance(), RADIAN)));
+            var result = NativeKernel.tessellateWithStatus(
+                    token, options.chordToleranceMm(), value(options.angularTolerance(), RADIAN));
+            var mesh = TessellationCleanup.removeCollapsedTriangles(result.mesh());
+            if (result.openWireWarning()) {
+                var report = MeshValidation.inspect(mesh);
+                if (report.triangles() == 0 || !report.closed()) {
+                    throw new GeometryException("Tessellation did not close an open wire: " + report);
+                }
+            }
+            return mesh;
         }
     }
 

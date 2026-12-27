@@ -3,16 +3,22 @@ package dev.voxelbrew.cli;
 import static org.assertj.core.api.Assertions.*;
 
 import dev.voxelbrew.api.model.*;
+import dev.voxelbrew.api.model.mesh.MeshOptions;
+import dev.voxelbrew.api.model.printing.MeshGeometry;
 import dev.voxelbrew.api.model.sketch.SketchGeometry;
 import dev.voxelbrew.engine.model.*;
 import dev.voxelbrew.engine.persistence.DocumentCodec;
+import dev.voxelbrew.engine.printing.ManufacturingModels;
 import dev.voxelbrew.exporter.DocumentWriter;
 import dev.voxelbrew.importer.DocumentReader;
 import java.io.*;
 import java.nio.file.*;
+import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 /** CLI/service integration in-process; real OCCT and atomic document codecs, no child JVM. */
 class WorkspaceIntegrationTest {
@@ -635,5 +641,31 @@ class WorkspaceIntegrationTest {
                 model.placedMesh(model.instances().getFirst()));
         assertThat(bounds.minZ()).isCloseTo(5, org.assertj.core.data.Offset.offset(0.001));
         assertThat(bounds.maxZ() - bounds.minZ()).isCloseTo(40, org.assertj.core.data.Offset.offset(0.001));
+    }
+
+    @ParameterizedTest
+    @CsvSource(
+            value = {"default, 2", "--gap=6, 6", "--gap=0, 0"},
+            nullValues = "default")
+    void placementArrangeUsesDefaultGapUnlessOverridden(String gapOption, double expectedGap) throws Exception {
+        Path file = part("arrangement");
+        var session = new ModelSession(DocumentReader.load(file));
+        var setup = session.document()
+                .printSetup()
+                .withInstances(List.of(
+                        new BodyInstance("left", "solid.body", Transform.translation(10, 10, 0)),
+                        new BodyInstance("right", "solid.body", Transform.translation(100, 10, 0))));
+        session.setPrintSetup(setup);
+        DocumentWriter.save(session.document(), file, true);
+
+        var args = new ArrayList<>(List.of("slicer", "placement", "arrange", file.toString()));
+        if (gapOption != null) args.add(gapOption);
+        assertThat(run(args.toArray(String[]::new))).as(output).isZero();
+
+        var model = ManufacturingModels.evaluate(DocumentReader.load(file), MeshOptions.DEFAULT);
+        var left = MeshGeometry.bounds(model.placedMesh(model.instances().getFirst()));
+        var right = MeshGeometry.bounds(model.placedMesh(model.instances().getLast()));
+        assertThat(right.minX() - left.maxX()).isCloseTo(expectedGap, within(1e-7));
+        assertThat(right.minY()).isCloseTo(left.minY(), within(1e-7));
     }
 }

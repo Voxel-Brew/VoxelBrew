@@ -2,6 +2,7 @@ package dev.voxelbrew.engine.sketch;
 
 import static dev.voxelbrew.api.model.sketch.SketchGeometry.*;
 
+import dev.voxelbrew.api.model.Feature;
 import dev.voxelbrew.api.model.geometry.PlanarProfile;
 import dev.voxelbrew.api.model.sketch.SketchCurves;
 import dev.voxelbrew.api.model.sketch.SketchGeometry;
@@ -40,6 +41,32 @@ public final class SketchProfiles {
                     "Profile contains separate regions; choose one region or extrude them as separate bodies");
         }
         return regions.getFirst().profile();
+    }
+
+    /** Resolves a primitive profile or selected constrained regions into closed kernel profiles. */
+    public static List<PlanarProfile> closedProfiles(Feature.Sketch sketch, String profileId) {
+        return switch (sketch.profile()) {
+            case Feature.Rectangle rectangle -> {
+                double x = rectangle.x(), y = rectangle.y();
+                double right = x + rectangle.width(), top = y + rectangle.height();
+                yield List.of(new PlanarProfile(List.of(List.of(
+                        line(x, y, right, y), line(right, y, right, top),
+                        line(right, top, x, top), line(x, top, x, y)))));
+            }
+            case Feature.Circle circle ->
+                List.of(new PlanarProfile(List.of(List.of(new PlanarProfile.Segment(
+                        PlanarProfile.Kind.CIRCLE,
+                        List.of(circle.centerX(), circle.centerY(), circle.diameter() / 2),
+                        false)))));
+            case Feature.Constrained ignored ->
+                referencedRegions(sketch, profileId).stream()
+                        .map(Region::profile)
+                        .toList();
+        };
+    }
+
+    private static PlanarProfile.Segment line(double x, double y, double a, double b) {
+        return new PlanarProfile.Segment(PlanarProfile.Kind.LINE, List.of(x, y, a, b), false);
     }
 
     /** Unbranched open components of the sketch, with stable references to the original curves. */

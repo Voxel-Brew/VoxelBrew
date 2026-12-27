@@ -61,6 +61,7 @@ final class BedTemperatureControls extends VBox {
         temperatureLabel.setLabelFor(temperature);
         reset = new Button(translations.translate("print.bed.reset"));
         reset.setId("print-bed-temperature-reset");
+        UiHelp.install(reset, translations);
         status.setId("print-bed-temperature-status");
         status.setWrapText(true);
         getChildren().addAll(surfaceLabel, surface, temperatureLabel, new HBox(8, temperature, reset), status);

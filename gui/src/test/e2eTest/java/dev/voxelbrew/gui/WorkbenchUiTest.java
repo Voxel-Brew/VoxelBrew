@@ -2723,7 +2723,7 @@ class WorkbenchUiTest {
                 .toList();
         var left = bounds.getFirst();
         var right = bounds.getLast();
-        assertThat(right.minX() - left.maxX()).isCloseTo(0, org.assertj.core.data.Offset.offset(1e-7));
+        assertThat(right.minX() - left.maxX()).isCloseTo(2, org.assertj.core.data.Offset.offset(1e-7));
         assertThat(right.minY()).isCloseTo(left.minY(), org.assertj.core.data.Offset.offset(1e-7));
         assertThat(left.minZ()).isCloseTo(0, org.assertj.core.data.Offset.offset(1e-7));
         assertThat(right.minZ()).isCloseTo(0, org.assertj.core.data.Offset.offset(1e-7));

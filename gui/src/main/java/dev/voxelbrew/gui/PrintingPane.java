@@ -1875,7 +1875,7 @@ final class PrintingPane extends BorderPane implements AutoCloseable {
     private void autoArrange() {
         if (model == null || !document.canExport() || jobs.running()) return;
         cancelDrag();
-        var arranged = PrintArrangement.arrange(model, 0);
+        var arranged = PrintArrangement.arrange(model, PrintArrangement.DEFAULT_GAP_MM);
         if (arranged.isEmpty()) {
             status.setText(translations.translate("print.autoArrangeFailed"));
             return;

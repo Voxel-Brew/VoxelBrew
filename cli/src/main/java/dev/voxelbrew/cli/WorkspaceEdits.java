@@ -7,6 +7,7 @@ import dev.voxelbrew.api.model.parameters.Expressions;
 import dev.voxelbrew.api.model.parameters.ParameterSet;
 import dev.voxelbrew.api.model.parameters.ParameterUnit;
 import dev.voxelbrew.engine.model.*;
+import dev.voxelbrew.engine.printing.PrintArrangement;
 import dev.voxelbrew.engine.sketch.SketchProfiles;
 import dev.voxelbrew.importer.DocumentSource;
 import java.nio.file.Path;
@@ -332,8 +333,7 @@ final class WorkspaceEdits {
                         session.document(), dev.voxelbrew.api.model.mesh.MeshOptions.DEFAULT, value(s, "--plugin-dir"));
                 var setup = session.document().printSetup();
                 if (operation.equals("arrange")) {
-                    setup = setup.withInstances(dev.voxelbrew.engine.printing.PrintArrangement.arrange(
-                                    model, number(s, "--gap"))
+                    setup = setup.withInstances(PrintArrangement.arrange(model, number(s, "--gap"))
                             .orElseThrow(() -> new IllegalArgumentException("Objects cannot fit on the plate")));
                 } else {
                     String selected = value(s, "--instance");
@@ -356,8 +356,15 @@ final class WorkspaceEdits {
                 session.setPrintSetup(setup);
                 return save(s, session);
             });
-            if (operation.equals("arrange")) option(spec, "--gap", Double.class, false, "0", "Minimum spacing in mm");
-            else {
+            if (operation.equals("arrange")) {
+                option(
+                        spec,
+                        "--gap",
+                        Double.class,
+                        false,
+                        Double.toString(PrintArrangement.DEFAULT_GAP_MM),
+                        "Minimum spacing in mm (default ${DEFAULT-VALUE})");
+            } else {
                 option(spec, "--instance", String.class, false, null, "Instance ID");
                 option(spec, "--all", boolean.class, false, "false", "Orient every instance on the active plate");
             }

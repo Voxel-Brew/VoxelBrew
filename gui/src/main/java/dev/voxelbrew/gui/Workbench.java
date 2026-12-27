@@ -66,7 +66,7 @@ public final class Workbench extends BorderPane implements AutoCloseable {
     private final Path pluginDirectory;
 
     private final ProjectBackups backups;
-    private final javafx.animation.Timeline backupTimer;
+    private final javafx.animation.Timeline maintenanceTimer;
 
     private final ExporterProviderRegistry registry;
 
@@ -775,9 +775,6 @@ public final class Workbench extends BorderPane implements AutoCloseable {
         }
         backups = new ProjectBackups(controller, configurationStore.backupsFolder(), backupSettings);
         controller.projectOpener(this::openWithRecovery);
-        backupTimer = new javafx.animation.Timeline(
-                new javafx.animation.KeyFrame(Duration.seconds(1), event -> backups.check(System.nanoTime())));
-        backupTimer.setCycleCount(javafx.animation.Animation.INDEFINITE);
         exportNotificationDurationMillis = loadNotificationDuration(configurationStore);
         this.recentFiles = recentFiles;
         this.viewport = new Viewport(translations);
@@ -1092,10 +1089,19 @@ public final class Workbench extends BorderPane implements AutoCloseable {
         progress.setMaxSize(16, 16);
         status.setId("status");
         status.setWrapText(true);
+        String mcpOff = translations.translate("mcp.status.off");
+        var mcpStatus = new Label(mcpOff);
+        mcpStatus.setId("mcp-status");
+        mcpStatus.setMinWidth(Region.USE_PREF_SIZE);
         var statusSpacer = new Region();
         HBox.setHgrow(statusSpacer, Priority.ALWAYS);
         var statusbar = new HBox(
-                10, progress, status, statusSpacer, new Label(translations.translate("gui.mm_occt_7_9_grid_10_mm")));
+                10,
+                progress,
+                status,
+                statusSpacer,
+                mcpStatus,
+                new Label(translations.translate("gui.mm_occt_7_9_grid_10_mm")));
         statusbar.getStyleClass().add("status-strip");
         design.setBottom(new VBox(timeline, statusbar));
         installViewportSelection();
@@ -1104,7 +1110,14 @@ public final class Workbench extends BorderPane implements AutoCloseable {
             refresh();
             if (!closed) backups.check(System.nanoTime());
         });
-        backupTimer.play();
+        maintenanceTimer = new javafx.animation.Timeline(new javafx.animation.KeyFrame(Duration.seconds(1), event -> {
+            backups.check(System.nanoTime());
+            var clients = mcpServer.connectedClients();
+            mcpStatus.setText(
+                    clients.isPresent() ? translations.translate("mcp.status.connected", clients.getAsInt()) : mcpOff);
+        }));
+        maintenanceTimer.setCycleCount(javafx.animation.Animation.INDEFINITE);
+        maintenanceTimer.play();
         windowFocus = (o, old, focused) -> {
             if (!closed && focused && appearanceChoice == Appearance.Choice.SYSTEM) applyAppearance();
         };
@@ -4505,7 +4518,7 @@ public final class Workbench extends BorderPane implements AutoCloseable {
         if (closed) return;
         closed = true;
         stage.getProperties().remove(Workbench.class);
-        backupTimer.stop();
+        maintenanceTimer.stop();
         if (gcodeWindow != null) gcodeWindow.close();
         if (exportNotification != null) exportNotification.hide();
         quickMenus.forEach(QuickMenu::close);

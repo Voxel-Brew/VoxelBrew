@@ -8424,6 +8424,7 @@ class WorkbenchUiTest {
 
     @Test
     void mcpCredentialsStartMaskedAndCanBeRevealed() throws Exception {
+        assertMcpStatus("MCP: Off");
         click("menu-settings");
         click("mcp-server");
         assertThat(fx(() -> node("#mcp-client-setup").isDisabled())).isTrue();
@@ -8445,8 +8446,29 @@ class WorkbenchUiTest {
                     stage.getScene(), Path.of(System.getProperty("voxelbrew.ui.artifacts"), "mcp-settings.png"));
             return null;
         });
+        key(KeyCode.ESCAPE);
+        assertMcpStatus("MCP: 0 connected");
+        fx(() -> {
+            Screenshot.save(
+                    stage.getScene(), Path.of(System.getProperty("voxelbrew.ui.artifacts"), "mcp-status-bar.png"));
+            return null;
+        });
+        click("menu-settings");
+        click("mcp-server");
         click("mcp-stop");
         key(KeyCode.ESCAPE);
+        assertMcpStatus("MCP: Off");
+    }
+
+    private void assertMcpStatus(String expected) throws Exception {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        String actual;
+        do {
+            actual = fx(() -> ((Label) node("#mcp-status")).getText());
+            if (expected.equals(actual)) return;
+            Thread.sleep(25);
+        } while (System.nanoTime() < deadline);
+        assertThat(actual).isEqualTo(expected);
     }
 
     @Test

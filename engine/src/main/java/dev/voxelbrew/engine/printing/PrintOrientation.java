@@ -15,6 +15,7 @@ public final class PrintOrientation {
     private static final int MAX_TILT_CANDIDATES = 32;
     private static final int NORMAL_BUCKET_SCALE = 100;
     private static final double CONTACT_TOLERANCE_MM = 1e-4;
+    private static final double MIN_CONTACT_FRACTION = 0.1;
     private static final double OVERHANG_LIMIT = Math.sqrt(0.5);
 
     private record Direction(double x, double y, double z) {
@@ -35,16 +36,16 @@ public final class PrintOrientation {
     private record Candidate(Direction normal, double area) {}
 
     private record Score(double overhang, double contact, double height) {
-        boolean betterThan(Score other, double areaTolerance) {
-            if (contact == 0) return false;
-            if (other.contact == 0) return true;
+        boolean betterThan(Score other, double minimumContact, double areaTolerance) {
+            if (contact == 0 || contact < minimumContact) return false;
+            if (other.contact < minimumContact) return true;
             if (Math.abs(overhang - other.overhang) > areaTolerance) return overhang < other.overhang;
             if (Math.abs(contact - other.contact) > areaTolerance) return contact > other.contact;
             return height < other.height - CONTACT_TOLERANCE_MM;
         }
     }
 
-    /** Favor feasible bed contact, fewer steep overhangs, and a compact placement. */
+    /** Favor substantial bed contact, fewer steep overhangs, and a compact placement. */
     public static Transform autoOrient(MeshData mesh, Transform current) {
         var tilt = bestTilt(mesh, current);
         var world = MeshGeometry.transform(mesh, current);
@@ -96,18 +97,25 @@ public final class PrintOrientation {
 
         var matrix = current.matrix();
         var down = new Direction(-matrix[8], -matrix[9], -matrix[10]);
-        var best = down;
-        var bestScore = score(mesh, facets, down);
+        var scores = new LinkedHashMap<Direction, Score>();
+        scores.put(down, score(mesh, facets, down));
         // Group near-parallel facets and bound the number of whole-mesh scoring passes.
-        var candidates = directions.values().stream()
+        directions.values().stream()
                 .sorted(Comparator.comparingDouble(Candidate::area).reversed())
                 .limit(MAX_TILT_CANDIDATES)
-                .toList();
-        for (var candidate : candidates) {
-            var score = score(mesh, facets, candidate.normal());
-            if (score.betterThan(bestScore, totalArea * 1e-9)) {
-                best = candidate.normal();
-                bestScore = score;
+                .forEach(candidate ->
+                        scores.computeIfAbsent(candidate.normal(), direction -> score(mesh, facets, direction)));
+
+        // Require a share of the available bed contact before comparing overhangs.
+        double minimumContact = MIN_CONTACT_FRACTION
+                * scores.values().stream().mapToDouble(Score::contact).max().orElseThrow();
+        double areaTolerance = totalArea * 1e-9;
+        var best = down;
+        var bestScore = scores.get(down);
+        for (var entry : scores.entrySet()) {
+            if (entry.getValue().betterThan(bestScore, minimumContact, areaTolerance)) {
+                best = entry.getKey();
+                bestScore = entry.getValue();
             }
         }
         if (best == down) return Transform.IDENTITY;

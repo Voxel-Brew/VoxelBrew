@@ -7,6 +7,7 @@ import dev.voxelbrew.api.model.mesh.MeshData;
 import dev.voxelbrew.api.model.printing.MeshGeometry;
 import dev.voxelbrew.api.model.printing.SupportVolume;
 import dev.voxelbrew.engine.model.*;
+import java.util.Arrays;
 import org.junit.jupiter.api.Test;
 
 /** Analytic mesh fixtures: no kernel, display, native libraries or external processes. */
@@ -108,6 +109,79 @@ class PrintOrientationTest {
         assertThat(after.minX() + after.maxX()).isCloseTo(before.minX() + before.maxX(), tolerance);
         assertThat(after.minY() + after.maxY()).isCloseTo(before.minY() + before.maxY(), tolerance);
         assertThat(PrintOrientation.autoOrient(mesh, result)).isSameAs(result);
+    }
+
+    @Test
+    void automaticOrientationPrefersBroadBedContactToAChamferWithFewerOverhangs() {
+        // The enclosed cavity gives each axis-aligned pose an unsupported ceiling.
+        // The diagonal chamfer has fewer overhangs but only a narrow strip of contact.
+        double[][] vertices = {
+            // Chamfered profile at y=0 and y=40.
+            {-60, 0, 0},
+            {-0.45, 0, 0},
+            {0, 0, 0.45},
+            {0, 0, 8},
+            {-60, 0, 8},
+            {-60, 40, 0},
+            {-0.45, 40, 0},
+            {0, 40, 0.45},
+            {0, 40, 8},
+            {-60, 40, 8},
+            // Cavity floor and ceiling.
+            {-31, 19, 3},
+            {-29, 19, 3},
+            {-29, 21, 3},
+            {-31, 21, 3},
+            {-31, 19, 5},
+            {-29, 19, 5},
+            {-29, 21, 5},
+            {-31, 21, 5}
+        };
+        int[][] triangles = {
+            // End caps.
+            {4, 0, 1},
+            {4, 1, 2},
+            {4, 2, 3},
+            {9, 6, 5},
+            {9, 7, 6},
+            {9, 8, 7},
+            // Outer walls, including the chamfer.
+            {0, 5, 6},
+            {0, 6, 1},
+            {1, 6, 7},
+            {1, 7, 2},
+            {2, 7, 8},
+            {2, 8, 3},
+            {3, 8, 9},
+            {3, 9, 4},
+            {4, 9, 5},
+            {4, 5, 0},
+            // Cavity faces wind toward the void.
+            {10, 11, 12},
+            {10, 12, 13},
+            {14, 16, 15},
+            {14, 17, 16},
+            {10, 15, 11},
+            {10, 14, 15},
+            {11, 16, 12},
+            {11, 15, 16},
+            {12, 17, 13},
+            {12, 16, 17},
+            {13, 14, 10},
+            {13, 17, 14}
+        };
+        var mesh = new MeshData(
+                Arrays.stream(vertices).flatMapToDouble(Arrays::stream).toArray(),
+                Arrays.stream(triangles).flatMapToInt(Arrays::stream).toArray(),
+                new int[triangles.length]);
+
+        for (var current : new Transform[] {Transform.IDENTITY, Transform.rotation(0, 45, 0)}) {
+            var before = MeshGeometry.bounds(MeshGeometry.transform(mesh, current));
+            var result = PrintOrientation.autoOrient(mesh, current);
+            var after = MeshGeometry.bounds(MeshGeometry.transform(mesh, result));
+            assertThat(after.maxZ() - after.minZ()).isCloseTo(8, within(1e-8));
+            assertThat(after.minZ()).isCloseTo(before.minZ(), within(1e-8));
+        }
     }
 
     @Test

@@ -2699,6 +2699,48 @@ class WorkbenchUiTest {
     }
 
     @Test
+    void slicerNozzleTemperatureCanBeOverriddenAndResetAfterReopening() throws Exception {
+        openPrepared("plate-5mm.vxb");
+        click("workspace-print");
+        ready();
+        click("print-tab-process");
+        String preset = fx(() -> ((TextField) node("#print-nozzle-temperature")).getText());
+        assertThat(preset).containsOnlyDigits();
+
+        text("print-nozzle-temperature", "301");
+        key(KeyCode.ENTER);
+        assertThat(fx(() -> ((Label) node("#print-nozzle-temperature-status")).getText()))
+                .contains("300");
+        assertThat(fx(() -> node("#print-slice-all").isDisabled())).isTrue();
+        assertThat(NozzleTemperature.read(document().printSetup()).overrideCelsius())
+                .isNull();
+
+        text("print-nozzle-temperature", "225");
+        key(KeyCode.ENTER);
+        assertThat(NozzleTemperature.read(document().printSetup()).overrideCelsius())
+                .isEqualTo(225);
+        Path saved = directory.resolve("nozzle-temperature.vxb");
+        fx(() -> workbench.controller().save(saved, false)).get(20, TimeUnit.SECONDS);
+        fx(() -> workbench.controller().open(saved)).get(20, TimeUnit.SECONDS);
+        ready();
+        click("workspace-print");
+        click("print-tab-process");
+        assertThat(fx(() -> ((TextField) node("#print-nozzle-temperature")).getText()))
+                .isEqualTo("225");
+        fx(() -> {
+            Screenshot.save(
+                    node("#print-nozzle-temperature-settings"),
+                    Path.of(System.getProperty("voxelbrew.ui.artifacts"), "slicer-nozzle-temperature.png"));
+            return null;
+        });
+        click("print-nozzle-temperature-reset");
+        assertThat(fx(() -> ((TextField) node("#print-nozzle-temperature")).getText()))
+                .isEqualTo(preset);
+        assertThat(NozzleTemperature.read(document().printSetup()).overrideCelsius())
+                .isNull();
+    }
+
+    @Test
     void sliceAllPlatesStoresSeparateJobsWithoutChangingSelection() throws Exception {
         ready();
         openPrepared("plate-5mm.vxb");

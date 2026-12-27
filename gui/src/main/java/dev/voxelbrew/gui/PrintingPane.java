@@ -123,6 +123,7 @@ final class PrintingPane extends BorderPane implements AutoCloseable {
 
     private final ComboBox<SlicerInstallation> backends = new ComboBox<>();
     private final BedTemperatureControls bedControls;
+    private final NozzleTemperatureControls nozzleTemperatureControls;
 
     private final ComboBox<SupportVolume.Role> supportRole = new ComboBox<>();
 
@@ -351,6 +352,8 @@ final class PrintingPane extends BorderPane implements AutoCloseable {
                 this::saveProcess,
                 this::invalidateJob);
         bedControls = new BedTemperatureControls(translations, this::saveBedSettings, this::updateSlicingActions);
+        nozzleTemperatureControls =
+                new NozzleTemperatureControls(translations, this::saveNozzleTemperature, this::updateSlicingActions);
         configureWorkspaceControls();
         var placement = placementControls();
         var nozzleRow = new HBox(8, new Label(translations.translate("print.nozzleDiameter")), nozzle);
@@ -362,6 +365,7 @@ final class PrintingPane extends BorderPane implements AutoCloseable {
                 backends,
                 new Label(translations.translate("gui.material")),
                 materials,
+                nozzleTemperatureControls,
                 bedControls,
                 row("print-layer-height", translations.translate("gui.layer_height_mm"), "0.2"),
                 row("print-walls", translations.translate("gui.perimeter_walls"), "2"),
@@ -562,7 +566,7 @@ final class PrintingPane extends BorderPane implements AutoCloseable {
         cancel.setMinWidth(Region.USE_PREF_SIZE);
         HBox.setHgrow(jobStatus, Priority.ALWAYS);
         export3mfButton = button(translations.translate("print.export3mf"), "print-export-3mf", () -> {
-            if (bedControls.applyDraft()) export3mf.run();
+            if (bedControls.applyDraft() && nozzleTemperatureControls.applyDraft()) export3mf.run();
         });
         var actions = new HBox(12, progress, jobStatus, cancel, export3mfButton, sliceAll, slice);
         actions.setAlignment(javafx.geometry.Pos.CENTER_LEFT);
@@ -937,8 +941,9 @@ final class PrintingPane extends BorderPane implements AutoCloseable {
             else {
                 settings.put(SlicerInstallation.SELECTION, installation);
             }
-            return BedSettings.read(setup())
-                    .applyTo(SliceProcessOptions.read(setup()).applyTo(settings));
+            return NozzleTemperature.read(setup())
+                    .applyTo(BedSettings.read(setup())
+                            .applyTo(SliceProcessOptions.read(setup()).applyTo(settings)));
         });
     }
 
@@ -1031,6 +1036,7 @@ final class PrintingPane extends BorderPane implements AutoCloseable {
         }
         materials.setValue(setup().materialId());
         bedControls.load(document.snapshot().document());
+        nozzleTemperatureControls.load(document.snapshot().document());
         backends.setValue(selectedSlicer());
         var p = setup().process();
         sliceProcessFields.load(setup().backendId(), SliceProcessOptions.read(setup()));
@@ -1108,7 +1114,7 @@ final class PrintingPane extends BorderPane implements AutoCloseable {
         boolean placementUnavailable = model == null || model.instances().isEmpty() || unavailable || orienting;
         autoArrange.setDisable(placementUnavailable);
         orientAll.setDisable(placementUnavailable);
-        boolean targetUnavailable = unavailable || !bedControls.valid();
+        boolean targetUnavailable = unavailable || !bedControls.valid() || !nozzleTemperatureControls.valid();
         boolean slicingUnavailable = targetUnavailable || backends.getValue() == null;
         slice.setDisable(slicingUnavailable || validation == null || !validation.valid());
         sliceAll.setDisable(slicingUnavailable
@@ -2052,7 +2058,7 @@ final class PrintingPane extends BorderPane implements AutoCloseable {
     }
 
     private void slice(boolean allPlates) {
-        if (!bedControls.applyDraft()) return;
+        if (!bedControls.applyDraft() || !nozzleTemperatureControls.applyDraft()) return;
         var target = setup().workspaceSettings().get(PrintTarget.PRINTER_ID);
         if (target != null && !printTarget.getItems().contains(target)) {
             throw new IllegalStateException("Selected printer connection is unavailable or references another profile");
@@ -2189,6 +2195,7 @@ final class PrintingPane extends BorderPane implements AutoCloseable {
                 refreshPrintSetup();
             } else if (refreshNames) {
                 bedControls.load(snapshot);
+                nozzleTemperatureControls.load(snapshot);
             }
             workspace.restore(snapshot.uuidGenerator(), setup().workspaceSettings(), pendingWorkspace);
             if (refreshNames) {
@@ -2606,6 +2613,17 @@ final class PrintingPane extends BorderPane implements AutoCloseable {
         var next = settings.apply(setup());
         if (next.equals(setup())) {
             bedControls.load(document.snapshot().document());
+            updateSlicingActions();
+        } else {
+            invalidateJob();
+            commit(next);
+        }
+    }
+
+    private void saveNozzleTemperature(NozzleTemperature setting) {
+        var next = setting.apply(setup());
+        if (next.equals(setup())) {
+            nozzleTemperatureControls.load(document.snapshot().document());
             updateSlicingActions();
         } else {
             invalidateJob();

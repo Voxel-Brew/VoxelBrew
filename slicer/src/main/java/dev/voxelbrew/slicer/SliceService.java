@@ -131,7 +131,9 @@ public class SliceService {
                     "Infill pattern " + options.pattern() + " is unavailable in " + id);
         }
         var bed = BedSettings.read(setup);
-        var settings = bed.applyTo(options.applyTo(PrinterProfileGcode.projectSettings(setup.workspaceSettings())));
+        var nozzle = NozzleTemperature.read(setup);
+        var settings = nozzle.applyTo(
+                bed.applyTo(options.applyTo(PrinterProfileGcode.projectSettings(setup.workspaceSettings()))));
         settings.putAll(filaments.metadata());
         var bedTarget = bed.target(
                 setup,
@@ -150,7 +152,7 @@ public class SliceService {
                         new PrintProfile.Material(
                                 material.id(),
                                 material.filamentDiameter(),
-                                material.nozzleTemperature(),
+                                nozzle.target(material.nozzleTemperature()),
                                 bedTarget.celsius()),
                         profile.process()),
                 model.meshes());

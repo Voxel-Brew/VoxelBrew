@@ -58,4 +58,13 @@ class CuraSlicerBackendTest {
                 .containsEntry("bottom_layers", "0")
                 .containsEntry("initial_bottom_layers", "0");
     }
+
+    @Test
+    void curaOverridesTheNozzleTemperatureForAllLayers() throws Exception {
+        var setup = new NozzleTemperature(225).apply(PrintSetup.empty());
+        var model = new ManufacturingModel("document", "revision", setup, PrintProfile.resolve(setup), Map.of());
+        assertThat(new CuraSlicerBackend().settings(model))
+                .containsEntry("material_print_temperature", "225.0")
+                .containsEntry("material_print_temperature_layer_0", "225.0");
+    }
 }

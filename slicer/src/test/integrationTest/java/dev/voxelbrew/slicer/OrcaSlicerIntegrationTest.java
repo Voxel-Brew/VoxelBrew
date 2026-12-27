@@ -37,8 +37,8 @@ class OrcaSlicerIntegrationTest {
         var setup =
                 session.document().printSetup().withPrinter(ProfileHardware.resolve(catalog.require("bambu-lab-a1")));
         var bed = new BedSettings(BedSettings.Surface.SUPERTACK, 48);
-        session.setPrintSetup(
-                bed.apply(setup.withProfile("orca", setup.printerId(), setup.materialId(), setup.process())));
+        session.setPrintSetup(new NozzleTemperature(215)
+                .apply(bed.apply(setup.withProfile("orca", setup.printerId(), setup.materialId(), setup.process()))));
         var model = PrintingTest.twoFilamentModel(session, true);
         session.setBodyStyle("other.body", new dev.voxelbrew.api.model.BodyStyle("PLA", "#55BB22"));
         var palette = PlateFilaments.from(session.document(), model);
@@ -52,6 +52,8 @@ class OrcaSlicerIntegrationTest {
                 .orElseThrow();
         assertThat(PlateFilaments.read(result.artifact().metadata())).isEqualTo(palette);
         PrintingTest.assertBedTarget(result.job().lines(), 48);
+        assertThat(result.job().lines())
+                .contains("; nozzle_temperature = 215,215", "; nozzle_temperature_initial_layer = 215,215");
         assertThat(result.job().lines())
                 .anyMatch(line ->
                         line.startsWith("; filament_colour") && line.contains("#55BB22") && line.contains("#AA0033"));

@@ -47,6 +47,7 @@ public final class PrusaConfiguration {
         var profile = model.profile();
         var p = profile.process();
         var material = profile.material();
+        var nozzle = NozzleTemperature.read(model.setup());
         String bedTemperature = Integer.toString(BedSettings.read(model.setup()).requireCelsius(model));
         result.put(
                 "bed_shape",
@@ -74,7 +75,7 @@ public final class PrusaConfiguration {
         result.put("filament_diameter", amount(material.filamentDiameterQuantity(), MILLIMETRE));
         result.put("filament_density", material.id().equals("PETG") ? "1.27" : "1.24");
         for (var key : List.of("temperature", "first_layer_temperature")) {
-            result.put(key, amount(material.nozzleTemperatureQuantity(), CELSIUS));
+            result.put(key, Double.toString(nozzle.target(material.nozzleTemperature())));
         }
         for (var key : List.of("bed_temperature", "first_layer_bed_temperature")) {
             result.put(key, bedTemperature);
@@ -129,7 +130,7 @@ public final class PrusaConfiguration {
                 result.put(
                         key,
                         materials.stream()
-                                .map(m -> Integer.toString((int) m.nozzleTemperature()))
+                                .map(m -> Integer.toString((int) nozzle.target(m.nozzleTemperature())))
                                 .collect(Collectors.joining(",")));
             }
             for (String key : List.of("bed_temperature", "first_layer_bed_temperature")) {

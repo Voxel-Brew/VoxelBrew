@@ -2,21 +2,24 @@ package dev.voxelbrew.gui;
 
 import dev.voxelbrew.api.i18n.TranslationService;
 import dev.voxelbrew.api.model.CadDocument;
+import dev.voxelbrew.api.model.parameters.ParameterSet;
+import dev.voxelbrew.api.model.parameters.ParameterUnit;
 import dev.voxelbrew.api.model.printing.NozzleTemperature;
+import dev.voxelbrew.engine.printing.NozzleTemperatureFormula;
 import java.util.Objects;
 import java.util.function.Consumer;
+import java.util.function.Supplier;
 import javafx.scene.control.Button;
 import javafx.scene.control.Label;
-import javafx.scene.control.TextField;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.VBox;
 
 final class NozzleTemperatureControls extends VBox {
-    private final TextField temperature = new TextField();
+    private final FormulaField temperature;
     private final Label status = new Label();
     private final Button reset;
     private final TranslationService translations;
-    private final Consumer<NozzleTemperature> commit;
+    private final Consumer<String> commit;
     private NozzleTemperature setting = new NozzleTemperature(null);
     private String displayed = "";
     private boolean loading;
@@ -37,14 +40,25 @@ final class NozzleTemperatureControls extends VBox {
     }
 
     NozzleTemperatureControls(
-            TranslationService translations, Consumer<NozzleTemperature> commit, Runnable onDraftChanged) {
+            TranslationService translations,
+            Supplier<ParameterSet> parameters,
+            Consumer<String> commit,
+            Runnable onDraftChanged) {
         super(7);
         this.translations = translations;
         this.commit = commit;
         setId("print-nozzle-temperature-settings");
+        temperature = FormulaField.number("", parameters, ParameterUnit.NUMBER, translations)
+                .bounds(NozzleTemperatureFormula.MIN_CELSIUS, true, NozzleTemperature.MAX_CELSIUS, true)
+                .dragStep(1);
         temperature.setId("print-nozzle-temperature");
-        temperature.setPrefColumnCount(5);
         temperature.setPromptText(translations.translate("print.nozzleTemperature.filamentPresets"));
+        temperature.validateWith(value -> {
+            if (value != Math.rint(value)) {
+                throw new IllegalArgumentException(translations.translate("print.bed.wholeNumber"));
+            }
+            NozzleTemperatureFormula.requireIndependent(temperature.expression(), parameters.get());
+        });
         var label = new Label(translations.translate("print.nozzleTemperature.label"));
         label.setLabelFor(temperature);
         reset = new Button(translations.translate("print.bed.reset"));
@@ -52,9 +66,9 @@ final class NozzleTemperatureControls extends VBox {
         UiHelp.install(reset, translations);
         status.setId("print-nozzle-temperature-status");
         status.setWrapText(true);
-        getChildren().addAll(label, new HBox(8, temperature, reset), status);
+        getChildren().addAll(label, temperature, new HBox(8, reset, status));
 
-        reset.setOnAction(event -> commit.accept(new NozzleTemperature(null)));
+        reset.setOnAction(event -> commit.accept(""));
         temperature.setOnAction(event -> applyDraft());
         temperature.focusedProperty().addListener((observable, before, focused) -> {
             if (!focused) applyDraft();
@@ -67,15 +81,22 @@ final class NozzleTemperatureControls extends VBox {
     }
 
     void load(CadDocument document) {
-        setting = NozzleTemperature.read(document.printSetup());
-        displayed = Objects.toString(setting.overrideCelsius(), null);
+        var setup = document.printSetup();
+        setting = NozzleTemperature.read(setup);
+        displayed = NozzleTemperatureFormula.expression(setup);
+        if (displayed.isEmpty()) displayed = Objects.toString(setting.overrideCelsius(), null);
         if (displayed == null) displayed = preset(document);
         loading = true;
         try {
-            temperature.setText(displayed);
+            temperature.setExpression(displayed);
         } finally {
             loading = false;
         }
+        refresh();
+    }
+
+    void refresh() {
+        temperature.refreshFormula();
         updateStatus();
     }
 
@@ -85,34 +106,30 @@ final class NozzleTemperatureControls extends VBox {
 
     boolean applyDraft() {
         if (!loading && valid && changed()) {
-            commit.accept(new NozzleTemperature(NozzleTemperature.parseCelsius(temperature.getText())));
+            commit.accept(temperature.expression());
         }
         return valid;
     }
 
     private boolean changed() {
-        return !temperature.getText().strip().equals(displayed);
+        return !temperature.expression().strip().equals(displayed);
     }
 
     private void updateStatus() {
-        boolean edited = changed();
-        String error = edited ? draftError() : "";
+        boolean manual = changed() || setting.overrideCelsius() != null;
+        String error = manual ? draftError() : "";
         valid = error.isEmpty();
-        boolean manual = edited || setting.overrideCelsius() != null;
         reset.setDisable(!manual);
         String source = translations.translate(manual ? "print.bed.manual" : "print.bed.preset");
         status.setText(valid ? source : error);
     }
 
     private String draftError() {
-        int celsius;
         try {
-            celsius = NozzleTemperature.parseCelsius(temperature.getText());
+            if (!temperature.expression().isBlank()) temperature.integer();
+            return "";
         } catch (IllegalArgumentException invalid) {
-            return translations.translate("print.bed.wholeNumber");
+            return invalid.getMessage();
         }
-        return NozzleTemperature.inRange(celsius)
-                ? ""
-                : translations.translate("print.nozzleTemperature.range", NozzleTemperature.MAX_CELSIUS);
     }
 }

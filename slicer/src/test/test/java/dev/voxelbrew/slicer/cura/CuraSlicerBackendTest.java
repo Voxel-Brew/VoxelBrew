@@ -9,6 +9,8 @@ import java.nio.file.*;
 import java.util.*;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 class CuraSlicerBackendTest {
     @TempDir
@@ -66,5 +68,18 @@ class CuraSlicerBackendTest {
         assertThat(new CuraSlicerBackend().settings(model))
                 .containsEntry("material_print_temperature", "225.0")
                 .containsEntry("material_print_temperature_layer_0", "225.0");
+    }
+
+    @ParameterizedTest
+    @CsvSource({"ABS, 255.0, 100", "ASA, 260.0, 105", "TPU, 235.0, 60"})
+    void curaUsesTheSelectedFilamentPreset(String material, String nozzle, String bed) throws Exception {
+        var defaults = PrintSetup.empty();
+        var setup = defaults.withProfile("cura", defaults.printerId(), material, defaults.process());
+        var model = new ManufacturingModel("document", "revision", setup, PrintProfile.resolve(setup), Map.of());
+        assertThat(new CuraSlicerBackend().settings(model))
+                .containsEntry("material_type", material)
+                .containsEntry("material_print_temperature", nozzle)
+                .containsEntry("material_print_temperature_layer_0", nozzle)
+                .containsEntry("material_bed_temperature", bed);
     }
 }

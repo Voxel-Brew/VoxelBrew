@@ -15,6 +15,8 @@ import java.nio.file.*;
 import java.util.*;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 class PrintingTest {
     @TempDir
@@ -59,6 +61,29 @@ class PrintingTest {
                 .boxed()
                 .toList();
         assertThat(positive).isNotEmpty().containsOnly((double) target);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"ABS, 255, 100", "ASA, 260, 105", "TPU, 235, 60"})
+    void prusaUsesNewMaterialPresets(String material, int nozzle, int bed) throws Exception {
+        var session = reference();
+        var setup = session.document().printSetup();
+        session.setPrintSetup(setup.withProfile(setup.backendId(), setup.printerId(), material, setup.process()));
+        var model = ManufacturingModels.evaluate(session.document(), MeshOptions.DEFAULT);
+        var result = SliceService.slice(
+                        new dev.voxelbrew.slicer.prusa.PrusaSlicerProvider(),
+                        model,
+                        PlateFilaments.from(session.document(), model),
+                        SlicerTestSupport.window(Map.of()),
+                        new Cancellation(),
+                        System.out::println)
+                .orElseThrow();
+        assertThat(result.job().lines())
+                .contains(
+                        "; filament_type = " + material,
+                        "; temperature = " + nozzle,
+                        "; first_layer_temperature = " + nozzle);
+        assertBedTarget(result.job().lines(), bed);
     }
 
     @Test

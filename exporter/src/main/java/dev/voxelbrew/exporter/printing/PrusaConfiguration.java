@@ -42,6 +42,16 @@ public final class PrusaConfiguration {
         }
     }
 
+    private static String density(String material) {
+        return switch (material) {
+            case "PETG" -> "1.27";
+            case "ABS" -> "1.04";
+            case "ASA" -> "1.07";
+            case "TPU" -> "1.22";
+            default -> "1.24";
+        };
+    }
+
     public static SortedMap<String, String> settings(ManufacturingModel model) throws IOException {
         var result = readBaseSettings();
         var profile = model.profile();
@@ -73,7 +83,7 @@ public final class PrusaConfiguration {
                 Double.toString(profile.printer().nozzleMm()));
         result.put("filament_type", material.id());
         result.put("filament_diameter", amount(material.filamentDiameterQuantity(), MILLIMETRE));
-        result.put("filament_density", material.id().equals("PETG") ? "1.27" : "1.24");
+        result.put("filament_density", density(material.id()));
         for (var key : List.of("temperature", "first_layer_temperature")) {
             result.put(key, Double.toString(nozzle.target(material.nozzleTemperature())));
         }
@@ -110,9 +120,7 @@ public final class PrusaConfiguration {
                                             p))
                             .material())
                     .toList();
-            String types = slots.stream()
-                    .map(dev.voxelbrew.api.model.BodyStyle::material)
-                    .collect(Collectors.joining(";"));
+            String types = materials.stream().map(PrintProfile.Material::id).collect(Collectors.joining(";"));
             result.put("filament_type", types);
             result.put("filament_settings_id", types);
             result.put(
@@ -123,9 +131,7 @@ public final class PrusaConfiguration {
                     String.join(",", Collections.nCopies(slots.size(), result.get("nozzle_diameter"))));
             result.put(
                     "filament_density",
-                    slots.stream()
-                            .map(slot -> slot.material().equals("PETG") ? "1.27" : "1.24")
-                            .collect(Collectors.joining(",")));
+                    materials.stream().map(filament -> density(filament.id())).collect(Collectors.joining(",")));
             for (String key : List.of("temperature", "first_layer_temperature")) {
                 result.put(
                         key,

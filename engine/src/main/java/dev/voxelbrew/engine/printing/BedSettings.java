@@ -3,6 +3,7 @@ package dev.voxelbrew.engine.printing;
 import dev.voxelbrew.api.model.BodyStyle;
 import dev.voxelbrew.api.model.CadDocument;
 import dev.voxelbrew.api.model.printing.ManufacturingModel;
+import dev.voxelbrew.api.model.printing.PrintProfile;
 import dev.voxelbrew.api.model.printing.PrintSetup;
 import java.util.Arrays;
 import java.util.List;
@@ -82,14 +83,15 @@ public record BedSettings(@NonNull Surface surface, Integer overrideCelsius) {
     public static int maximumCelsius(String printerId) {
         return switch (printerId) {
             case "bambu-lab-a1-mini" -> 80;
-            case "bambu-lab-a1", "bambu-lab-p1s" -> 100;
+            case "bambu-lab-a1", "bambu-lab-p1s", "snapmaker-u1" -> 100;
             default -> 150;
         };
     }
 
     private static Integer preset(Surface surface, String printerId, String material) {
         boolean bambu = printerId.startsWith("bambu-lab-");
-        return switch (material.toUpperCase(Locale.ROOT)) {
+        String id = material.toUpperCase(Locale.ROOT);
+        return switch (id) {
             case "PLA" ->
                 switch (surface) {
                     case GENERIC, SMOOTH_PEI -> 60;
@@ -103,8 +105,29 @@ public record BedSettings(@NonNull Surface surface, Integer overrideCelsius) {
                     case TEXTURED_PEI -> bambu ? 70 : 85;
                     case SUPERTACK -> null;
                 };
+            case "ABS", "ASA" -> surface == Surface.SUPERTACK ? null : engineeringBed(printerId, id);
+            case "TPU" -> surface == Surface.SUPERTACK ? null : flexibleBed(printerId);
             default -> null;
         };
+    }
+
+    private static int engineeringBed(String printerId, String material) {
+        if (printerId.equals("bambu-lab-p1s") && material.equals("ABS")) return 90;
+        if (printerId.startsWith("bambu-lab-") || printerId.equals("snapmaker-u1")) return 100;
+        return standardBed(material);
+    }
+
+    private static int flexibleBed(String printerId) {
+        return switch (printerId) {
+            case "bambu-lab-a1-mini" -> 30;
+            case "bambu-lab-a1" -> 45;
+            case "bambu-lab-p1s" -> 35;
+            default -> standardBed("TPU");
+        };
+    }
+
+    private static int standardBed(String material) {
+        return (int) PrintProfile.materialPreset(material).orElseThrow().bedTemperature();
     }
 
     private static Target checked(int celsius, int max) {

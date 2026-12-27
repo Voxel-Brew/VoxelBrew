@@ -2751,6 +2751,36 @@ class WorkbenchUiTest {
     }
 
     @Test
+    void slicerOffersAdditionalMaterialPresets() throws Exception {
+        openPrepared("plate-5mm.vxb");
+        click("workspace-print");
+        ready();
+        click("print-tab-process");
+        var combo = fx(() -> (ComboBox<?>) node("#print-material"));
+        List<String> materials =
+                fx(() -> combo.getItems().stream().map(Object::toString).toList());
+        assertThat(materials).containsExactly("PLA", "PETG", "ABS", "ASA", "TPU");
+        fx(() -> {
+            combo.show();
+            return null;
+        });
+        fx(() -> {
+            var skin = (javafx.scene.control.skin.ComboBoxListViewSkin<?>) combo.getSkin();
+            Screenshot.save(
+                    skin.getPopupContent(),
+                    Path.of(System.getProperty("voxelbrew.ui.artifacts"), "slicer-material-presets.png"));
+            combo.hide();
+            return null;
+        });
+        choice("print-material", materials.indexOf("TPU"));
+        assertThat(document().printSetup().materialId()).isEqualTo("TPU");
+        assertThat(fx(() -> ((TextField) node("#print-nozzle-temperature")).getText()))
+                .isEqualTo("235");
+        assertThat(fx(() -> ((TextField) node("#print-bed-temperature")).getText()))
+                .isEqualTo("60");
+    }
+
+    @Test
     void sliceAllPlatesStoresSeparateJobsWithoutChangingSelection() throws Exception {
         ready();
         openPrepared("plate-5mm.vxb");

@@ -34,6 +34,27 @@ class BedSettingsTest {
     }
 
     @Test
+    void additionalFilamentsUseTheMaterialAndPrinterBedPresets() {
+        var defaults = PrintSetup.empty();
+        var standard = new BedSettings(GENERIC, null);
+        assertThat(standard.target(defaults, List.of("ABS")).requireCelsius()).isEqualTo(100);
+        assertThat(standard.target(defaults, List.of("ASA")).requireCelsius()).isEqualTo(105);
+        assertThat(standard.target(defaults, List.of("TPU")).requireCelsius()).isEqualTo(60);
+
+        var mini = defaults.withProfile("orca", "bambu-lab-a1-mini", "PLA", defaults.process());
+        var textured = new BedSettings(TEXTURED_PEI, null);
+        assertThat(textured.target(mini, List.of("TPU")).requireCelsius()).isEqualTo(30);
+        assertThat(textured.target(mini, List.of("ABS")).issue()).isEqualTo(BedSettings.Issue.OUTSIDE_PRINTER_RANGE);
+        assertThat(new BedSettings(SUPERTACK, null).target(mini, List.of("TPU")).issue())
+                .isEqualTo(BedSettings.Issue.NO_PRESET);
+
+        var u1 = defaults.withProfile("prusa-slicer", "snapmaker-u1", "ASA", defaults.process());
+        assertThat(standard.target(u1, List.of()).requireCelsius()).isEqualTo(100);
+        assertThat(new BedSettings(GENERIC, 105).target(u1, List.of()).issue())
+                .isEqualTo(BedSettings.Issue.OUTSIDE_PRINTER_RANGE);
+    }
+
+    @Test
     void oneManualValueResolvesConflictsAndPersistsAcrossPlates() throws Exception {
         var setup = PrintSetup.empty().addPlate("other");
         var materials = List.of("PLA", "PETG");

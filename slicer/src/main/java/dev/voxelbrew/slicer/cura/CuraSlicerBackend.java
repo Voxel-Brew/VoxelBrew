@@ -178,6 +178,7 @@ public final class CuraSlicerBackend implements ProcessSlicer {
                 "skin_line_width")) {
             result.put(key, Double.toString(profile.printer().nozzleMm()));
         }
+        result.put("material_type", profile.material().id());
         result.put("material_diameter", Double.toString(profile.material().filamentDiameter()));
         String nozzleTemperature = Double.toString(
                 NozzleTemperature.read(model.setup()).target(profile.material().nozzleTemperature()));
@@ -268,7 +269,7 @@ public final class CuraSlicerBackend implements ProcessSlicer {
                 arguments.addAll(List.of(
                         "-e" + i,
                         "-s",
-                        "material_type=" + slot.material(),
+                        "material_type=" + material.id(),
                         "-s",
                         "material_color=" + slot.color(),
                         "-s",

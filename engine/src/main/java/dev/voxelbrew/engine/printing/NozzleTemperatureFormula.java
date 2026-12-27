@@ -31,16 +31,18 @@ public class NozzleTemperatureFormula {
 
     public static PrintSetup apply(PrintSetup setup, String expression, ParameterSet parameters) {
         String input = expression.strip();
-        if (input.isEmpty()) {
-            var settings = new NozzleTemperature(null).applyTo(setup.workspaceSettings());
-            settings.remove(KEY);
-            return setup.withWorkspaceSettings(settings);
-        }
+        if (input.isEmpty()) return setup.withWorkspaceSettings(clear(setup.workspaceSettings()));
         var temperature = evaluate(input, parameters.withPrintSetup(setup));
         var settings = temperature.applyTo(setup.workspaceSettings());
         if (input.equals(temperature.overrideCelsius().toString())) settings.remove(KEY);
         else settings.put(KEY, input);
         return setup.withWorkspaceSettings(settings);
+    }
+
+    static Map<String, String> clear(Map<String, String> settings) {
+        var result = new NozzleTemperature(null).applyTo(settings);
+        result.remove(KEY);
+        return result;
     }
 
     public static PrintSetup resolve(PrintSetup setup, ParameterSet parameters) {

@@ -4,13 +4,12 @@ import dev.voxelbrew.api.i18n.TranslationService;
 import dev.voxelbrew.api.model.CadDocument;
 import dev.voxelbrew.engine.printing.BedSettings;
 import dev.voxelbrew.engine.printing.BedSettings.Surface;
+import dev.voxelbrew.engine.printing.CustomTemperatures;
 import java.util.Objects;
 import java.util.function.Consumer;
-import javafx.scene.control.Button;
 import javafx.scene.control.ComboBox;
 import javafx.scene.control.Label;
 import javafx.scene.control.TextField;
-import javafx.scene.layout.HBox;
 import javafx.scene.layout.VBox;
 import javafx.util.StringConverter;
 
@@ -18,12 +17,12 @@ final class BedTemperatureControls extends VBox {
     private final ComboBox<Surface> surface = new ComboBox<>();
     private final TextField temperature = new TextField();
     private final Label status = new Label();
-    private final Button reset;
     private final TranslationService translations;
     private final Consumer<BedSettings> commit;
     private BedSettings settings;
     private BedSettings.Target target;
     private String displayed = "";
+    private boolean custom;
     private boolean loading;
     private boolean valid = true;
 
@@ -59,19 +58,15 @@ final class BedTemperatureControls extends VBox {
         temperature.setPrefColumnCount(5);
         var temperatureLabel = new Label(translations.translate("print.bed.temperature"));
         temperatureLabel.setLabelFor(temperature);
-        reset = new Button(translations.translate("print.bed.reset"));
-        reset.setId("print-bed-temperature-reset");
-        UiHelp.install(reset, translations);
         status.setId("print-bed-temperature-status");
         status.setWrapText(true);
-        getChildren().addAll(surfaceLabel, surface, temperatureLabel, new HBox(8, temperature, reset), status);
+        getChildren().addAll(surfaceLabel, surface, temperatureLabel, temperature, status);
 
         surface.setOnAction(event -> {
             if (!loading && surface.getValue() != null) {
                 commit.accept(new BedSettings(surface.getValue(), settings.overrideCelsius()));
             }
         });
-        reset.setOnAction(event -> commit.accept(new BedSettings(settings.surface(), null)));
         temperature.setOnAction(event -> applyDraft());
         temperature.focusedProperty().addListener((observable, before, focused) -> {
             if (!focused) applyDraft();
@@ -84,13 +79,17 @@ final class BedTemperatureControls extends VBox {
     }
 
     void load(CadDocument document) {
-        settings = BedSettings.read(document.printSetup());
+        var setup = document.printSetup();
+        custom = CustomTemperatures.selected(setup);
+        settings = BedSettings.read(setup);
         target = settings.target(document);
         displayed =
                 Objects.toString(settings.overrideCelsius() != null ? settings.overrideCelsius() : presetValue(), "");
         loading = true;
         try {
             surface.setValue(settings.surface());
+            temperature.setDisable(!custom);
+            temperature.setEditable(custom);
             temperature.setText(displayed);
         } finally {
             loading = false;
@@ -103,7 +102,7 @@ final class BedTemperatureControls extends VBox {
     }
 
     boolean applyDraft() {
-        if (!loading && valid && changed()) {
+        if (!loading && custom && valid && changed()) {
             commit.accept(new BedSettings(settings.surface(), BedSettings.parseCelsius(temperature.getText())));
         }
         return valid;
@@ -118,13 +117,15 @@ final class BedTemperatureControls extends VBox {
     }
 
     private void updateStatus() {
-        boolean edited = changed();
+        boolean edited = custom && changed();
         String message = edited ? draftError() : targetError();
         valid = message.isEmpty();
         boolean manual = edited || settings.overrideCelsius() != null;
-        reset.setDisable(!manual);
         String source =
                 manual ? translations.translate("print.bed.manual") : translations.translate("print.bed.preset");
+        if (!custom && target.issue() != null) {
+            message += " " + translations.translate("print.material.customToEdit");
+        }
         status.setText(valid ? source : message);
     }
 

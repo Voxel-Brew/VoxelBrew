@@ -179,11 +179,10 @@ public final class CuraSlicerBackend implements ProcessSlicer {
             result.put(key, Double.toString(profile.printer().nozzleMm()));
         }
         result.put("material_diameter", Double.toString(profile.material().filamentDiameter()));
-        result.put(
-                "material_print_temperature", Double.toString(profile.material().nozzleTemperature()));
-        result.put(
-                "material_print_temperature_layer_0",
-                Double.toString(profile.material().nozzleTemperature()));
+        String nozzleTemperature = Double.toString(
+                NozzleTemperature.read(model.setup()).target(profile.material().nozzleTemperature()));
+        result.put("material_print_temperature", nozzleTemperature);
+        result.put("material_print_temperature_layer_0", nozzleTemperature);
         String bedTemperature = Integer.toString(BedSettings.read(model.setup()).requireCelsius(model));
         result.put("material_bed_temperature", bedTemperature);
         result.put("material_bed_temperature_layer_0", bedTemperature);
@@ -258,12 +257,14 @@ public final class CuraSlicerBackend implements ProcessSlicer {
         var palette = PlateFilaments.read(request.model().setup().workspaceSettings());
         var slots = palette.slots();
         if (!slots.isEmpty()) {
+            var setup = request.model().setup();
+            var nozzle = NozzleTemperature.read(setup);
             for (int i = 0; i < slots.size(); i++) {
                 var slot = slots.get(i);
-                var setup = request.model().setup();
                 var material = PrintProfile.resolve(setup.withProfile(
                                 setup.backendId(), setup.printerId(), slot.material(), setup.process()))
                         .material();
+                double temperature = nozzle.target(material.nozzleTemperature());
                 arguments.addAll(List.of(
                         "-e" + i,
                         "-s",
@@ -271,9 +272,9 @@ public final class CuraSlicerBackend implements ProcessSlicer {
                         "-s",
                         "material_color=" + slot.color(),
                         "-s",
-                        "material_print_temperature=" + material.nozzleTemperature(),
+                        "material_print_temperature=" + temperature,
                         "-s",
-                        "material_print_temperature_layer_0=" + material.nozzleTemperature(),
+                        "material_print_temperature_layer_0=" + temperature,
                         "-s",
                         "material_bed_temperature=" + settings.get("material_bed_temperature"),
                         "-s",

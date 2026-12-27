@@ -7,7 +7,7 @@ plugins {
 }
 
 dependencies {
-    api("dev.voxelbrew.api:model")
+    api("dev.voxelbrew.api:model:1.0.4")
     add("integrationTestImplementation", project(":importer-impl"))
     add("integrationTestImplementation", project(":exporter-impl"))
     implementation(project(":util"))

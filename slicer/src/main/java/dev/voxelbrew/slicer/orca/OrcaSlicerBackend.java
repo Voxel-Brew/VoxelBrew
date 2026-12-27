@@ -167,6 +167,7 @@ public final class OrcaSlicerBackend implements ProcessSlicer {
             Request request, PlateFilaments palette, JsonObject machine, String bedKey, int bedTemperature)
             throws IOException, SlicerException {
         var base = readPreset("filament");
+        var nozzle = NozzleTemperature.read(request.model().setup());
         Map<String, JsonObject> catalog = null;
         var files = new StringJoiner(";");
         for (var slot : palette.slots()) {
@@ -201,6 +202,12 @@ public final class OrcaSlicerBackend implements ProcessSlicer {
             temperatures.add(Integer.toString(bedTemperature));
             filament.add(bedKey, temperatures);
             filament.add(bedKey + "_initial_layer", temperatures.deepCopy());
+            if (nozzle.overrideCelsius() != null) {
+                var nozzleTemperatures = new JsonArray();
+                nozzleTemperatures.add(nozzle.overrideCelsius().toString());
+                filament.add("nozzle_temperature", nozzleTemperatures);
+                filament.add("nozzle_temperature_initial_layer", nozzleTemperatures.deepCopy());
+            }
             var file = request.workingDirectory()
                     .resolve("filament-" + (palette.slots().indexOf(slot) + 1) + ".json");
             Files.writeString(file, filament.toString());
@@ -295,9 +302,6 @@ public final class OrcaSlicerBackend implements ProcessSlicer {
         overrides.put("brim-width", Double.toString(process.brimWidth()));
         overrides.put("brim-type", process.brimWidth() > 0 ? "outer_only" : "no_brim");
         overrides.put("raft-layers", Integer.toString(process.raftLayers()));
-        var material = request.model().profile().material();
-        overrides.put("nozzle-temperature", Double.toString(material.nozzleTemperature()));
-        overrides.put("nozzle-temperature-initial-layer", Double.toString(material.nozzleTemperature()));
         var bed = BedSettings.read(request.model().setup());
         int bedTemperature = bed.requireCelsius(request.model());
         var bedPreset = BedPreset.forSurface(bed.surface());
@@ -312,8 +316,6 @@ public final class OrcaSlicerBackend implements ProcessSlicer {
         var palette = PlateFilaments.read(request.model().setup().workspaceSettings());
         String filaments = preset("filament").toString();
         if (!palette.slots().isEmpty()) {
-            overrides.remove("nozzle-temperature");
-            overrides.remove("nozzle-temperature-initial-layer");
             filaments = filamentPresets(request, palette, machine, bedKey, bedTemperature);
             overrides.put(
                     "filament-colour",
@@ -323,6 +325,11 @@ public final class OrcaSlicerBackend implements ProcessSlicer {
                                     .map(dev.voxelbrew.api.model.BodyStyle::color)
                                     .toList()));
         } else {
+            var nozzleSetting = NozzleTemperature.read(request.model().setup());
+            double preset = request.model().profile().material().nozzleTemperature();
+            String temperature = Double.toString(nozzleSetting.target(preset));
+            overrides.put("nozzle-temperature", temperature);
+            overrides.put("nozzle-temperature-initial-layer", temperature);
             String argument = bedKey.replace('_', '-');
             overrides.put(argument, Integer.toString(bedTemperature));
             overrides.put(argument + "-initial-layer", Integer.toString(bedTemperature));

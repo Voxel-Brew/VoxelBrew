@@ -41,6 +41,7 @@ import org.fxmisc.richtext.util.UndoUtils;
 
 /** Build placement and actual toolpath preview, sharing all validation and slicing with CLI. */
 final class PrintingPane extends BorderPane implements AutoCloseable {
+    private static final String CUSTOM_MATERIAL = "custom";
     private final SlicerWorkspace workspace = new SlicerWorkspace();
 
     private final Map<String, ButtonBase> quickActions = new LinkedHashMap<>();
@@ -629,6 +630,19 @@ final class PrintingPane extends BorderPane implements AutoCloseable {
                 .setAll(PrintProfile.materialPresets().stream()
                         .map(PrintProfile.Material::id)
                         .toList());
+        materials.getItems().add(CUSTOM_MATERIAL);
+        materials.setConverter(new StringConverter<>() {
+            @Override
+            public String toString(String value) {
+                if (CUSTOM_MATERIAL.equals(value)) return translations.translate("print.material.custom");
+                return Objects.toString(value, "");
+            }
+
+            @Override
+            public String fromString(String value) {
+                return translations.translate("print.material.custom").equals(value) ? CUSTOM_MATERIAL : value;
+            }
+        });
         supportRole.getItems().setAll(SupportVolume.Role.values());
         supportRole.setValue(SupportVolume.Role.SOLID_SUPPORT);
         backends.getItems().setAll(operationalSlicers());
@@ -948,10 +962,8 @@ final class PrintingPane extends BorderPane implements AutoCloseable {
             else {
                 settings.put(SlicerInstallation.SELECTION, installation);
             }
-            return NozzleTemperatureFormula.copySettings(
-                    setup(),
-                    BedSettings.read(setup())
-                            .applyTo(SliceProcessOptions.read(setup()).applyTo(settings)));
+            return CustomTemperatures.copySettings(
+                    setup(), SliceProcessOptions.read(setup()).applyTo(settings));
         });
     }
 
@@ -1042,7 +1054,7 @@ final class PrintingPane extends BorderPane implements AutoCloseable {
         if (!supportIds.getItems().contains(supportIds.getValue())) {
             supportIds.setValue(supportIds.getItems().stream().findFirst().orElse(null));
         }
-        materials.setValue(setup().materialId());
+        materials.setValue(CustomTemperatures.selected(setup()) ? CUSTOM_MATERIAL : setup().materialId());
         bedControls.load(document.snapshot().document());
         nozzleTemperatureControls.load(document.snapshot().document());
         backends.setValue(selectedSlicer());
@@ -1986,6 +1998,7 @@ final class PrintingPane extends BorderPane implements AutoCloseable {
     }
 
     private void applyProcess(boolean selectSlicer) {
+        var current = setup();
         var backend = selectSlicer ? backends.getValue() : null;
         var process = new ProcessSettings(
                 number("print-layer-height"),
@@ -1998,15 +2011,19 @@ final class PrintingPane extends BorderPane implements AutoCloseable {
                 integer("print-interfaces"),
                 number("print-brim"),
                 integer("print-raft"));
-        var next = setup().withProfile(
-                        backend == null ? setup().backendId() : backend.providerId(),
-                        setup().printerId(),
-                        Objects.requireNonNull(materials.getValue(), translations.translate("gui.choose_a_material")),
-                        process);
+        String selection =
+                Objects.requireNonNull(materials.getValue(), translations.translate("gui.choose_a_material"));
+        boolean custom = CUSTOM_MATERIAL.equals(selection);
+        var next = current.withProfile(
+                backend == null ? current.backendId() : backend.providerId(),
+                current.printerId(),
+                custom ? current.materialId() : selection,
+                process);
+        next = CustomTemperatures.select(next, custom);
         if (backend != null) next = backend.select(next);
         next = next.withWorkspaceSettings(
                 sliceProcessFields.options().forBackend(next.backendId()).applyTo(next.workspaceSettings()));
-        if (!next.equals(setup())) commit(next);
+        if (!next.equals(current)) commit(next);
     }
 
     private void applySupport() {

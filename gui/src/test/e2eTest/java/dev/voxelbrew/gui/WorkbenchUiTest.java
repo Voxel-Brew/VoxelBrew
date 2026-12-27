@@ -2670,6 +2670,9 @@ class WorkbenchUiTest {
         choice("print-build-surface", 3);
         assertThat(fx(() -> ((TextField) node("#print-bed-temperature")).getText()))
                 .isEqualTo("45");
+        assertThat(fx(() -> node("#print-bed-temperature").isDisabled())).isTrue();
+        choice("print-material", 5);
+        assertThat(fx(() -> node("#print-bed-temperature").isDisabled())).isFalse();
         text("print-bed-temperature", "81");
         key(KeyCode.ENTER);
         assertThat(fx(() -> ((Label) node("#print-bed-temperature-status")).getText()))
@@ -2692,14 +2695,17 @@ class WorkbenchUiTest {
                     Path.of(System.getProperty("voxelbrew.ui.artifacts"), "slicer-bed-temperature.png"));
             return null;
         });
-        click("print-bed-temperature-reset");
+        assertThat(fx(() -> (String) ((ComboBox<?>) node("#print-material")).getValue()))
+                .isEqualTo("custom");
+        choice("print-material", 0);
         assertThat(fx(() -> ((TextField) node("#print-bed-temperature")).getText()))
                 .isEqualTo("45");
         assertThat(BedSettings.read(document().printSetup()).overrideCelsius()).isNull();
+        assertThat(fx(() -> node("#print-bed-temperature").isDisabled())).isTrue();
     }
 
     @Test
-    void slicerNozzleTemperatureCanBeOverriddenAndResetAfterReopening() throws Exception {
+    void slicerCustomMaterialPreservesTheNozzleFormulaAfterReopening() throws Exception {
         openPrepared("plate-5mm.vxb");
         fx(() -> {
             var controller = workbench.controller();
@@ -2716,6 +2722,12 @@ class WorkbenchUiTest {
         assertThat(bounds).isEqualTo(new NumericFieldBounds(1, true, 300, true));
         String preset = fx(field::getText);
         assertThat(preset).containsOnlyDigits();
+        assertThat(fx(field::isDisabled)).isTrue();
+        assertThat(fx(() -> workbench.lookup("#print-nozzle-temperature-reset")))
+                .isNull();
+        assertThat(fx(() -> workbench.lookup("#print-bed-temperature-reset"))).isNull();
+        choice("print-material", 5);
+        assertThat(fx(field::isDisabled)).isFalse();
 
         text("print-nozzle-temperature", "=300 + 1");
         key(KeyCode.ENTER);
@@ -2743,11 +2755,12 @@ class WorkbenchUiTest {
                     Path.of(System.getProperty("voxelbrew.ui.artifacts"), "slicer-nozzle-temperature.png"));
             return null;
         });
-        click("print-nozzle-temperature-reset");
+        choice("print-material", 0);
         assertThat(fx(() -> ((TextField) node("#print-nozzle-temperature")).getText()))
                 .isEqualTo(preset);
         assertThat(NozzleTemperature.read(document().printSetup()).overrideCelsius())
                 .isNull();
+        assertThat(fx(() -> node("#print-nozzle-temperature").isDisabled())).isTrue();
     }
 
     @Test
@@ -2759,7 +2772,7 @@ class WorkbenchUiTest {
         var combo = fx(() -> (ComboBox<?>) node("#print-material"));
         List<String> materials =
                 fx(() -> combo.getItems().stream().map(Object::toString).toList());
-        assertThat(materials).containsExactly("PLA", "PETG", "ABS", "ASA", "TPU");
+        assertThat(materials).containsExactly("PLA", "PETG", "ABS", "ASA", "TPU", "custom");
         fx(() -> {
             combo.show();
             return null;
@@ -2778,6 +2791,12 @@ class WorkbenchUiTest {
                 .isEqualTo("235");
         assertThat(fx(() -> ((TextField) node("#print-bed-temperature")).getText()))
                 .isEqualTo("60");
+        assertThat(fx(() -> node("#print-nozzle-temperature").isDisabled())).isTrue();
+        assertThat(fx(() -> node("#print-bed-temperature").isDisabled())).isTrue();
+        choice("print-material", materials.indexOf("custom"));
+        assertThat(document().printSetup().materialId()).isEqualTo("TPU");
+        assertThat(fx(() -> node("#print-nozzle-temperature").isDisabled())).isFalse();
+        assertThat(fx(() -> node("#print-bed-temperature").isDisabled())).isFalse();
     }
 
     @Test

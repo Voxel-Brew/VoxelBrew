@@ -22,7 +22,7 @@ The supported range starts at 0 °C. The A1 mini is capped at 80 °C, the A1 and
 ## CLI
 
 ```shell
-voxelbrew print-settings model.vxb --build-surface textured-pei --bed-temperature 65
-voxelbrew print-settings model.vxb --bed-temperature preset
-voxelbrew print-settings model.vxb --show-bed-temperature
+voxelbrew --document model.vxb slicer process set --build-surface textured-pei --bed-temperature 65
+voxelbrew --document model.vxb slicer process set --bed-temperature preset
+voxelbrew --document model.vxb slicer process set --show-bed-temperature
 ```

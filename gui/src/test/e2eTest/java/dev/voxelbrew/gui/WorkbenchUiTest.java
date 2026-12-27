@@ -9111,6 +9111,42 @@ class WorkbenchUiTest {
     }
 
     @Test
+    void standaloneProjectPickerReturnsTheSelectedPathAndClosesOnCancel() throws Exception {
+        ready();
+        Path design = directory.resolve("Pièce 本.vxb");
+        var translations = new TranslationServiceImpl();
+        assertThat(useStandaloneProjectPicker(
+                        translations, pane -> ((Button) pane.lookupButton(ButtonType.CANCEL)).fire()))
+                .isEmpty();
+        assertThat(useStandaloneProjectPicker(translations, pane -> {
+                    ((FormulaField) pane.lookup("#file-path")).setText(design.toString());
+                    ((Button) pane.lookup("#file-confirm")).fire();
+                }))
+                .contains(design);
+        assertThat(fx(() ->
+                        Window.getWindows().stream().filter(Window::isShowing).toList()))
+                .containsExactly(stage);
+    }
+
+    private Optional<Path> useStandaloneProjectPicker(
+            TranslationService translations, java.util.function.Consumer<DialogPane> interact) throws Exception {
+        var pick = new FutureTask<>(() -> FileDialog.chooseProject(translations, List.of()));
+        Platform.runLater(pick);
+        fx(() -> {
+            var pane = Window.getWindows().stream()
+                    .filter(Window::isShowing)
+                    .map(window -> window.getScene().getRoot())
+                    .filter(DialogPane.class::isInstance)
+                    .map(DialogPane.class::cast)
+                    .findFirst()
+                    .orElseThrow();
+            interact.accept(pane);
+            return null;
+        });
+        return pick.get(20, TimeUnit.SECONDS);
+    }
+
+    @Test
     void recentMenuReopensSavedDocument() throws Exception {
         ready();
         openPrepared("plate-5mm.vxb");

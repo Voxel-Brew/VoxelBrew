@@ -257,7 +257,7 @@ public final class PrintController implements AutoCloseable {
         onChanged.run();
         worker.execute(() -> {
             try {
-                dev.voxelbrew.engine.printing.BedSettings.read(document.printSetup())
+                dev.voxelbrew.api.model.printing.BedSettings.read(document.printSetup())
                         .target(document)
                         .requireCelsius();
                 var models = new ArrayList<ManufacturingModel>();

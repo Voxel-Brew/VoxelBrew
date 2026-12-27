@@ -4,7 +4,6 @@ import com.google.gson.*;
 import dev.voxelbrew.api.model.printing.*;
 import dev.voxelbrew.api.slicer.SlicerException;
 import dev.voxelbrew.engine.printing.*;
-import dev.voxelbrew.engine.printing.BedSettings;
 import dev.voxelbrew.slicer.internal.ProcessRunner;
 import dev.voxelbrew.slicer.internal.ProcessSlicer;
 import java.io.*;
@@ -21,8 +20,9 @@ public final class OrcaSlicerBackend implements ProcessSlicer {
     private record BedPreset(String type, String temperatureKey) {
         static BedPreset forSurface(BedSettings.Surface surface) {
             return switch (surface) {
-                case GENERIC, TEXTURED_PEI -> new BedPreset("Textured PEI Plate", "textured_plate_temp");
-                case SMOOTH_PEI -> new BedPreset("High Temp Plate", "hot_plate_temp");
+                case TEXTURED_PEI, CUSTOM -> new BedPreset("Textured PEI Plate", "textured_plate_temp");
+                case SMOOTH_PEI, HIGH_TEMP, BAMBU_3D_EFFECT, GRAPHIC_EFFECT ->
+                    new BedPreset("High Temp Plate", "hot_plate_temp");
                 case SUPERTACK -> new BedPreset("Supertack Plate", "supertack_plate_temp");
             };
         }
@@ -303,8 +303,10 @@ public final class OrcaSlicerBackend implements ProcessSlicer {
         overrides.put("brim-width", Double.toString(process.brimWidth()));
         overrides.put("brim-type", process.brimWidth() > 0 ? "outer_only" : "no_brim");
         overrides.put("raft-layers", Integer.toString(process.raftLayers()));
-        var bed = BedSettings.read(request.model().setup());
-        int bedTemperature = bed.requireCelsius(request.model());
+        var setup = request.model().setup();
+        var palette = PlateFilaments.read(setup.workspaceSettings());
+        var bed = BedSettings.read(setup);
+        int bedTemperature = palette.bedTarget(setup).requireCelsius();
         var bedPreset = BedPreset.forSurface(bed.surface());
         overrides.put("curr-bed-type", bedPreset.type());
         String bedKey = bedPreset.temperatureKey();
@@ -314,7 +316,6 @@ public final class OrcaSlicerBackend implements ProcessSlicer {
         overrides.put("internal-solid-filament-id", "0");
         overrides.put("support-filament", "1");
         overrides.put("support-interface-filament", "1");
-        var palette = PlateFilaments.read(request.model().setup().workspaceSettings());
         String filaments = preset("filament").toString();
         if (!palette.slots().isEmpty()) {
             filaments = filamentPresets(request, palette, machine, bedKey, bedTemperature);

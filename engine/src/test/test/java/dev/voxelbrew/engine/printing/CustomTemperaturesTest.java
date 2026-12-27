@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import dev.voxelbrew.api.model.CadDocument;
 import dev.voxelbrew.api.model.parameters.ParameterSet;
+import dev.voxelbrew.api.model.printing.BedSettings;
 import dev.voxelbrew.api.model.printing.NozzleTemperature;
 import dev.voxelbrew.api.model.printing.PrintSetup;
 import dev.voxelbrew.engine.persistence.DocumentCodec;
@@ -22,7 +23,15 @@ class CustomTemperaturesTest {
         var reopened = DocumentCodec.decode(DocumentCodec.encode(document)).printSetup();
         assertThat(CustomTemperatures.selected(reopened)).isTrue();
         assertThat(reopened.materialId()).isEqualTo("PETG");
-        assertThat(CustomTemperatures.select(reopened, false)).isEqualTo(petg);
+        assertThat(CustomTemperatures.select(reopened, false))
+                .isEqualTo(BedSettings.read(petg).apply(petg));
+    }
+
+    @Test
+    void bedOverrideKeepsTheMaterialPresetSelected() {
+        var setup = new BedSettings(BedSettings.Surface.TEXTURED_PEI, 52).apply(PrintSetup.empty());
+        assertThat(BedSettings.read(setup).custom()).isTrue();
+        assertThat(CustomTemperatures.selected(setup)).isFalse();
     }
 
     @Test

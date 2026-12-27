@@ -45,6 +45,11 @@ public record PlateFilaments(List<BodyStyle> slots, Map<String, Integer> bodies)
         bodies = Map.copyOf(bodies);
     }
 
+    public BedSettings.Target bedTarget(PrintSetup setup) {
+        return BedSettings.read(setup)
+                .target(setup, slots.stream().map(BodyStyle::material).toList());
+    }
+
     public Map<String, String> metadata() {
         var result = new TreeMap<String, String>();
         for (int i = 0; i < slots.size(); i++) {

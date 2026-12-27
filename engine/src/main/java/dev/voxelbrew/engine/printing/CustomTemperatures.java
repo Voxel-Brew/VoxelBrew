@@ -1,5 +1,6 @@
 package dev.voxelbrew.engine.printing;
 
+import dev.voxelbrew.api.model.printing.BedSettings;
 import dev.voxelbrew.api.model.printing.NozzleTemperature;
 import dev.voxelbrew.api.model.printing.PrintSetup;
 import java.util.Map;
@@ -13,7 +14,6 @@ public class CustomTemperatures {
 
     public static boolean selected(PrintSetup setup) {
         return Boolean.parseBoolean(setup.workspaceSettings().get(KEY))
-                || BedSettings.read(setup).overrideCelsius() != null
                 || NozzleTemperature.read(setup).overrideCelsius() != null
                 || !NozzleTemperatureFormula.expression(setup).isEmpty();
     }

@@ -8,7 +8,6 @@ import dev.voxelbrew.api.model.printing.*;
 import dev.voxelbrew.engine.model.*;
 import dev.voxelbrew.engine.persistence.DocumentCodec;
 import dev.voxelbrew.engine.printing.*;
-import dev.voxelbrew.engine.printing.BedSettings;
 import dev.voxelbrew.exporter.DocumentWriter;
 import dev.voxelbrew.exporter.printing.*;
 import dev.voxelbrew.importer.DocumentReader;
@@ -90,7 +89,7 @@ class PrintingTest {
     @Test
     void prusaUsesTheSameFilamentForEachBodyAfterReordering() throws Exception {
         var session = reference();
-        var manualBed = new BedSettings(BedSettings.Surface.GENERIC, 57);
+        var manualBed = new BedSettings(BedSettings.Surface.TEXTURED_PEI, 57);
         session.setPrintSetup(new NozzleTemperature(230)
                 .apply(manualBed.apply(session.document().printSetup())));
         PlateFilaments previous = null;

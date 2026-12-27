@@ -4,7 +4,6 @@ import static dev.voxelbrew.api.model.units.Measurements.*;
 
 import dev.voxelbrew.api.model.printing.*;
 import dev.voxelbrew.engine.printing.*;
-import dev.voxelbrew.engine.printing.BedSettings;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
@@ -59,7 +58,9 @@ public final class PrusaConfiguration {
         var p = profile.process();
         var material = profile.material();
         var nozzle = NozzleTemperature.read(model.setup());
-        String bedTemperature = Integer.toString(BedSettings.read(model.setup()).requireCelsius(model));
+        var filaments = PlateFilaments.read(model.setup().workspaceSettings());
+        String bedTemperature =
+                Integer.toString(filaments.bedTarget(model.setup()).requireCelsius());
         result.put(
                 "bed_shape",
                 profile.printer().bed().stream().map(v -> v.x() + "x" + v.y()).collect(Collectors.joining(",")));
@@ -110,7 +111,7 @@ public final class PrusaConfiguration {
         result.put("printer_settings_id", profile.printer().id());
         result.put("filament_settings_id", material.id());
         result.put("print_settings_id", "VoxelBrew-explicit-process");
-        var slots = PlateFilaments.read(model.setup().workspaceSettings()).slots();
+        var slots = filaments.slots();
         if (!slots.isEmpty()) {
             var materials = slots.stream()
                     .map(slot -> PrintProfile.resolve(model.setup()

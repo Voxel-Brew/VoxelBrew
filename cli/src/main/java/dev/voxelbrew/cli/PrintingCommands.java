@@ -8,7 +8,6 @@ import dev.voxelbrew.api.slicer.SlicerProviderRegistry;
 import dev.voxelbrew.api.userconfig.UserConfigService;
 import dev.voxelbrew.engine.model.*;
 import dev.voxelbrew.engine.printing.*;
-import dev.voxelbrew.engine.printing.BedSettings;
 import dev.voxelbrew.importer.DocumentSource;
 import dev.voxelbrew.printer.ProfileHardware;
 import dev.voxelbrew.slicer.SliceService;
@@ -213,7 +212,10 @@ final class PrintingCommands {
         @Option(names = "--material", description = "Filament preset ID, such as PLA, PETG, ABS, ASA or TPU")
         String material;
 
-        @Option(names = "--build-surface", description = "generic, smooth-pei, textured-pei or supertack")
+        @Option(
+                names = "--build-surface",
+                description =
+                        "textured-pei (default), smooth-pei, supertack, high-temp, bambu-3d-effect, graphic-effect or custom")
         String buildSurface;
 
         @Option(names = "--bed-temperature", description = "Whole degrees Celsius, or preset to reset")
@@ -324,15 +326,7 @@ final class PrintingCommands {
         }
 
         private Integer applyBedSettings(ModelSession session, PrintSetup updated) throws Exception {
-            var bed = BedSettings.read(updated);
-            var surface = buildSurface == null ? bed.surface() : BedSettings.Surface.parse(buildSurface);
-            Integer temperature = bed.overrideCelsius();
-            if (bedTemperature != null) {
-                temperature = bedTemperature.strip().equalsIgnoreCase("preset")
-                        ? null
-                        : BedSettings.parseCelsius(bedTemperature);
-            }
-            bed = new BedSettings(surface, temperature);
+            var bed = requestedBedSettings(BedSettings.read(updated));
             updated = bed.apply(updated);
             PrintProfile.resolve(updated);
             session.setPrintSetup(updated);
@@ -342,11 +336,24 @@ final class PrintingCommands {
                         .getOut()
                         .printf(
                                 "surface=%s bed_temperature=%d source=%s%n",
-                                surface.id(), target, temperature == null ? "preset" : "manual");
+                                bed.surface().id(), target, bed.custom() ? "manual" : "preset");
                 return 0;
             }
-            if (temperature != null) bed.target(updated, List.of()).requireCelsius();
+            if (bed.overrideCelsius() != null) bed.target(updated, List.of()).requireCelsius();
             return save(session);
+        }
+
+        private BedSettings requestedBedSettings(BedSettings previous) {
+            var selected = buildSurface == null ? previous.surface() : BedSettings.Surface.parse(buildSurface);
+            var surface = selected == BedSettings.Surface.CUSTOM ? previous.surface() : selected;
+            if (bedTemperature != null && bedTemperature.strip().equalsIgnoreCase("preset")) {
+                return new BedSettings(
+                        surface == BedSettings.Surface.CUSTOM ? BedSettings.Surface.DEFAULT : surface, null);
+            }
+            Integer temperature = previous.overrideCelsius();
+            if (bedTemperature != null) temperature = BedSettings.parseCelsius(bedTemperature);
+            boolean custom = selected == BedSettings.Surface.CUSTOM || buildSurface == null && previous.custom();
+            return new BedSettings(surface, temperature, custom);
         }
     }
 

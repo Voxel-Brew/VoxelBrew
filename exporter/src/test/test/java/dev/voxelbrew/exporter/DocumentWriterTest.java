@@ -88,10 +88,12 @@ class DocumentWriterTest {
                                 .toList());
             }
         }
+        var identity = upgradedDefinitions.clone();
+        identity.getPrintSetupBuilder().putWorkspaceSettings("process.build-surface", "textured-pei");
         assertThat(DocumentCodec.fingerprint(document))
                 .isEqualTo(HexFormat.of()
                         .formatHex(MessageDigest.getInstance("SHA-256")
-                                .digest(upgradedDefinitions.build().toByteArray())));
+                                .digest(identity.build().toByteArray())));
         Path file = directory.resolve("saved with spaces.vxb");
         DocumentWriter.save(document, file, false);
         byte[] saved = Files.readAllBytes(file);

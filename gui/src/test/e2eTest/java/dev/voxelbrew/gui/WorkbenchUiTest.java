@@ -2651,7 +2651,9 @@ class WorkbenchUiTest {
 
     @Test
     void slicerBedTemperatureFollowsSurfaceAndPersistsManualValue() throws Exception {
-        openPrepared("plate-5mm.vxb");
+        Path input = PreparedDocuments.copy("plate-5mm.vxb", directory);
+        fx(() -> workbench.controller().open(input)).get(20, TimeUnit.SECONDS);
+        ready();
         click("workspace-print");
         ready();
         var catalog = new DefaultPrinterProfileCatalog(directory.resolve("bed-profiles")).load();
@@ -2677,8 +2679,9 @@ class WorkbenchUiTest {
         key(KeyCode.ENTER);
         assertThat(BedSettings.read(document().printSetup()).overrideCelsius()).isEqualTo(48);
         Path saved = directory.resolve("build-surface.vxb");
-        save(saved);
-        open(saved);
+        fx(() -> workbench.controller().save(saved, false)).get(20, TimeUnit.SECONDS);
+        fx(() -> workbench.controller().open(saved)).get(20, TimeUnit.SECONDS);
+        ready();
         click("workspace-print");
         click("print-tab-process");
         assertThat(fx(() -> ((TextField) node("#print-bed-temperature")).getText()))

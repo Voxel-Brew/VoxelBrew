@@ -37,6 +37,7 @@
 #include <TColgp_Array1OfPnt.hxx>
 #include <TopoDS_Edge.hxx>
 #include <TopoDS_Face.hxx>
+#include <TopoDS_Vertex.hxx>
 #include <TopoDS_Wire.hxx>
 #include <TopTools_IndexedMapOfShape.hxx>
 #include <TopExp.hxx>
@@ -100,6 +101,7 @@
 #include <gp_Pln.hxx>
 #include <gp_Vec.hxx>
 #include <cmath>
+#include <initializer_list>
 #include <memory>
 #include <mutex>
 #include <stdexcept>
@@ -218,6 +220,56 @@ jlong own(const TopoDS_Shape& shape) {
     if (shape.IsNull() || !BRepCheck_Analyzer(shape).IsValid())
         throw LocalizedDiagnostic{invalidBRepKey};
     return ownValidBRep(shape);
+}
+
+TopoDS_Shape validFilletResult(const TopoDS_Shape& result) {
+    if (result.IsNull()) return {};
+    if (BRepCheck_Analyzer(result).IsValid()) return result;
+
+    // OCCT can leave a trimmed wire open at coincident sketch endpoints.
+    // Copy before healing because the result can share subshapes with the source.
+    BRepBuilderAPI_Copy copy(result);
+    ShapeFix_Shape fix(copy.Shape());
+    fix.SetMaxTolerance(Precision::Confusion());
+    fix.Perform();
+    const auto& repaired = fix.Shape();
+    return !repaired.IsNull() && BRepCheck_Analyzer(repaired).IsValid() ? repaired : TopoDS_Shape{};
+}
+
+bool buildsValidFillet(const TopoDS_Shape& source, double size,
+                       std::initializer_list<TopoDS_Edge> edges) {
+    try {
+        BRepFilletAPI_MakeFillet probe(source);
+        for (const auto& edge : edges) probe.Add(size, edge);
+        probe.Build();
+        return probe.IsDone() && !validFilletResult(probe.Shape()).IsNull();
+    } catch (const Standard_Failure&) {
+        return false;
+    }
+}
+
+void diagnoseFilletCorner(const TopoDS_Shape& source, const BRepFilletAPI_MakeFillet& operation,
+                          double size, const std::vector<TopoDS_Edge>& edges,
+                          const std::vector<jint>& indices) {
+    // Limit diagnostic rebuilds to small selections so failed previews remain responsive.
+    if (indices.size() > 8) return;
+    for (size_t i = 0; i < indices.size(); ++i) {
+        const auto& first = edges[indices[i] - 1];
+        for (size_t j = i + 1; j < indices.size(); ++j) {
+            const auto& second = edges[indices[j] - 1];
+            TopoDS_Vertex corner;
+            if (operation.Contour(first) == operation.Contour(second) ||
+                !TopExp::CommonVertex(first, second, corner) ||
+                buildsValidFillet(source, size, {first, second}))
+                continue;
+            if (buildsValidFillet(source, size, {first}) &&
+                buildsValidFillet(source, size, {second}))
+                throw std::runtime_error("edges " + std::to_string(indices[i]) + " and " +
+                                         std::to_string(indices[j]) +
+                                         " could not be filleted together at this radius. "
+                                         "Try a smaller radius.");
+        }
+    }
 }
 
 void requireFinite(double value) {
@@ -2044,17 +2096,10 @@ JNIEXPORT jlong JNICALL Java_dev_voxelbrew_engine_geometry_NativeKernel_edgeFini
             operation.Build();
             if (!operation.IsDone())
                 throw std::runtime_error("fillet could not be built at this radius");
-            const auto& result = operation.Shape();
-            if (result.IsNull()) throw LocalizedDiagnostic{invalidBRepKey};
-            if (BRepCheck_Analyzer(result).IsValid()) return ownValidBRep(result);
-
-            // OCCT can leave a trimmed wire open at coincident sketch endpoints.
-            // Copy before healing because the result can share subshapes with the source.
-            BRepBuilderAPI_Copy copy(result);
-            ShapeFix_Shape fix(copy.Shape());
-            fix.SetMaxTolerance(Precision::Confusion());
-            fix.Perform();
-            return own(fix.Shape());
+            const auto result = validFilletResult(operation.Shape());
+            if (!result.IsNull()) return ownValidBRep(result);
+            diagnoseFilletCorner(*source, operation, size, edges, indices);
+            throw LocalizedDiagnostic{invalidBRepKey};
         }
         BRepFilletAPI_MakeChamfer operation(*source);
         for (auto index : indices) operation.Add(size, edges[index - 1]);

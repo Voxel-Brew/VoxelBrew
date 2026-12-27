@@ -79,6 +79,13 @@ final class Dialogs {
         return alert.showAndWait();
     }
 
+    static <T> Optional<T> showStandalone(Dialog<T> dialog, TranslationService translations) {
+        var pane = dialog.getDialogPane();
+        pane.getStylesheets().add(Dialogs.class.getResource("workbench.css").toExternalForm());
+        translatedButtons(pane, translations);
+        return dialog.showAndWait();
+    }
+
     /** Give the action its full translated label width; the editable path takes the remainder. */
     static HBox pathRow(TextField path, Button browse) {
         path.setMinWidth(0);

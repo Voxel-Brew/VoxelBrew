@@ -2,6 +2,7 @@
 Root: HKCU; Subkey: "Software\Classes\.vxb"; ValueType: string; ValueName: ""; ValueData: "VoxelBrew.Design"; Check: NoDefaultHandler; Flags: uninsdeletekeyifempty
 Root: HKCU; Subkey: "Software\Classes\.vxb\OpenWithProgids"; ValueType: string; ValueName: "VoxelBrew.Design"; ValueData: ""; Flags: uninsdeletevalue uninsdeletekeyifempty
 Root: HKCU; Subkey: "Software\Classes\VoxelBrew.Design"; ValueType: string; ValueName: ""; ValueData: "VoxelBrew design"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\VoxelBrew.Design"; ValueType: string; ValueName: "AppUserModelID"; ValueData: "{#VoxelBrewAppUserModelId}"
 Root: HKCU; Subkey: "Software\Classes\VoxelBrew.Design\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: """{app}\VoxelBrew.exe"",0"
 Root: HKCU; Subkey: "Software\Classes\VoxelBrew.Design\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\VoxelBrew.exe"" --open ""%1"""
 

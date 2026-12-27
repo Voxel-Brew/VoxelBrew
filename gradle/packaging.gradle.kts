@@ -4,6 +4,7 @@ import org.gradle.jvm.toolchain.JavaToolchainService
 // Applied to the two frontends; packages the host architecture only.
 val packageWindows = System.getProperty("os.name").startsWith("Windows")
 val packageMac = System.getProperty("os.name").startsWith("Mac")
+val windowsAppId = "dev.voxelbrew.gui"
 val productVersion = project.version.toString()
 
 require(
@@ -107,6 +108,12 @@ val preparePackage by
                 exclude { it.name.startsWith("libTK") && !it.name.endsWith(sonameSuffix) }
             }
         }
+        if (packageWindows && project.name == "gui") {
+            from(project(":engine").layout.buildDirectory.dir("native/desktop-shell")) {
+                include("voxelbrew_shell.dll")
+                into("native")
+            }
+        }
         from(rootProject.file("LICENSE"))
         from(rootProject.file("THIRD_PARTY_NOTICES.md"))
         from(rootProject.file("third_party")) { into("third_party") }
@@ -149,6 +156,9 @@ val appImage by
                 bundleVersion,
                 "--vendor",
                 "voxelbrew.dev",
+                *(if (packageWindows && project.name == "gui")
+                    arrayOf("--java-options", "-Dvoxelbrew.windows.appId=$windowsAppId")
+                else emptyArray()),
                 *(if (packageMac && project.name == "gui")
                     arrayOf(
                         "--mac-package-identifier",
@@ -293,6 +303,8 @@ if (project.name == "gui") {
                 val icon = applicationIcon!!.absolutePath
                 val script =
                     """
+                    #define VoxelBrewAppUserModelId "$windowsAppId"
+
                     [Setup]
                     AppId=dev.voxelbrew.gui
                     AppName=VoxelBrew
@@ -315,7 +327,7 @@ if (project.name == "gui") {
                     #include "$associations"
 
                     [Icons]
-                    Name: "{group}\VoxelBrew"; Filename: "{app}\VoxelBrew.exe"; WorkingDir: "{app}"
+                    Name: "{group}\VoxelBrew"; Filename: "{app}\VoxelBrew.exe"; WorkingDir: "{app}"; AppUserModelID: "{#VoxelBrewAppUserModelId}"
                     """
                 val target = innoScript.get().asFile
                 target.parentFile.mkdirs()

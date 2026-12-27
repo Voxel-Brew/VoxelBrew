@@ -128,6 +128,12 @@ for source in sorted(path for path in native_source.rglob("*") if path.is_file()
     assert digest(bundled) == checksum, "Mismatched native dependency: " + str(relative)
     native_libraries[str(relative)] = checksum
 assert native_libraries, "No built native dependencies to qualify"
+if sys.platform == "win32" and kind == "gui":
+    shell_name = "voxelbrew_shell.dll"
+    shell_source = native_source.parent / "desktop-shell" / shell_name
+    shell_checksum = digest(shell_source)
+    assert digest(app / "native" / shell_name) == shell_checksum, "Mismatched Windows Jump List bridge"
+    native_libraries[shell_name] = shell_checksum
 env = dict(os.environ)
 for key in ("JAVA_HOME", "JDK_HOME", "JAVA_OPTS", "JDK_JAVA_OPTIONS", "JAVA_TOOL_OPTIONS", "_JAVA_OPTIONS", "CLASSPATH",
             "LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH", "DYLD_FALLBACK_LIBRARY_PATH"):
@@ -139,6 +145,8 @@ if kind == "cli":
     env.pop("WAYLAND_DISPLAY", None)
 if sys.platform in ("linux", "darwin") and kind == "gui":
     env["_JAVA_OPTIONS"] += " -Dprism.order=es2 -Dprism.forceGPU=true -Dprism.verbose=true"
+if sys.platform == "win32" and kind == "gui":
+    env["_JAVA_OPTIONS"] += " -Dvoxelbrew.windows.appId=dev.voxelbrew.gui.packagingCheck"
 transcript = []
 
 
@@ -172,10 +180,13 @@ shutil.copy2(root / "fixtures/exporter-plugin/build/libs/fixture-exporter-1.0.ja
 if kind == "gui":
     cli = launcher.with_name("VoxelBrewCLI" + launcher.suffix)
     assert "throughHole=true" in execute([str(cli), "designer", "native-demo"])[0]
-    screenshot = workspace / "packaged-gui.png"
+    screenshot = workspace / ("packaged-gui-\u672c-\u0416.png" if sys.platform == "win32" else "packaged-gui.png")
     run("--plugin-dir", plugins, "--smoke-test", "--smoke-output", screenshot)
     assert screenshot.is_file() and screenshot.stat().st_size > 10000
     assert screenshot.with_suffix(".txt").read_text().startswith("GUI_SMOKE_PASS")
+    if sys.platform == "win32":
+        screenshot.rename(workspace / "packaged-gui.png")
+        screenshot.with_suffix(".txt").rename(workspace / "packaged-gui.txt")
 else:
     assert run("--version").strip() == f"VoxelBrew {version} / vxb schema 10"
     document = workspace / "reference.vxb"

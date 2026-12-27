@@ -208,6 +208,10 @@ val buildNative by
     tasks.registering(Exec::class) {
         dependsOn(configureNative)
         inputs.dir("native")
+        if (windows) {
+            inputs.dir(rootProject.file("gui/native"))
+            outputs.dir(nativeRoot.resolve("desktop-shell"))
+        }
         inputs.file(nativeRoot.resolve("bridge/CMakeCache.txt"))
         outputs.dir(runtime)
         outputs.dir(nativeRoot.resolve("validation"))

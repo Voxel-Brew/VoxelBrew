@@ -13,6 +13,10 @@ import javafx.stage.Window;
 
 /** Editable path plus native Browse keeps file operations accessible and keyboard friendly. */
 final class FileDialog {
+    static Optional<Path> chooseProject(TranslationService translations, List<Path> recentFiles) {
+        return choose(null, false, null, ParameterSet.empty(), translations, "vxb", null, recentFiles);
+    }
+
     static Optional<Path> choose(
             Window owner,
             boolean save,
@@ -30,7 +34,7 @@ final class FileDialog {
             TranslationService translations,
             dev.voxelbrew.api.userconfig.UserConfigService configuration,
             List<Path> recentFiles) {
-        return choose(owner, false, current, parameters, translations, configuration, "vxb", null, recentFiles);
+        return choose(owner, false, current, parameters, translations, "vxb", null, recentFiles);
     }
 
     static Optional<Path> choose(
@@ -42,7 +46,7 @@ final class FileDialog {
             dev.voxelbrew.api.userconfig.UserConfigService configuration,
             String extension,
             String title) {
-        return choose(owner, save, current, parameters, translations, configuration, extension, title, List.of());
+        return choose(owner, save, current, parameters, translations, extension, title, List.of());
     }
 
     private static Optional<Path> choose(
@@ -51,7 +55,6 @@ final class FileDialog {
             Path current,
             ParameterSet parameters,
             TranslationService translations,
-            dev.voxelbrew.api.userconfig.UserConfigService configuration,
             String extension,
             String title,
             List<Path> recentFiles) {
@@ -66,8 +69,9 @@ final class FileDialog {
             try {
                 initial = projectsFolder().resolve("Untitled." + extension);
             } catch (IllegalArgumentException failure) {
-                Dialogs.show(
-                        new Alert(Alert.AlertType.ERROR, failure.getMessage(), ButtonType.OK), owner, translations);
+                var alert = new Alert(Alert.AlertType.ERROR, failure.getMessage(), ButtonType.OK);
+                if (owner == null) Dialogs.showStandalone(alert, translations);
+                else Dialogs.show(alert, owner, translations);
                 return Optional.empty();
             }
         }
@@ -77,9 +81,7 @@ final class FileDialog {
         var browse = new Button(translations.translate("gui.browse"));
         browse.setId("file-browse");
         UiHelp.install(browse, translations);
-        browse.setOnAction(e -> {
-            browse(owner, save, dialog.getTitle(), extension, path, translations);
-        });
+        browse.setOnAction(e -> browse(owner, dialog, save, extension, path, translations));
         var error = new Label();
         error.getStyleClass().add("error");
         var box = new VBox(
@@ -123,18 +125,19 @@ final class FileDialog {
             Path selected = Path.of(path.evaluatedText()).toAbsolutePath();
             return save ? ExportDialog.withExtension(selected, extension) : selected;
         });
-        return Dialogs.show(dialog, owner, translations);
+        return owner == null ? Dialogs.showStandalone(dialog, translations) : Dialogs.show(dialog, owner, translations);
     }
 
     private static void browse(
             Window owner,
+            Dialog<Path> dialog,
             boolean save,
-            String title,
             String extension,
             FormulaField path,
             dev.voxelbrew.api.i18n.TranslationService translations) {
         var chooser = new FileChooser();
-        chooser.setTitle(title);
+        chooser.setTitle(dialog.getTitle());
+        var pickerOwner = owner == null ? dialog.getDialogPane().getScene().getWindow() : owner;
         chooser.getExtensionFilters()
                 .add(new FileChooser.ExtensionFilter("VoxelBrew (*." + extension + ")", "*." + extension));
         try {
@@ -149,10 +152,16 @@ final class FileDialog {
                 chooser.setInitialFileName(filename.toString());
             }
         } catch (java.io.IOException | IllegalArgumentException failure) {
-            Dialogs.show(new Alert(Alert.AlertType.ERROR, failure.getMessage(), ButtonType.OK), owner, translations);
+            var alert = new Alert(Alert.AlertType.ERROR, failure.getMessage(), ButtonType.OK);
+            if (owner == null) {
+                alert.initOwner(pickerOwner);
+                Dialogs.showStandalone(alert, translations);
+            } else {
+                Dialogs.show(alert, owner, translations);
+            }
             return;
         }
-        var file = save ? chooser.showSaveDialog(owner) : chooser.showOpenDialog(owner);
+        var file = save ? chooser.showSaveDialog(pickerOwner) : chooser.showOpenDialog(pickerOwner);
         if (file != null) path.setText(file.toString());
     }
 

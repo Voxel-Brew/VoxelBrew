@@ -86,6 +86,7 @@ spotless {
             "engine/native/src/**/*.cpp",
             "engine/native/src/**/*.h",
             "engine/native/tests/**/*.cpp",
+            "gui/native/**/*.cpp",
         )
         clangFormat(clangFormatVersion)
             .pathToExe(clangFormatExecutable.asFile.absolutePath)

@@ -212,6 +212,17 @@ final class PrintingCommands {
         @Option(names = "--material", description = "PLA or PETG")
         String material;
 
+        @Option(names = "--build-surface", description = "generic, smooth-pei, textured-pei or supertack")
+        String buildSurface;
+
+        @Option(names = "--bed-temperature", description = "Whole degrees Celsius, or preset to reset")
+        String bedTemperature;
+
+        @Option(
+                names = "--show-bed-temperature",
+                description = "Show the resolved build surface and bed target without saving")
+        boolean showBedTemperature;
+
         @Option(names = "--layer-height", description = "First and subsequent layer height (mm)")
         Double height;
 
@@ -300,13 +311,36 @@ final class PrintingCommands {
                         "Infill pattern " + options.pattern() + " is unavailable in " + updated.backendId());
             }
             updated = updated.withWorkspaceSettings(options.applyTo(updated.workspaceSettings()));
-            session.setPrintSetup(updated);
             if (printer != null && !printer.startsWith("generic-marlin-rect-")) {
-                session.setPrintSetup(session.document()
-                        .printSetup()
-                        .withPrinter(ProfileHardware.resolve(printers.load().require(printer))));
+                updated = updated.withPrinter(
+                        ProfileHardware.resolve(printers.load().require(printer)));
             }
-            PrintProfile.resolve(session.document().printSetup());
+            return applyBedSettings(session, updated);
+        }
+
+        private Integer applyBedSettings(ModelSession session, PrintSetup updated) throws Exception {
+            var bed = BedSettings.read(updated);
+            var surface = buildSurface == null ? bed.surface() : BedSettings.Surface.parse(buildSurface);
+            Integer temperature = bed.overrideCelsius();
+            if (bedTemperature != null) {
+                temperature = bedTemperature.strip().equalsIgnoreCase("preset")
+                        ? null
+                        : BedSettings.parseCelsius(bedTemperature);
+            }
+            bed = new BedSettings(surface, temperature);
+            updated = bed.apply(updated);
+            PrintProfile.resolve(updated);
+            session.setPrintSetup(updated);
+            if (showBedTemperature) {
+                int target = bed.target(session.document()).requireCelsius();
+                spec.commandLine()
+                        .getOut()
+                        .printf(
+                                "surface=%s bed_temperature=%d source=%s%n",
+                                surface.id(), target, temperature == null ? "preset" : "manual");
+                return 0;
+            }
+            if (temperature != null) bed.target(updated, List.of()).requireCelsius();
             return save(session);
         }
     }
@@ -733,6 +767,7 @@ final class PrintingCommands {
             try (var registry = slicers.get()) {
                 registry.withDirectory(pluginDirectory);
                 var setup = resolvePrinter(original.printSetup());
+                BedSettings.read(setup).target(withSetup(original, setup)).requireCelsius();
                 var provider = registry.require(setup.backendId());
                 var window = executionWindow(setup, provider);
                 var results = new LinkedHashMap<String, SliceService.Result>();

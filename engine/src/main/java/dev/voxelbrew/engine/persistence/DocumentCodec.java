@@ -309,9 +309,10 @@ public final class DocumentCodec {
         var projectGcode = dev.voxelbrew.util.preferences.PrinterProfileGcode.projectSettings(
                 document.printSetup().workspaceSettings());
         var processSettings = dev.voxelbrew.engine.printing.SliceProcessOptions.read(document.printSetup());
+        var bedSettings = dev.voxelbrew.engine.printing.BedSettings.read(document.printSetup());
         definition.setPrintSetup(definition.getPrintSetup().toBuilder()
                 .clearWorkspaceSettings()
-                .putAllWorkspaceSettings(processSettings.applyTo(projectGcode)));
+                .putAllWorkspaceSettings(bedSettings.applyTo(processSettings.applyTo(projectGcode))));
         return java.util.HexFormat.of().formatHex(sha256(definition.build().toByteArray()));
     }
 

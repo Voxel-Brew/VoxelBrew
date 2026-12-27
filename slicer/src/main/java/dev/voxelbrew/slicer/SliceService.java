@@ -130,13 +130,31 @@ public class SliceService {
             throw new SlicerException.UnsupportedInput(
                     "Infill pattern " + options.pattern() + " is unavailable in " + id);
         }
-        var settings = options.applyTo(PrinterProfileGcode.projectSettings(setup.workspaceSettings()));
+        var bed = BedSettings.read(setup);
+        var settings = bed.applyTo(options.applyTo(PrinterProfileGcode.projectSettings(setup.workspaceSettings())));
         settings.putAll(filaments.metadata());
+        int celsius;
+        try {
+            celsius = bed.target(
+                            setup,
+                            filaments.slots().stream()
+                                    .map(dev.voxelbrew.api.model.BodyStyle::material)
+                                    .toList())
+                    .requireCelsius();
+        } catch (IllegalArgumentException invalid) {
+            throw new SlicerException.UnsupportedInput(invalid.getMessage());
+        }
+        var profile = model.profile();
+        var material = profile.material();
         var input = new ManufacturingModel(
                 model.documentId(),
                 model.revision(),
                 setup.withWorkspaceSettings(settings).withPrintTarget(target),
-                model.profile(),
+                new PrintProfile(
+                        profile.printer(),
+                        new PrintProfile.Material(
+                                material.id(), material.filamentDiameter(), material.nozzleTemperature(), celsius),
+                        profile.process()),
                 model.meshes());
         var artifact = provider.create().slice(input, window, cancellation, diagnostics);
         cancellation.check();

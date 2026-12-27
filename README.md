@@ -122,6 +122,8 @@ Choose a sketch plane, then draw your profile with precise dimensions.
 
 **Slicer** — prepare a plate and preview its generated toolpaths.
 
+Choose a build surface and adjust the bed target in [Slicer process settings](docs/bed-temperature.md).
+
 On Windows and Linux, open **Slicers > Configure slicers**, choose PrusaSlicer
 or OrcaSlicer, and click **Install**. The CLI offers the same downloads with
 `slicer install prusa-slicer` and `slicer install orca`. Both frontends share

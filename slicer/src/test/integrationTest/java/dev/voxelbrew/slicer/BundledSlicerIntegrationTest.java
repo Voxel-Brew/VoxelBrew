@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import dev.voxelbrew.api.model.mesh.MeshOptions;
 import dev.voxelbrew.api.model.printing.Cancellation;
+import dev.voxelbrew.engine.printing.BedSettings;
 import dev.voxelbrew.engine.printing.ManufacturingModels;
 import dev.voxelbrew.printer.DefaultPrinterProfileCatalog;
 import dev.voxelbrew.printer.ProfileHardware;
@@ -51,7 +52,10 @@ class BundledSlicerIntegrationTest {
             var catalog = new DefaultPrinterProfileCatalog(directory.resolve("profiles")).load();
             setup = setup.withPrinter(ProfileHardware.resolve(catalog.require("bambu-lab-a1")));
         }
-        session.setPrintSetup(setup.withProfile(providerId, setup.printerId(), setup.materialId(), setup.process()));
+        var surface = providerId.equals("orca") ? BedSettings.Surface.SUPERTACK : BedSettings.Surface.GENERIC;
+        var bed = new BedSettings(surface, 48);
+        session.setPrintSetup(
+                bed.apply(setup.withProfile(providerId, setup.printerId(), setup.materialId(), setup.process())));
         var model = ManufacturingModels.evaluate(session.document(), MeshOptions.DEFAULT);
         try (var registry = new SlicerRegistry().withDirectory(directory.resolve("plugins"))) {
             var result = SliceService.slice(
@@ -64,6 +68,7 @@ class BundledSlicerIntegrationTest {
             assertThat(result.artifact().format()).isEqualTo(format);
             assertThat(result.artifact().metadata().get("backend_version")).contains(installation.version());
             assertThat(result.job().modelLayers()).isNotEmpty();
+            PrintingTest.assertBedTarget(result.job().lines(), 48);
         }
     }
 }

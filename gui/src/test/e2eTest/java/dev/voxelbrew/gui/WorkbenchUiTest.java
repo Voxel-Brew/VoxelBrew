@@ -2650,6 +2650,52 @@ class WorkbenchUiTest {
     }
 
     @Test
+    void slicerBedTemperatureFollowsSurfaceAndPersistsManualValue() throws Exception {
+        openPrepared("plate-5mm.vxb");
+        click("workspace-print");
+        ready();
+        var catalog = new DefaultPrinterProfileCatalog(directory.resolve("bed-profiles")).load();
+        var hardware = dev.voxelbrew.printer.ProfileHardware.resolve(catalog.require("bambu-lab-a1-mini"));
+        fx(() -> {
+            var controller = workbench.controller();
+            controller.printSetup(controller.snapshot().document().printSetup().withPrinter(hardware));
+            return null;
+        });
+        click("print-tab-process");
+        choice("print-build-surface", 2);
+        assertThat(fx(() -> ((TextField) node("#print-bed-temperature")).getText()))
+                .isEqualTo("65");
+        choice("print-build-surface", 3);
+        assertThat(fx(() -> ((TextField) node("#print-bed-temperature")).getText()))
+                .isEqualTo("45");
+        text("print-bed-temperature", "81");
+        key(KeyCode.ENTER);
+        assertThat(fx(() -> ((Label) node("#print-bed-temperature-status")).getText()))
+                .contains("80");
+        assertThat(fx(() -> node("#print-slice-all").isDisabled())).isTrue();
+        text("print-bed-temperature", "48");
+        key(KeyCode.ENTER);
+        assertThat(BedSettings.read(document().printSetup()).overrideCelsius()).isEqualTo(48);
+        Path saved = directory.resolve("build-surface.vxb");
+        save(saved);
+        open(saved);
+        click("workspace-print");
+        click("print-tab-process");
+        assertThat(fx(() -> ((TextField) node("#print-bed-temperature")).getText()))
+                .isEqualTo("48");
+        fx(() -> {
+            Screenshot.save(
+                    node("#print-bed-settings"),
+                    Path.of(System.getProperty("voxelbrew.ui.artifacts"), "slicer-bed-temperature.png"));
+            return null;
+        });
+        click("print-bed-temperature-reset");
+        assertThat(fx(() -> ((TextField) node("#print-bed-temperature")).getText()))
+                .isEqualTo("45");
+        assertThat(BedSettings.read(document().printSetup()).overrideCelsius()).isNull();
+    }
+
+    @Test
     void sliceAllPlatesStoresSeparateJobsWithoutChangingSelection() throws Exception {
         ready();
         openPrepared("plate-5mm.vxb");
@@ -2661,6 +2707,12 @@ class WorkbenchUiTest {
         ready();
         click("print-add");
         ready();
+        fx(() -> {
+            var controller = workbench.controller();
+            controller.printSetup(new BedSettings(BedSettings.Surface.GENERIC, 53)
+                    .apply(controller.snapshot().document().printSetup()));
+            return null;
+        });
         Path saved = directory.resolve("all-plates.vxb");
         save(saved);
         var original = document().printSetup();
@@ -2684,6 +2736,10 @@ class WorkbenchUiTest {
         assertThat(document().printSetup().activePlateId()).isEqualTo(original.activePlateId());
         assertThat(document().gcode().keySet())
                 .isEqualTo(original.plates().stream().map(PrintPlate::id).collect(java.util.stream.Collectors.toSet()));
+        assertThat(document().gcode().values())
+                .allSatisfy(lines -> assertThat(lines)
+                        .anyMatch(line -> line.matches("M(?:140|190) S53(?:\\s.*)?"))
+                        .noneMatch(line -> line.matches("M(?:140|190) S60(?:\\s.*)?")));
         assertThat(Files.exists(directory.resolve("all-plates-1-Plate 1.gcode")))
                 .isFalse();
         assertThat(Files.exists(directory.resolve("all-plates-2-Plate 2.gcode")))

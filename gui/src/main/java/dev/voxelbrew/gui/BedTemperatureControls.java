@@ -6,7 +6,9 @@ import dev.voxelbrew.api.model.parameters.ParameterSet;
 import dev.voxelbrew.api.model.parameters.ParameterUnit;
 import dev.voxelbrew.api.model.printing.BedSettings;
 import dev.voxelbrew.api.model.printing.BedSettings.Surface;
+import dev.voxelbrew.api.model.printing.PrintProfile;
 import dev.voxelbrew.engine.printing.CustomTemperatures;
+import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Objects;
@@ -48,7 +50,6 @@ final class BedTemperatureControls extends VBox {
         this.commit = commit;
         surface.setId("print-build-surface");
         surface.setMaxWidth(Double.MAX_VALUE);
-        surface.getItems().setAll(Surface.values());
         surface.setButtonCell(surfaceCell());
         surface.setCellFactory(list -> {
             var cell = surfaceCell();
@@ -141,7 +142,7 @@ final class BedTemperatureControls extends VBox {
     private void selectSurface() {
         var selected = surface.getValue();
         if (loading || selected == null) return;
-        if (unavailableSurfaces.contains(selected)) {
+        if (!surface.getItems().contains(selected) || unavailableSurfaces.contains(selected)) {
             surface.setValue(selectedSurface());
             return;
         }
@@ -156,15 +157,22 @@ final class BedTemperatureControls extends VBox {
     }
 
     private Surface selectedSurface() {
-        return customMaterial || settings.custom() ? Surface.CUSTOM : settings.surface();
+        if (customMaterial || settings.custom()) return Surface.CUSTOM;
+        return surface.getItems().contains(settings.surface()) ? settings.surface() : null;
     }
 
     private void updateSurfaceChoices(CadDocument document) {
         var setup = document.printSetup();
         var filament = List.of(setup.materialId());
-        for (var candidate : surface.getItems()) {
+        var visible = new ArrayList<Surface>();
+        for (var candidate : Surface.values()) {
             if (candidate == Surface.CUSTOM) continue;
             var preset = new BedSettings(candidate, null);
+            boolean supported = PrintProfile.materialPresets().stream()
+                    .anyMatch(material ->
+                            preset.target(setup, List.of(material.id())).issue() != BedSettings.Issue.NO_PRESET);
+            if (!supported) continue;
+            visible.add(candidate);
             if (!customMaterial
                     && preset.target(setup, filament).issue() == null
                     && preset.target(document).issue() == null) {
@@ -173,6 +181,9 @@ final class BedTemperatureControls extends VBox {
                 unavailableSurfaces.add(candidate);
             }
         }
+        visible.add(Surface.CUSTOM);
+        unavailableSurfaces.retainAll(visible);
+        if (!surface.getItems().equals(visible)) surface.getItems().setAll(visible);
     }
 
     private ListCell<Surface> surfaceCell() {

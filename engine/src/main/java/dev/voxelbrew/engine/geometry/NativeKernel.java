@@ -1,5 +1,6 @@
 package dev.voxelbrew.engine.geometry;
 
+import dev.voxelbrew.api.model.mesh.MeshData;
 import java.nio.file.Path;
 
 /** Internal JNI boundary. Tokens are registry IDs, never exposed native pointers. */
@@ -65,6 +66,8 @@ final class NativeKernel {
             throw error;
         }
     }
+
+    record Tessellation(MeshData mesh, boolean openWireWarning) {}
 
     static native String version();
 
@@ -176,7 +179,7 @@ final class NativeKernel {
 
     static native int liveHandles();
 
-    static native dev.voxelbrew.api.model.mesh.MeshData tessellate(long body, double chord, double angleRadians);
+    static native Tessellation tessellateWithStatus(long body, double chord, double angleRadians);
 
     private NativeKernel() {}
 }

@@ -2,7 +2,7 @@
 
 In **Slicer → Process**, the default **Build surface** is **Textured PEI**. Select a surface to see its preset in the locked **Bed temperature (°C)** field. Choose **Custom** to unlock the ƒx field while keeping that surface. Enter a whole number or an expression that evaluates to one, then press Enter to save the resulting temperature. Select a surface again to use its preset.
 
-The **Build surface** list disables options without a usable preset for the printer and its filaments. Choosing **Custom** in the **Material** list makes **Custom** the only available build surface choice and unlocks both temperatures. The last selected physical plate still determines the applicable temperature limit.
+The **Build surface** list shows surfaces with a preset for the selected printer. It disables visible surfaces without a usable preset for the project's filaments. If a previously saved surface is unavailable on the printer, choose a surface from the current list. Choosing **Custom** in **Material** makes **Custom** the only enabled surface choice and unlocks both temperatures. The last selected physical plate still contributes to the temperature limit.
 
 The target applies to the first and later layers on every virtual plate. If filament assignments produce different presets, or a combination has no preset, choose **Custom** and enter a value before slicing. Editing the settings clears the saved slices.
 

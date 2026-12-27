@@ -47,6 +47,7 @@ public final class PrusaConfiguration {
         var profile = model.profile();
         var p = profile.process();
         var material = profile.material();
+        String bedTemperature = Integer.toString(BedSettings.read(model.setup()).requireCelsius(model));
         result.put(
                 "bed_shape",
                 profile.printer().bed().stream().map(v -> v.x() + "x" + v.y()).collect(Collectors.joining(",")));
@@ -76,7 +77,7 @@ public final class PrusaConfiguration {
             result.put(key, amount(material.nozzleTemperatureQuantity(), CELSIUS));
         }
         for (var key : List.of("bed_temperature", "first_layer_bed_temperature")) {
-            result.put(key, amount(material.bedTemperatureQuantity(), CELSIUS));
+            result.put(key, bedTemperature);
         }
         result.put("layer_height", amount(p.layerHeightQuantity(), MILLIMETRE));
         result.put("first_layer_height", amount(p.layerHeightQuantity(), MILLIMETRE));
@@ -132,11 +133,7 @@ public final class PrusaConfiguration {
                                 .collect(Collectors.joining(",")));
             }
             for (String key : List.of("bed_temperature", "first_layer_bed_temperature")) {
-                result.put(
-                        key,
-                        materials.stream()
-                                .map(m -> Integer.toString((int) m.bedTemperature()))
-                                .collect(Collectors.joining(",")));
+                result.put(key, String.join(",", Collections.nCopies(slots.size(), bedTemperature)));
             }
         }
         return Collections.unmodifiableSortedMap(result);

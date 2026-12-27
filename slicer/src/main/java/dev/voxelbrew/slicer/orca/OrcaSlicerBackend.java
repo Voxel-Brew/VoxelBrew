@@ -17,6 +17,16 @@ public final class OrcaSlicerBackend implements ProcessSlicer {
             Set.of(Capability.AUTOMATIC_SUPPORTS, Capability.BUILD_PLATE_SUPPORTS, Capability.BRIM, Capability.RAFT);
     private final Map<String, String> options;
 
+    private record BedPreset(String type, String temperatureKey) {
+        static BedPreset forSurface(BedSettings.Surface surface) {
+            return switch (surface) {
+                case GENERIC, TEXTURED_PEI -> new BedPreset("Textured PEI Plate", "textured_plate_temp");
+                case SMOOTH_PEI -> new BedPreset("High Temp Plate", "hot_plate_temp");
+                case SUPERTACK -> new BedPreset("Supertack Plate", "supertack_plate_temp");
+            };
+        }
+    }
+
     static String normalize(String name) {
         return name.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]", "");
     }
@@ -153,7 +163,8 @@ public final class OrcaSlicerBackend implements ProcessSlicer {
         throw new SlicerException.Configuration("Expected a nonempty Orca " + key + " preset");
     }
 
-    private String filamentPresets(Request request, PlateFilaments palette, JsonObject machine)
+    private String filamentPresets(
+            Request request, PlateFilaments palette, JsonObject machine, String bedKey, int bedTemperature)
             throws IOException, SlicerException {
         var base = readPreset("filament");
         Map<String, JsonObject> catalog = null;
@@ -186,6 +197,10 @@ public final class OrcaSlicerBackend implements ProcessSlicer {
             var color = new JsonArray();
             color.add(slot.color());
             filament.add("filament_colour", color);
+            var temperatures = new JsonArray();
+            temperatures.add(Integer.toString(bedTemperature));
+            filament.add(bedKey, temperatures);
+            filament.add(bedKey + "_initial_layer", temperatures.deepCopy());
             var file = request.workingDirectory()
                     .resolve("filament-" + (palette.slots().indexOf(slot) + 1) + ".json");
             Files.writeString(file, filament.toString());
@@ -283,10 +298,11 @@ public final class OrcaSlicerBackend implements ProcessSlicer {
         var material = request.model().profile().material();
         overrides.put("nozzle-temperature", Double.toString(material.nozzleTemperature()));
         overrides.put("nozzle-temperature-initial-layer", Double.toString(material.nozzleTemperature()));
-        overrides.put("hot-plate-temp", Double.toString(material.bedTemperature()));
-        overrides.put("hot-plate-temp-initial-layer", Double.toString(material.bedTemperature()));
-        overrides.put("textured-plate-temp", Double.toString(material.bedTemperature()));
-        overrides.put("textured-plate-temp-initial-layer", Double.toString(material.bedTemperature()));
+        var bed = BedSettings.read(request.model().setup());
+        int bedTemperature = bed.requireCelsius(request.model());
+        var bedPreset = BedPreset.forSurface(bed.surface());
+        overrides.put("curr-bed-type", bedPreset.type());
+        String bedKey = bedPreset.temperatureKey();
         overrides.put("inner-wall-filament-id", "0");
         overrides.put("outer-wall-filament-id", "0");
         overrides.put("sparse-infill-filament-id", "0");
@@ -296,8 +312,9 @@ public final class OrcaSlicerBackend implements ProcessSlicer {
         var palette = PlateFilaments.read(request.model().setup().workspaceSettings());
         String filaments = preset("filament").toString();
         if (!palette.slots().isEmpty()) {
-            overrides.keySet().removeIf(key -> key.contains("temp"));
-            filaments = filamentPresets(request, palette, machine);
+            overrides.remove("nozzle-temperature");
+            overrides.remove("nozzle-temperature-initial-layer");
+            filaments = filamentPresets(request, palette, machine, bedKey, bedTemperature);
             overrides.put(
                     "filament-colour",
                     String.join(
@@ -305,6 +322,10 @@ public final class OrcaSlicerBackend implements ProcessSlicer {
                             palette.slots().stream()
                                     .map(dev.voxelbrew.api.model.BodyStyle::color)
                                     .toList()));
+        } else {
+            String argument = bedKey.replace('_', '-');
+            overrides.put(argument, Integer.toString(bedTemperature));
+            overrides.put(argument + "-initial-layer", Integer.toString(bedTemperature));
         }
         overrides.put("enable-prime-tower", palette.slots().size() > 1 ? "1" : "0");
         var machinePath = machineWithProfileGcode(request, machine);

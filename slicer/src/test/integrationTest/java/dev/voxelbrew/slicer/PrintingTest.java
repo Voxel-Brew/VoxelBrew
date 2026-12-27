@@ -50,9 +50,22 @@ class PrintingTest {
                 Map.of(left.bodyId(), mesh, right.bodyId(), mesh));
     }
 
+    static void assertBedTarget(List<String> lines, int target) {
+        var heat = java.util.regex.Pattern.compile("^M(?:140|190)\\s+S(\\d+(?:\\.\\d+)?)(?:\\s|;|$)");
+        var positive = lines.stream()
+                .flatMap(line -> heat.matcher(line.strip()).results())
+                .mapToDouble(match -> Double.parseDouble(match.group(1)))
+                .filter(value -> value > 0)
+                .boxed()
+                .toList();
+        assertThat(positive).isNotEmpty().containsOnly((double) target);
+    }
+
     @Test
     void prusaUsesTheSameFilamentForEachBodyAfterReordering() throws Exception {
         var session = reference();
+        var manualBed = new BedSettings(BedSettings.Surface.GENERIC, 57);
+        session.setPrintSetup(manualBed.apply(session.document().printSetup()));
         PlateFilaments previous = null;
         for (boolean reverse : List.of(false, true)) {
             var model = twoFilamentModel(session, reverse);
@@ -70,6 +83,9 @@ class PrintingTest {
             assertThat(PlateFilaments.read(result.artifact().metadata())).isEqualTo(palette);
             assertThat(result.job().lines())
                     .contains("; filament_colour = #55BB22;#AA0033", "; filament_type = PETG;PLA");
+            assertBedTarget(result.job().lines(), 57);
+            assertThat(result.job().lines())
+                    .contains("; bed_temperature = 57,57", "; first_layer_bed_temperature = 57,57");
             int tool = -1;
             var deposits = new HashSet<Integer>();
             for (String line : result.job().lines()) {

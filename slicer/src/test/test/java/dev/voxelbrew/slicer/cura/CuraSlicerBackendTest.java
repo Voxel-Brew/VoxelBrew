@@ -43,9 +43,15 @@ class CuraSlicerBackendTest {
     @Test
     void curaAppliesPatternSpacingAndSolidLayerCounts() throws Exception {
         var options = new SliceProcessOptions(SliceProcessOptions.InfillPattern.TRIANGLES, 6, 0);
-        var setup = PrintSetup.empty().withWorkspaceSettings(options.applyTo(Map.of()));
+        var setup = new BedSettings(BedSettings.Surface.SMOOTH_PEI, 52)
+                .apply(PrintSetup.empty().withWorkspaceSettings(options.applyTo(Map.of())));
         var model = new ManufacturingModel("document", "revision", setup, PrintProfile.resolve(setup), Map.of());
         assertThat(new CuraSlicerBackend().settings(model))
+                .containsEntry("material_bed_temperature", "52")
+                .containsEntry("material_bed_temperature_layer_0", "52")
+                .containsEntry(
+                        "material_print_temperature",
+                        Double.toString(model.profile().material().nozzleTemperature()))
                 .containsEntry("infill_pattern", "triangles")
                 .containsEntry("infill_line_distance", "6.0")
                 .containsEntry("top_layers", "6")

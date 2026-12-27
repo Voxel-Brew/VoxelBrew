@@ -53,7 +53,8 @@ class SlicerSettingsIoTest {
     void bothDocumentProviderPairsPreserveAllAppliedSettingsAndDraftsWithoutModifyingInput() throws Exception {
         var defaults = setup();
         var options = new SliceProcessOptions(SliceProcessOptions.InfillPattern.GYROID, 6, 0);
-        var expected = defaults.withWorkspaceSettings(options.applyTo(defaults.workspaceSettings()));
+        var bed = new BedSettings(BedSettings.Surface.TEXTURED_PEI, 72);
+        var expected = bed.apply(defaults.withWorkspaceSettings(options.applyTo(defaults.workspaceSettings())));
         var document = new CadDocument("settings", List.of(), 0, expected);
         assertThat(DocumentCodec.fingerprint(document))
                 .isNotEqualTo(DocumentCodec.fingerprint(new CadDocument("settings", List.of(), 0, defaults)));

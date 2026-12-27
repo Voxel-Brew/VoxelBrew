@@ -2764,6 +2764,39 @@ class WorkbenchUiTest {
     }
 
     @Test
+    void firstObjectOnAnEmptySlicerAdoptsItsFilamentPreset() throws Exception {
+        openPrepared("plate-5mm.vxb");
+        fx(() -> {
+            var controller = workbench.controller();
+            var body = controller.build().bodies().getFirst().id();
+            controller.bodyStyle(body, new BodyStyle("petg", "#4C9371"));
+            return null;
+        });
+        ready();
+        click("workspace-print");
+        ready();
+        assertThat(document().printSetup().instances()).isEmpty();
+        assertThat(document().printSetup().materialId()).isEqualTo("PLA");
+        click("print-add");
+        ready();
+        click("print-tab-process");
+        assertThat(document().printSetup().materialId()).isEqualTo("PETG");
+        assertThat(fx(() -> (String) ((ComboBox<?>) node("#print-material")).getValue()))
+                .isEqualTo("PETG");
+        assertThat(fx(() -> ((TextField) node("#print-nozzle-temperature")).getText()))
+                .isEqualTo("240");
+        assertThat(fx(() -> ((TextField) node("#print-bed-temperature")).getText()))
+                .isEqualTo("80");
+
+        choice("print-material", 0);
+        click("print-tab-placement");
+        click("print-add");
+        ready();
+        assertThat(document().printSetup().instances()).hasSize(2);
+        assertThat(document().printSetup().materialId()).isEqualTo("PLA");
+    }
+
+    @Test
     void slicerOffersAdditionalMaterialPresets() throws Exception {
         openPrepared("plate-5mm.vxb");
         click("workspace-print");

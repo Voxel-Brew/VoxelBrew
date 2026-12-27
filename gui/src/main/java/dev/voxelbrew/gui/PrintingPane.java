@@ -1890,8 +1890,10 @@ final class PrintingPane extends BorderPane implements AutoCloseable {
                 .orElseThrow()
                 .mesh();
         var bounds = MeshGeometry.bounds(mesh);
-        var all = new ArrayList<>(setup().instances());
-        String id = "part-" + document.snapshot().document().uuidGenerator().next();
+        var snapshot = document.snapshot().document();
+        var current = snapshot.printSetup();
+        var all = new ArrayList<>(current.instances());
+        String id = "part-" + snapshot.uuidGenerator().next();
         all.add(new BodyInstance(
                 id,
                 body,
@@ -1899,7 +1901,20 @@ final class PrintingPane extends BorderPane implements AutoCloseable {
                         plateMinX + (plateWidth - (bounds.maxX() - bounds.minX())) / 2 - bounds.minX(),
                         plateMinY + (plateDepth - (bounds.maxY() - bounds.minY())) / 2 - bounds.minY(),
                         -bounds.minZ())));
-        commit(setup().withInstances(all));
+        var next = current.withInstances(all);
+        if (current.plates().stream().allMatch(plate -> plate.instances().isEmpty())) {
+            var material = PrintProfile.materialPreset(snapshot.bodyStyle(body).material());
+            if (material.isPresent()) {
+                next = CustomTemperatures.select(
+                        next.withProfile(
+                                next.backendId(),
+                                next.printerId(),
+                                material.get().id(),
+                                next.process()),
+                        false);
+            }
+        }
+        commit(next);
         instances.setValue(id);
     }
 

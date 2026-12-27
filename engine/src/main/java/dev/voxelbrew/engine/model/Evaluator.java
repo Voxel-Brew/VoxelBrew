@@ -379,8 +379,8 @@ public final class Evaluator {
                 switch (definition.section()) {
                     case BodySweep.Profile section -> {
                         var sketch = profile(id, section.ref(), sketches);
-                        for (var region :
-                                SweepProfiles.sections(sketch, section.ref().profileId())) {
+                        for (var region : SketchProfiles.closedProfiles(
+                                sketch, section.ref().profileId())) {
                             try (var input = SweepGeometry.sketch(region, sketch.plane(), true, false, 1)) {
                                 tools.add(buildSweep(definition, input, path, guide));
                             }
@@ -698,9 +698,6 @@ public final class Evaluator {
         private void rebuildThroughCut(Feature feature) {
             var cut = CutTargets.firstThroughCut(feature);
             Feature.Sketch sketch = profile(cut.id(), cut.profile(), sketches);
-            if (!(sketch.profile() instanceof Feature.Circle) && !(sketch.profile() instanceof Feature.Constrained)) {
-                throw new ModelException(cut.id(), "through-all cut requires a circle profile");
-            }
             modifyTargets(
                     cut.id(), CutTargets.throughTargets(feature).bodies(), input -> throughSolid(sketch, cut, input));
         }
@@ -719,9 +716,9 @@ public final class Evaluator {
                 solid = local.cutThroughCircle(circle.centerX(), circle.centerY(), circle.diameter());
             } else {
                 solid = local;
-                for (var region : dev.voxelbrew.engine.sketch.SketchProfiles.referencedRegions(
-                        sketch, cut.profile().profileId())) {
-                    solid = solid.cutThroughProfile(region.profile());
+                for (var profile :
+                        SketchProfiles.closedProfiles(sketch, cut.profile().profileId())) {
+                    solid = solid.cutThroughProfile(profile);
                     owned.add(solid);
                 }
             }

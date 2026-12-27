@@ -11,6 +11,7 @@ import lombok.experimental.UtilityClass;
 @UtilityClass
 public class CustomTemperatures {
     private static final String KEY = "process.custom-temperatures";
+    private static final String SURFACE_KEY = "process.build-surface";
 
     public static boolean selected(PrintSetup setup) {
         return Boolean.parseBoolean(setup.workspaceSettings().get(KEY))
@@ -24,8 +25,9 @@ public class CustomTemperatures {
             settings.put(KEY, Boolean.TRUE.toString());
             return setup.withWorkspaceSettings(settings);
         }
-        var settings = new BedSettings(BedSettings.read(setup).surface(), null)
-                .applyTo(NozzleTemperatureFormula.clear(setup.workspaceSettings()));
+        var bed = BedSettings.read(setup);
+        var settings = NozzleTemperatureFormula.clear(setup.workspaceSettings());
+        if (bed.custom()) settings = new BedSettings(bed.surface(), null).applyTo(settings);
         settings.remove(KEY);
         return setup.withWorkspaceSettings(settings);
     }
@@ -33,6 +35,7 @@ public class CustomTemperatures {
     public static Map<String, String> copySettings(PrintSetup setup, Map<String, String> target) {
         var result = NozzleTemperatureFormula.copySettings(
                 setup, BedSettings.read(setup).applyTo(target));
+        if (!setup.workspaceSettings().containsKey(SURFACE_KEY)) result.remove(SURFACE_KEY);
         if (Boolean.parseBoolean(setup.workspaceSettings().get(KEY))) result.put(KEY, Boolean.TRUE.toString());
         else result.remove(KEY);
         return result;

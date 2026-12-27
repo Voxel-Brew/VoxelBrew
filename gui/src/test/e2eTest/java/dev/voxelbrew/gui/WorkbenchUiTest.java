@@ -2878,7 +2878,7 @@ class WorkbenchUiTest {
         assertThat(fx(() -> ((TextField) node("#print-nozzle-temperature")).getText()))
                 .isEqualTo("240");
         assertThat(fx(() -> ((TextField) node("#print-bed-temperature")).getText()))
-                .isEqualTo("80");
+                .isEqualTo("85");
 
         choice("print-material", 0);
         click("print-tab-placement");

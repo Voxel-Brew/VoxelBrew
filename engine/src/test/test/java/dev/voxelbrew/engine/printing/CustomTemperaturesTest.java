@@ -23,8 +23,14 @@ class CustomTemperaturesTest {
         var reopened = DocumentCodec.decode(DocumentCodec.encode(document)).printSetup();
         assertThat(CustomTemperatures.selected(reopened)).isTrue();
         assertThat(reopened.materialId()).isEqualTo("PETG");
-        assertThat(CustomTemperatures.select(reopened, false))
-                .isEqualTo(BedSettings.read(petg).apply(petg));
+        assertThat(CustomTemperatures.select(reopened, false)).isEqualTo(petg);
+    }
+
+    @Test
+    void capturingAnImplicitSurfaceDoesNotWriteADefaultToTheProject() {
+        var setup = PrintSetup.empty();
+        assertThat(CustomTemperatures.copySettings(setup, Map.of())).isEmpty();
+        assertThat(CustomTemperatures.select(setup, false)).isEqualTo(setup);
     }
 
     @Test

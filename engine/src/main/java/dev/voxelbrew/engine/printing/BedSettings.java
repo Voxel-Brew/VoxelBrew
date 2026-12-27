@@ -48,16 +48,19 @@ public record BedSettings(@NonNull Surface surface, Integer overrideCelsius) {
 
     public record Target(int celsius, Issue issue, int maximumCelsius) {
         public int requireCelsius() {
-            if (issue == null) return celsius;
-            throw new IllegalArgumentException(
-                    switch (issue) {
-                        case NO_PRESET ->
-                            "No bed temperature preset for the selected printer, surface and filament. Enter a manual temperature.";
-                        case CONFLICTING_PRESETS ->
-                            "Filaments have different bed temperature presets. Enter one manual temperature.";
-                        case OUTSIDE_PRINTER_RANGE ->
-                            "Bed temperature must be between 0 and " + maximumCelsius + " °C.";
-                    });
+            if (issue != null) throw new IllegalArgumentException(problem());
+            return celsius;
+        }
+
+        public String problem() {
+            return switch (issue) {
+                case null -> "";
+                case NO_PRESET ->
+                    "No bed temperature preset for the selected printer, surface and filament. Enter a manual temperature.";
+                case CONFLICTING_PRESETS ->
+                    "Filaments have different bed temperature presets. Enter one manual temperature.";
+                case OUTSIDE_PRINTER_RANGE -> "Bed temperature must be between 0 and " + maximumCelsius + " °C.";
+            };
         }
     }
 

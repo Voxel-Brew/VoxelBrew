@@ -8,6 +8,7 @@ import dev.voxelbrew.api.model.Feature;
 import dev.voxelbrew.api.model.Transform;
 import dev.voxelbrew.api.model.printing.PrintSetup;
 import dev.voxelbrew.api.model.sketch.SketchGeometry;
+import dev.voxelbrew.engine.printing.BedSettings;
 import dev.voxelbrew.util.di.ApplicationModule;
 import dev.voxelbrew.util.i18n.TranslationCatalogs;
 import java.io.*;
@@ -21,6 +22,40 @@ import picocli.CommandLine;
 class WorkspaceCommandsTest {
     @TempDir
     Path directory;
+
+    @Test
+    void bedTemperatureReportsOverrideAndResetsToTheSurfacePreset() {
+        var document = new AtomicReference<>(CadDocument.empty());
+        var saves = new ArrayList<CadDocument>();
+        assertThat(parser(document, saves)
+                        .execute(
+                                "--document",
+                                "virtual.vxb",
+                                "slicer",
+                                "process",
+                                "set",
+                                "--build-surface",
+                                "textured-pei",
+                                "--bed-temperature",
+                                "52"))
+                .isZero();
+        document.set(saves.getLast());
+        var output = new StringWriter();
+        assertThat(parser(document, saves)
+                        .setOut(new PrintWriter(output))
+                        .execute("--document", "virtual.vxb", "slicer", "process", "set", "--show-bed-temperature"))
+                .isZero();
+        assertThat(output.toString()).contains("surface=textured-pei bed_temperature=52 source=manual");
+        assertThat(saves).hasSize(1);
+        assertThat(parser(document, saves)
+                        .execute(
+                                "--document", "virtual.vxb", "slicer", "process", "set", "--bed-temperature", "preset"))
+                .isZero();
+        var reset = saves.getLast();
+        var bed = BedSettings.read(reset.printSetup());
+        assertThat(bed.overrideCelsius()).isNull();
+        assertThat(bed.target(reset).requireCelsius()).isEqualTo(60);
+    }
 
     @Test
     void ribRequiresAnEntitySelectionWhenASketchHasMultipleOpenChains() {

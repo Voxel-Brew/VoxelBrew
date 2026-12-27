@@ -133,17 +133,12 @@ public class SliceService {
         var bed = BedSettings.read(setup);
         var settings = bed.applyTo(options.applyTo(PrinterProfileGcode.projectSettings(setup.workspaceSettings())));
         settings.putAll(filaments.metadata());
-        int celsius;
-        try {
-            celsius = bed.target(
-                            setup,
-                            filaments.slots().stream()
-                                    .map(dev.voxelbrew.api.model.BodyStyle::material)
-                                    .toList())
-                    .requireCelsius();
-        } catch (IllegalArgumentException invalid) {
-            throw new SlicerException.UnsupportedInput(invalid.getMessage());
-        }
+        var bedTarget = bed.target(
+                setup,
+                filaments.slots().stream()
+                        .map(dev.voxelbrew.api.model.BodyStyle::material)
+                        .toList());
+        if (bedTarget.issue() != null) throw new SlicerException.UnsupportedInput(bedTarget.problem());
         var profile = model.profile();
         var material = profile.material();
         var input = new ManufacturingModel(
@@ -153,7 +148,10 @@ public class SliceService {
                 new PrintProfile(
                         profile.printer(),
                         new PrintProfile.Material(
-                                material.id(), material.filamentDiameter(), material.nozzleTemperature(), celsius),
+                                material.id(),
+                                material.filamentDiameter(),
+                                material.nozzleTemperature(),
+                                bedTarget.celsius()),
                         profile.process()),
                 model.meshes());
         var artifact = provider.create().slice(input, window, cancellation, diagnostics);

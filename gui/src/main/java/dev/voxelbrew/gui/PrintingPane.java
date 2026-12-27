@@ -624,7 +624,11 @@ final class PrintingPane extends BorderPane implements AutoCloseable {
         autoSupports.setId("print-auto-supports");
         bedOnly.setId("print-bed-only");
         for (var check : List.of(autoSupports, bedOnly)) UiHelp.install(check, translations);
-        materials.getItems().setAll("PLA", "PETG");
+        materials
+                .getItems()
+                .setAll(PrintProfile.materialPresets().stream()
+                        .map(PrintProfile.Material::id)
+                        .toList());
         supportRole.getItems().setAll(SupportVolume.Role.values());
         supportRole.setValue(SupportVolume.Role.SOLID_SUPPORT);
         backends.getItems().setAll(operationalSlicers());

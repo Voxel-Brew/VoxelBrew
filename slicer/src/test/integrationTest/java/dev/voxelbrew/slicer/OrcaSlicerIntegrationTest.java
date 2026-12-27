@@ -2,11 +2,13 @@ package dev.voxelbrew.slicer;
 
 import static org.assertj.core.api.Assertions.*;
 
+import dev.voxelbrew.api.model.mesh.MeshOptions;
 import dev.voxelbrew.api.model.printing.*;
 import dev.voxelbrew.engine.persistence.DocumentCodec;
 import dev.voxelbrew.engine.printing.*;
 import dev.voxelbrew.printer.DefaultPrinterProfileCatalog;
 import dev.voxelbrew.printer.ProfileHardware;
+import dev.voxelbrew.slicer.internal.BundledSlicers;
 import dev.voxelbrew.slicer.orca.OrcaSlicerProvider;
 import java.nio.file.*;
 import java.util.*;
@@ -14,11 +16,40 @@ import java.util.zip.ZipFile;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 @EnabledIfEnvironmentVariable(named = "VOXELBREW_ORCA_TEST", matches = ".+")
 class OrcaSlicerIntegrationTest {
     @TempDir
     Path directory;
+
+    @ParameterizedTest
+    @CsvSource({"bambu-lab-p1s, ABS, 90", "bambu-lab-p1s, ASA, 100", "bambu-lab-a1-mini, TPU, 30"})
+    void bundledCatalogSlicesNewFilamentPresets(String printer, String material, int bed) throws Exception {
+        Path executable = Path.of(System.getenv("VOXELBREW_ORCA_TEST"), "orca", "orca-slicer.exe");
+        var session = PrintingTest.reference();
+        var catalog = new DefaultPrinterProfileCatalog(directory.resolve("profiles")).load();
+        var setup = session.document().printSetup().withPrinter(ProfileHardware.resolve(catalog.require(printer)));
+        session.setPrintSetup(setup.withProfile("orca", printer, material, setup.process()));
+        var model = ManufacturingModels.evaluate(session.document(), MeshOptions.DEFAULT);
+        var result = SliceService.slice(
+                        new OrcaSlicerProvider(),
+                        model,
+                        PlateFilaments.from(session.document(), model),
+                        BundledSlicers.window(
+                                UUID.fromString("f5893e13-b7d8-45bc-92c4-73ff47be535f"), executable.toString()),
+                        new Cancellation(),
+                        System.out::println)
+                .orElseThrow();
+        assertThat(result.job().modelLayers()).isNotEmpty();
+        assertThat(result.job().lines()).contains("; filament_type = " + material);
+        PrintingTest.assertBedTarget(result.job().lines(), bed);
+        if (material.equals("TPU")) {
+            assertThat(result.job().lines())
+                    .anyMatch(line -> line.startsWith("; filament_settings_id = ") && line.contains("Generic TPU"));
+        }
+    }
 
     @Test
     void realOrcaPackagePreservesPreviewAndDocumentBytes() throws Exception {

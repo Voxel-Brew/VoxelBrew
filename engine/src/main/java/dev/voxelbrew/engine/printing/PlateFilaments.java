@@ -14,7 +14,10 @@ public record PlateFilaments(List<BodyStyle> slots, Map<String, Integer> bodies)
             var style = document.bodyStyle(instance.bodyId());
             String type =
                     style.material().isBlank() ? model.profile().material().id() : style.material();
-            byBody.put(instance.bodyId(), new BodyStyle(type, style.color()));
+            String material = PrintProfile.materialPreset(type)
+                    .map(PrintProfile.Material::id)
+                    .orElse(type);
+            byBody.put(instance.bodyId(), new BodyStyle(material, style.color()));
         }
         var slots = byBody.values().stream().distinct().toList();
         var bodies = new TreeMap<String, Integer>();

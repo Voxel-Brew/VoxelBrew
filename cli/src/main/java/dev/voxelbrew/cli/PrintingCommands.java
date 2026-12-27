@@ -209,7 +209,7 @@ final class PrintingCommands {
         @Option(names = "--printer-profile")
         String printer;
 
-        @Option(names = "--material", description = "PLA or PETG")
+        @Option(names = "--material", description = "Filament preset ID, such as PLA, PETG, ABS, ASA or TPU")
         String material;
 
         @Option(names = "--build-surface", description = "generic, smooth-pei, textured-pei or supertack")
@@ -292,7 +292,11 @@ final class PrintingCommands {
             var updated = setup.withProfile(
                     or(backend, setup.backendId()),
                     or(printer, setup.printerId()),
-                    or(material, setup.materialId()),
+                    material == null
+                            ? setup.materialId()
+                            : dev.voxelbrew.api.model.printing.PrintProfile.materialPreset(material)
+                                    .orElseThrow(() -> new IllegalArgumentException("Unknown material: " + material))
+                                    .id(),
                     next);
             if (!updated.backendId().equals(setup.backendId())) {
                 var workspace = new HashMap<>(updated.workspaceSettings());

@@ -7,6 +7,7 @@ import dev.voxelbrew.api.model.geometry.Bounds;
 import dev.voxelbrew.api.model.geometry.PlanarProfile;
 import dev.voxelbrew.api.model.mesh.MeshOptions;
 import dev.voxelbrew.api.model.mesh.MeshValidation;
+import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -30,6 +31,66 @@ class NativeKernelTest {
 
     private static List<PlanarProfile.Segment> circleLoop(double x, double y, double radius, boolean reversed) {
         return List.of(new PlanarProfile.Segment(PlanarProfile.Kind.CIRCLE, List.of(x, y, radius), reversed));
+    }
+
+    private static PlanarProfile steppedRailProfile(double innerRadius, boolean faceted, double offset) {
+        double x = 110;
+        double y = 100;
+        double radius = 19.4;
+        double right = x + radius;
+        double top = y + radius;
+        double bottom = y - 84.85;
+        double left = x - 79.85;
+        double innerRight = x + innerRadius;
+        double innerTop = y + innerRadius;
+        var outline = new ArrayList<PlanarProfile.Segment>();
+        if (faceted) {
+            double shoulder = Math.sqrt(2) * (radius + offset) - radius;
+            outline.add(line(right, bottom, right, y + shoulder));
+            outline.add(line(right, y + shoulder, x + shoulder, top));
+            outline.add(line(x + shoulder, top, left, top));
+        } else {
+            outline.add(line(right, bottom, right, y));
+            outline.add(quarterArc(x, y, radius, false));
+            outline.add(line(x, top, left, top));
+        }
+        outline.add(line(left, top, left, innerTop));
+        outline.add(line(left, innerTop, x, innerTop));
+        outline.add(quarterArc(x, y, innerRadius, true));
+        outline.add(line(innerRight, y, innerRight, bottom));
+        outline.add(line(innerRight, bottom, right, bottom));
+        return new PlanarProfile(List.of(outline));
+    }
+
+    private static PlanarProfile.Segment line(double x1, double y1, double x2, double y2) {
+        return new PlanarProfile.Segment(PlanarProfile.Kind.LINE, List.of(x1, y1, x2, y2), false);
+    }
+
+    private static PlanarProfile.Segment quarterArc(double x, double y, double radius, boolean reversed) {
+        return new PlanarProfile.Segment(PlanarProfile.Kind.ARC, List.of(x, y, radius, 0.0, Math.PI / 2), reversed);
+    }
+
+    @ParameterizedTest
+    @ValueSource(doubles = {0, 0.25})
+    void meshesLoftedRailAfterJoiningFacetedWall(double offset) {
+        var skirt = steppedRailProfile(15.45, false, 0);
+        var foot = steppedRailProfile(5.2, false, 0);
+        var tip = steppedRailProfile(14.4, false, 0);
+        var sections = List.<Solid.LoftSection>of(
+                new Solid.LoftSection.Sketch(foot, Transform.translation(0, 0, 0.8)),
+                new Solid.LoftSection.Sketch(tip, Transform.translation(0, 0, 10)));
+        try (var base = Solid.profilePrism(skirt, -20, 20.8);
+                var taper = Solid.loft(sections, true);
+                var tapered = base.join(List.of(taper));
+                var rim = Solid.profilePrism(tip, 10, 8);
+                var rimmed = tapered.combine(List.of(rim), false);
+                var wall = Solid.profilePrism(steppedRailProfile(15.45, true, offset), -20.6, 38.6);
+                var walled = rimmed.combine(List.of(wall), false);
+                var lip = Solid.profilePrism(steppedRailProfile(10, true, offset), -20.6, -3.6);
+                var rail = walled.combine(List.of(lip), false)) {
+            var report = MeshValidation.inspect(rail.tessellate(MeshOptions.DEFAULT));
+            assertThat(report.closed()).as(report.toString()).isTrue();
+        }
     }
 
     @Test

@@ -67,6 +67,7 @@
 #include <BRepMesh_DelaunayBaseMeshAlgo.hxx>
 #include <BRepMesh_DelaunayDeflectionControlMeshAlgo.hxx>
 #include <BRepMesh_DefaultRangeSplitter.hxx>
+#include <IMeshData_Status.hxx>
 #include <OSD_Environment.hxx>
 #include <BRep_Tool.hxx>
 #include <Poly_Triangulation.hxx>
@@ -2383,7 +2384,7 @@ JNIEXPORT jdoubleArray JNICALL Java_dev_voxelbrew_engine_geometry_NativeKernel_c
     });
 }
 
-JNIEXPORT jobject JNICALL Java_dev_voxelbrew_engine_geometry_NativeKernel_tessellate(
+JNIEXPORT jobject JNICALL Java_dev_voxelbrew_engine_geometry_NativeKernel_tessellateWithStatus(
     JNIEnv* env, jclass, jlong id, jdouble chord, jdouble angle) {
     return guarded<jobject>(env, "tessellation", nullptr, [&]() -> jobject {
         requirePositive(chord);
@@ -2401,7 +2402,13 @@ JNIEXPORT jobject JNICALL Java_dev_voxelbrew_engine_geometry_NativeKernel_tessel
         mesher.ChangeParameters().Deflection = chord;
         mesher.ChangeParameters().Angle = angle;
         mesher.Perform(context);
-        if (!mesher.IsDone() || mesher.GetStatusFlags() != 0)
+        const auto status = mesher.GetStatusFlags();
+        // OCCT may flag a discrete wire as open yet still triangulate the entire solid.
+        // The Java caller checks the cleaned mesh before accepting this warning.
+        constexpr int openWireFlags = IMeshData_OpenWire | IMeshData_Outdated;
+        const bool openWireWarning = (status & IMeshData_OpenWire) != 0;
+        if (!mesher.IsDone() ||
+            (status != IMeshData_NoError && (!openWireWarning || (status & ~openWireFlags) != 0)))
             throw std::runtime_error("meshing failed");
         std::vector<jdouble> vertices;
         std::vector<jint> indices, faces;
@@ -2410,7 +2417,8 @@ JNIEXPORT jobject JNICALL Java_dev_voxelbrew_engine_geometry_NativeKernel_tessel
             const auto face = TopoDS::Face(it.Current());
             TopLoc_Location location;
             const auto mesh = BRep_Tool::Triangulation(face, location);
-            if (mesh.IsNull()) throw std::runtime_error("face has no triangulation");
+            if (mesh.IsNull() || (openWireWarning && mesh->NbTriangles() == 0))
+                throw std::runtime_error("face has no triangulation");
             if (vertices.size() / 3 + mesh->NbNodes() > 4000000 ||
                 faces.size() + mesh->NbTriangles() > 2000000)
                 throw std::runtime_error(
@@ -2440,8 +2448,16 @@ JNIEXPORT jobject JNICALL Java_dev_voxelbrew_engine_geometry_NativeKernel_tessel
         auto type = env->FindClass("dev/voxelbrew/api/model/mesh/MeshData");
         if (!type || env->ExceptionCheck()) return nullptr;
         auto constructor = env->GetMethodID(type, "<init>", "([D[I[I)V");
-        return constructor ? env->NewObject(type, constructor, points, triangles, faceIds)
-                           : nullptr;
+        if (!constructor) return nullptr;
+        auto mesh = env->NewObject(type, constructor, points, triangles, faceIds);
+        if (!mesh || env->ExceptionCheck()) return nullptr;
+        auto resultType = env->FindClass("dev/voxelbrew/engine/geometry/NativeKernel$Tessellation");
+        if (!resultType || env->ExceptionCheck()) return nullptr;
+        auto resultConstructor =
+            env->GetMethodID(resultType, "<init>", "(Ldev/voxelbrew/api/model/mesh/MeshData;Z)V");
+        return resultConstructor ? env->NewObject(resultType, resultConstructor, mesh,
+                                                  static_cast<jboolean>(openWireWarning))
+                                 : nullptr;
     });
 }
 

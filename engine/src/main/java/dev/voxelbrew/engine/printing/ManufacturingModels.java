@@ -5,6 +5,7 @@ import dev.voxelbrew.api.model.mesh.*;
 import dev.voxelbrew.api.model.printing.ManufacturingModel;
 import dev.voxelbrew.api.model.printing.PrintProfile;
 import dev.voxelbrew.api.model.printing.PrintSetup;
+import dev.voxelbrew.engine.geometry.GeometryException;
 import dev.voxelbrew.engine.model.*;
 import dev.voxelbrew.engine.persistence.DocumentCodec;
 import java.util.*;
@@ -25,8 +26,16 @@ public final class ManufacturingModels {
     public static ManufacturingModel from(CadDocument document, Evaluation evaluation, MeshOptions options) {
         var meshes = new LinkedHashMap<String, MeshData>();
         var bodies = evaluation.requireCompleteDocument();
-        var detached = dev.voxelbrew.util.concurrent.ParallelWork.map(
-                bodies, body -> body.solid().tessellate(options));
+        var detached = dev.voxelbrew.util.concurrent.ParallelWork.map(bodies, body -> {
+            try {
+                return body.solid().tessellate(options);
+            } catch (GeometryException failure) {
+                throw new ModelException(
+                        body.output().featureId(),
+                        "Could not mesh body '" + body.id() + "': " + failure.getMessage(),
+                        failure);
+            }
+        });
         for (int i = 0; i < bodies.size(); i++) meshes.put(bodies.get(i).id(), detached.get(i));
         return fromMeshes(document.id(), DocumentCodec.fingerprint(document), document.printSetup(), meshes);
     }

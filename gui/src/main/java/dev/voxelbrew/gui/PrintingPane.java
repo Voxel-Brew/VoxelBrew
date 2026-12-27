@@ -352,8 +352,11 @@ final class PrintingPane extends BorderPane implements AutoCloseable {
                 this::saveProcess,
                 this::invalidateJob);
         bedControls = new BedTemperatureControls(translations, this::saveBedSettings, this::updateSlicingActions);
-        nozzleTemperatureControls =
-                new NozzleTemperatureControls(translations, this::saveNozzleTemperature, this::updateSlicingActions);
+        nozzleTemperatureControls = new NozzleTemperatureControls(
+                translations,
+                () -> document.snapshot().document().parameters(),
+                this::saveNozzleTemperature,
+                this::updateSlicingActions);
         configureWorkspaceControls();
         var placement = placementControls();
         var nozzleRow = new HBox(8, new Label(translations.translate("print.nozzleDiameter")), nozzle);
@@ -941,8 +944,9 @@ final class PrintingPane extends BorderPane implements AutoCloseable {
             else {
                 settings.put(SlicerInstallation.SELECTION, installation);
             }
-            return NozzleTemperature.read(setup())
-                    .applyTo(BedSettings.read(setup())
+            return NozzleTemperatureFormula.copySettings(
+                    setup(),
+                    BedSettings.read(setup())
                             .applyTo(SliceProcessOptions.read(setup()).applyTo(settings)));
         });
     }
@@ -1083,7 +1087,8 @@ final class PrintingPane extends BorderPane implements AutoCloseable {
             try {
                 var meshes = new LinkedHashMap<String, MeshData>();
                 document.build().bodies().forEach(b -> meshes.put(b.id(), b.mesh()));
-                model = ManufacturingModels.fromMeshes(snapshot.id(), revision, setup(), meshes);
+                var resolved = NozzleTemperatureFormula.resolve(setup(), snapshot.parameters());
+                model = ManufacturingModels.fromMeshes(snapshot.id(), revision, resolved, meshes);
                 var captured = model;
                 long ticket = ++validationSequence;
                 if (validationTask != null) validationTask.cancel(false);
@@ -2196,6 +2201,8 @@ final class PrintingPane extends BorderPane implements AutoCloseable {
             } else if (refreshNames) {
                 bedControls.load(snapshot);
                 nozzleTemperatureControls.load(snapshot);
+            } else {
+                nozzleTemperatureControls.refresh();
             }
             workspace.restore(snapshot.uuidGenerator(), setup().workspaceSettings(), pendingWorkspace);
             if (refreshNames) {
@@ -2620,8 +2627,9 @@ final class PrintingPane extends BorderPane implements AutoCloseable {
         }
     }
 
-    private void saveNozzleTemperature(NozzleTemperature setting) {
-        var next = setting.apply(setup());
+    private void saveNozzleTemperature(String expression) {
+        var snapshot = document.snapshot().document();
+        var next = NozzleTemperatureFormula.apply(snapshot.printSetup(), expression, snapshot.parameters());
         if (next.equals(setup())) {
             nozzleTemperatureControls.load(document.snapshot().document());
             updateSlicingActions();

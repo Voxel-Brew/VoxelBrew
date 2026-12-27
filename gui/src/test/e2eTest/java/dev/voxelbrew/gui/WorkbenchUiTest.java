@@ -2701,13 +2701,23 @@ class WorkbenchUiTest {
     @Test
     void slicerNozzleTemperatureCanBeOverriddenAndResetAfterReopening() throws Exception {
         openPrepared("plate-5mm.vxb");
+        fx(() -> {
+            var controller = workbench.controller();
+            controller.parameters(
+                    controller.snapshot().document().parameters().put("target", ParameterUnit.NUMBER, "220", ""));
+            return null;
+        });
+        ready();
         click("workspace-print");
         ready();
         click("print-tab-process");
-        String preset = fx(() -> ((TextField) node("#print-nozzle-temperature")).getText());
+        var field = fx(() -> (FormulaField) node("#print-nozzle-temperature"));
+        NumericFieldBounds bounds = fx(field::bounds);
+        assertThat(bounds).isEqualTo(new NumericFieldBounds(1, true, 300, true));
+        String preset = fx(field::getText);
         assertThat(preset).containsOnlyDigits();
 
-        text("print-nozzle-temperature", "301");
+        text("print-nozzle-temperature", "=300 + 1");
         key(KeyCode.ENTER);
         assertThat(fx(() -> ((Label) node("#print-nozzle-temperature-status")).getText()))
                 .contains("300");
@@ -2715,7 +2725,7 @@ class WorkbenchUiTest {
         assertThat(NozzleTemperature.read(document().printSetup()).overrideCelsius())
                 .isNull();
 
-        text("print-nozzle-temperature", "225");
+        text("print-nozzle-temperature", "=$target + 5");
         key(KeyCode.ENTER);
         assertThat(NozzleTemperature.read(document().printSetup()).overrideCelsius())
                 .isEqualTo(225);
@@ -2726,7 +2736,7 @@ class WorkbenchUiTest {
         click("workspace-print");
         click("print-tab-process");
         assertThat(fx(() -> ((TextField) node("#print-nozzle-temperature")).getText()))
-                .isEqualTo("225");
+                .isEqualTo("=$target + 5");
         fx(() -> {
             Screenshot.save(
                     node("#print-nozzle-temperature-settings"),

@@ -10,11 +10,8 @@ import dev.voxelbrew.engine.printing.CustomTemperatures;
 import java.util.Objects;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
-import javafx.geometry.Pos;
 import javafx.scene.control.ComboBox;
 import javafx.scene.control.Label;
-import javafx.scene.layout.HBox;
-import javafx.scene.layout.Priority;
 import javafx.scene.layout.VBox;
 import javafx.util.StringConverter;
 
@@ -69,16 +66,13 @@ final class BedTemperatureControls extends VBox {
             }
         });
         var temperatureLabel = new Label(translations.translate("print.bed.temperature"));
+        temperatureLabel.setId("print-bed-temperature-label");
         temperatureLabel.setLabelFor(temperature);
-        temperatureLabel.setMinWidth(USE_PREF_SIZE);
-        var temperatureRow = new HBox(8, temperatureLabel, temperature);
-        temperatureRow.setAlignment(Pos.CENTER_LEFT);
-        HBox.setHgrow(temperature, Priority.ALWAYS);
         status.setId("print-bed-temperature-status");
         status.setWrapText(true);
         status.visibleProperty().bind(status.textProperty().isNotEmpty());
         status.managedProperty().bind(status.visibleProperty());
-        getChildren().addAll(surfaceLabel, surface, temperatureRow, status);
+        getChildren().addAll(surfaceLabel, surface, temperatureLabel, temperature, status);
 
         // The popup updates the selection while the user moves through its options with the keyboard.
         surface.setOnAction(event -> {

@@ -2668,6 +2668,16 @@ class WorkbenchUiTest {
         assertThat(fx(() -> ((TextField) node("#print-bed-temperature")).getText()))
                 .isEqualTo("65");
         assertThat(fx(() -> node("#print-bed-temperature").isDisabled())).isTrue();
+        fx(() -> {
+            var label = (Label) node("#print-bed-temperature-label");
+            var field = node("#print-bed-temperature");
+            var labelBounds = label.localToScene(label.getBoundsInLocal());
+            var fieldBounds = field.localToScene(field.getBoundsInLocal());
+            assertThat(label.getLabelFor()).isSameAs(field);
+            assertThat(labelBounds.getMaxY()).isLessThanOrEqualTo(fieldBounds.getMinY());
+            assertThat(labelBounds.getMinX()).isCloseTo(fieldBounds.getMinX(), within(1.0));
+            return null;
+        });
         Path artifacts = Path.of(System.getProperty("voxelbrew.ui.artifacts"));
         fx(() -> {
             Screenshot.save(node("#print-bed-settings"), artifacts.resolve("slicer-default-bed-surface.png"));

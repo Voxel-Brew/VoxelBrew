@@ -2650,6 +2650,55 @@ class WorkbenchUiTest {
     }
 
     @Test
+    void slicerBedTemperatureFollowsSurfaceAndPersistsManualValue() throws Exception {
+        Path input = PreparedDocuments.copy("plate-5mm.vxb", directory);
+        fx(() -> workbench.controller().open(input)).get(20, TimeUnit.SECONDS);
+        ready();
+        click("workspace-print");
+        ready();
+        var catalog = new DefaultPrinterProfileCatalog(directory.resolve("bed-profiles")).load();
+        var hardware = dev.voxelbrew.printer.ProfileHardware.resolve(catalog.require("bambu-lab-a1-mini"));
+        fx(() -> {
+            var controller = workbench.controller();
+            controller.printSetup(controller.snapshot().document().printSetup().withPrinter(hardware));
+            return null;
+        });
+        click("print-tab-process");
+        choice("print-build-surface", 2);
+        assertThat(fx(() -> ((TextField) node("#print-bed-temperature")).getText()))
+                .isEqualTo("65");
+        choice("print-build-surface", 3);
+        assertThat(fx(() -> ((TextField) node("#print-bed-temperature")).getText()))
+                .isEqualTo("45");
+        text("print-bed-temperature", "81");
+        key(KeyCode.ENTER);
+        assertThat(fx(() -> ((Label) node("#print-bed-temperature-status")).getText()))
+                .contains("80");
+        assertThat(fx(() -> node("#print-slice-all").isDisabled())).isTrue();
+        text("print-bed-temperature", "48");
+        key(KeyCode.ENTER);
+        assertThat(BedSettings.read(document().printSetup()).overrideCelsius()).isEqualTo(48);
+        Path saved = directory.resolve("build-surface.vxb");
+        fx(() -> workbench.controller().save(saved, false)).get(20, TimeUnit.SECONDS);
+        fx(() -> workbench.controller().open(saved)).get(20, TimeUnit.SECONDS);
+        ready();
+        click("workspace-print");
+        click("print-tab-process");
+        assertThat(fx(() -> ((TextField) node("#print-bed-temperature")).getText()))
+                .isEqualTo("48");
+        fx(() -> {
+            Screenshot.save(
+                    node("#print-bed-settings"),
+                    Path.of(System.getProperty("voxelbrew.ui.artifacts"), "slicer-bed-temperature.png"));
+            return null;
+        });
+        click("print-bed-temperature-reset");
+        assertThat(fx(() -> ((TextField) node("#print-bed-temperature")).getText()))
+                .isEqualTo("45");
+        assertThat(BedSettings.read(document().printSetup()).overrideCelsius()).isNull();
+    }
+
+    @Test
     void sliceAllPlatesStoresSeparateJobsWithoutChangingSelection() throws Exception {
         ready();
         openPrepared("plate-5mm.vxb");
@@ -2661,6 +2710,12 @@ class WorkbenchUiTest {
         ready();
         click("print-add");
         ready();
+        fx(() -> {
+            var controller = workbench.controller();
+            controller.printSetup(new BedSettings(BedSettings.Surface.GENERIC, 53)
+                    .apply(controller.snapshot().document().printSetup()));
+            return null;
+        });
         Path saved = directory.resolve("all-plates.vxb");
         save(saved);
         var original = document().printSetup();
@@ -2684,6 +2739,10 @@ class WorkbenchUiTest {
         assertThat(document().printSetup().activePlateId()).isEqualTo(original.activePlateId());
         assertThat(document().gcode().keySet())
                 .isEqualTo(original.plates().stream().map(PrintPlate::id).collect(java.util.stream.Collectors.toSet()));
+        assertThat(document().gcode().values())
+                .allSatisfy(lines -> assertThat(lines)
+                        .anyMatch(line -> line.matches("M(?:140|190) S53(?:\\s.*)?"))
+                        .noneMatch(line -> line.matches("M(?:140|190) S60(?:\\s.*)?")));
         assertThat(Files.exists(directory.resolve("all-plates-1-Plate 1.gcode")))
                 .isFalse();
         assertThat(Files.exists(directory.resolve("all-plates-2-Plate 2.gcode")))
@@ -2723,7 +2782,7 @@ class WorkbenchUiTest {
                 .toList();
         var left = bounds.getFirst();
         var right = bounds.getLast();
-        assertThat(right.minX() - left.maxX()).isCloseTo(0, org.assertj.core.data.Offset.offset(1e-7));
+        assertThat(right.minX() - left.maxX()).isCloseTo(2, org.assertj.core.data.Offset.offset(1e-7));
         assertThat(right.minY()).isCloseTo(left.minY(), org.assertj.core.data.Offset.offset(1e-7));
         assertThat(left.minZ()).isCloseTo(0, org.assertj.core.data.Offset.offset(1e-7));
         assertThat(right.minZ()).isCloseTo(0, org.assertj.core.data.Offset.offset(1e-7));
@@ -8424,6 +8483,7 @@ class WorkbenchUiTest {
 
     @Test
     void mcpCredentialsStartMaskedAndCanBeRevealed() throws Exception {
+        assertMcpStatus("MCP: Off");
         click("menu-settings");
         click("mcp-server");
         assertThat(fx(() -> node("#mcp-client-setup").isDisabled())).isTrue();
@@ -8445,8 +8505,29 @@ class WorkbenchUiTest {
                     stage.getScene(), Path.of(System.getProperty("voxelbrew.ui.artifacts"), "mcp-settings.png"));
             return null;
         });
+        key(KeyCode.ESCAPE);
+        assertMcpStatus("MCP: 0 connected");
+        fx(() -> {
+            Screenshot.save(
+                    stage.getScene(), Path.of(System.getProperty("voxelbrew.ui.artifacts"), "mcp-status-bar.png"));
+            return null;
+        });
+        click("menu-settings");
+        click("mcp-server");
         click("mcp-stop");
         key(KeyCode.ESCAPE);
+        assertMcpStatus("MCP: Off");
+    }
+
+    private void assertMcpStatus(String expected) throws Exception {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        String actual;
+        do {
+            actual = fx(() -> ((Label) node("#mcp-status")).getText());
+            if (expected.equals(actual)) return;
+            Thread.sleep(25);
+        } while (System.nanoTime() < deadline);
+        assertThat(actual).isEqualTo(expected);
     }
 
     @Test

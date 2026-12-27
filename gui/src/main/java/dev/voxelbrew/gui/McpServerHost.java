@@ -25,6 +25,7 @@ final class McpServerHost implements AutoCloseable {
     private final Deque<Map<String, Object>> activity = new ArrayDeque<>();
     private Server http;
     private McpSyncServer mcp;
+    private Map<?, ?> sessions;
     private Scheduler sessionSweeper;
     private volatile String token = token();
     private java.nio.file.Path credentialFile;
@@ -35,6 +36,15 @@ final class McpServerHost implements AutoCloseable {
         var bytes = new byte[32];
         RANDOM.nextBytes(bytes);
         return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
+    }
+
+    private static Map<?, ?> activeSessions(HttpServletStreamableServerTransportProvider transport)
+            throws ReflectiveOperationException {
+        // MCP SDK 1.1.5 has no public session count. Read the transport's concurrent registry,
+        // which also tracks sessions that are removed by the SDK's idle sweeper.
+        var field = HttpServletStreamableServerTransportProvider.class.getDeclaredField("sessions");
+        field.setAccessible(true);
+        return (Map<?, ?>) field.get(transport);
     }
 
     McpServerHost(McpAutomation automation) {
@@ -49,6 +59,10 @@ final class McpServerHost implements AutoCloseable {
         return http == null ? "" : "http://127.0.0.1:" + port + "/mcp";
     }
 
+    synchronized OptionalInt connectedClients() {
+        return sessions == null ? OptionalInt.empty() : OptionalInt.of(sessions.size());
+    }
+
     String credential() {
         return token;
     }
@@ -58,10 +72,14 @@ final class McpServerHost implements AutoCloseable {
         credentialFile = file;
     }
 
-    synchronized void start(McpSettings settings) throws Exception {
+    void start(McpSettings settings) throws Exception {
+        start(settings, Duration.ofMinutes(settings.idleTimeoutMinutes()));
+    }
+
+    synchronized void start(McpSettings settings, Duration sweepInterval) throws Exception {
         close();
         try {
-            startListener(settings);
+            startListener(settings, sweepInterval);
         } catch (Exception failure) {
             close();
             throw failure;
@@ -91,14 +109,15 @@ final class McpServerHost implements AutoCloseable {
         }
     }
 
-    private void startListener(McpSettings settings) throws Exception {
+    private void startListener(McpSettings settings, Duration sweepInterval) throws Exception {
         historyLimit = settings.activityHistorySize();
-        var transport = transport(Duration.ofMinutes(settings.idleTimeoutMinutes()));
+        var transport = transport(sweepInterval);
         mcp = McpServer.sync(transport)
                 .serverInfo("voxelbrew", "1.0")
                 .capabilities(
                         McpSchema.ServerCapabilities.builder().tools(false).build())
                 .build();
+        sessions = activeSessions(transport);
         register("document_inspect", "Read the live editable document and its revision/build diagnostics", Map.of());
         register(
                 "sketch_rectangle",
@@ -269,6 +288,7 @@ final class McpServerHost implements AutoCloseable {
                 throw new IllegalStateException("Cannot stop MCP listener", failure);
             } finally {
                 http = null;
+                sessions = null;
                 if (sessionSweeper != null) sessionSweeper.dispose();
                 sessionSweeper = null;
             }

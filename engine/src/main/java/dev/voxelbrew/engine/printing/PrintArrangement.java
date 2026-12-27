@@ -11,6 +11,9 @@ import java.util.*;
 
 /** Packs object and support bounds in XY and seats each assembly on the bed in its current rotation. */
 public final class PrintArrangement {
+    /** Default clearance in millimeters for automatic placement. */
+    public static final double DEFAULT_GAP_MM = 2.0;
+
     private record Part(BodyInstance instance, Rectangle2D bounds, double minZ) {}
 
     /** Empty means no layout was found; callers must retain the original setup in that case. */

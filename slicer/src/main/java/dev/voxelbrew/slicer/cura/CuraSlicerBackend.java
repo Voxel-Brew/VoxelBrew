@@ -184,11 +184,9 @@ public final class CuraSlicerBackend implements ProcessSlicer {
         result.put(
                 "material_print_temperature_layer_0",
                 Double.toString(profile.material().nozzleTemperature()));
-        result.put(
-                "material_bed_temperature", Double.toString(profile.material().bedTemperature()));
-        result.put(
-                "material_bed_temperature_layer_0",
-                Double.toString(profile.material().bedTemperature()));
+        String bedTemperature = Integer.toString(BedSettings.read(model.setup()).requireCelsius(model));
+        result.put("material_bed_temperature", bedTemperature);
+        result.put("material_bed_temperature_layer_0", bedTemperature);
         result.put("layer_height", Double.toString(process.layerHeight()));
         result.put("layer_height_0", Double.toString(process.layerHeight()));
         result.put("wall_line_count", Integer.toString(process.walls()));
@@ -277,9 +275,9 @@ public final class CuraSlicerBackend implements ProcessSlicer {
                         "-s",
                         "material_print_temperature_layer_0=" + material.nozzleTemperature(),
                         "-s",
-                        "material_bed_temperature=" + material.bedTemperature(),
+                        "material_bed_temperature=" + settings.get("material_bed_temperature"),
                         "-s",
-                        "material_bed_temperature_layer_0=" + material.bedTemperature()));
+                        "material_bed_temperature_layer_0=" + settings.get("material_bed_temperature_layer_0")));
             }
         }
         int index = 0;

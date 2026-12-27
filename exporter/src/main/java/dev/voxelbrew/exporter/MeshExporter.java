@@ -64,7 +64,9 @@ public abstract class MeshExporter implements Exporter<MeshExportDialog.Settings
             if (settings.selection().space() != ExportSelection.Space.BUILD_PLATE) {
                 throw new IllegalArgumentException("Manufacturing snapshots require BUILD_PLATE space");
             }
-            var view = ModelViews.from(model, settings.selection().contents());
+            var view = ModelViews.from(
+                    ExportSelections.withFilaments(document, model),
+                    settings.selection().contents());
             if (settings.selection().body() != null) {
                 view = ModelViews.select(view, settings.selection().body());
             }

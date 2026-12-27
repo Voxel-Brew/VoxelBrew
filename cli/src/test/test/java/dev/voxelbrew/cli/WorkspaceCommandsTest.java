@@ -2,9 +2,13 @@ package dev.voxelbrew.cli;
 
 import static org.assertj.core.api.Assertions.*;
 
+import dev.voxelbrew.api.model.BodyInstance;
 import dev.voxelbrew.api.model.CadDocument;
 import dev.voxelbrew.api.model.Feature;
+import dev.voxelbrew.api.model.Transform;
+import dev.voxelbrew.api.model.printing.PrintSetup;
 import dev.voxelbrew.api.model.sketch.SketchGeometry;
+import dev.voxelbrew.engine.printing.BedSettings;
 import dev.voxelbrew.util.di.ApplicationModule;
 import dev.voxelbrew.util.i18n.TranslationCatalogs;
 import java.io.*;
@@ -18,6 +22,40 @@ import picocli.CommandLine;
 class WorkspaceCommandsTest {
     @TempDir
     Path directory;
+
+    @Test
+    void bedTemperatureReportsOverrideAndResetsToTheSurfacePreset() {
+        var document = new AtomicReference<>(CadDocument.empty());
+        var saves = new ArrayList<CadDocument>();
+        assertThat(parser(document, saves)
+                        .execute(
+                                "--document",
+                                "virtual.vxb",
+                                "slicer",
+                                "process",
+                                "set",
+                                "--build-surface",
+                                "textured-pei",
+                                "--bed-temperature",
+                                "52"))
+                .isZero();
+        document.set(saves.getLast());
+        var output = new StringWriter();
+        assertThat(parser(document, saves)
+                        .setOut(new PrintWriter(output))
+                        .execute("--document", "virtual.vxb", "slicer", "process", "set", "--show-bed-temperature"))
+                .isZero();
+        assertThat(output.toString()).contains("surface=textured-pei bed_temperature=52 source=manual");
+        assertThat(saves).hasSize(1);
+        assertThat(parser(document, saves)
+                        .execute(
+                                "--document", "virtual.vxb", "slicer", "process", "set", "--bed-temperature", "preset"))
+                .isZero();
+        var reset = saves.getLast();
+        var bed = BedSettings.read(reset.printSetup());
+        assertThat(bed.overrideCelsius()).isNull();
+        assertThat(bed.target(reset).requireCelsius()).isEqualTo(60);
+    }
 
     @Test
     void ribRequiresAnEntitySelectionWhenASketchHasMultipleOpenChains() {
@@ -126,6 +164,49 @@ class WorkspaceCommandsTest {
         var destination = document.get().printSetup().selectPlate("second");
         assertThat(destination.instances()).isEqualTo(List.of(owner));
         assertThat(destination.supports()).isEqualTo(List.of(support));
+    }
+
+    @Test
+    void sessionMovesPlacementFromAnotherPlateToTheActivePlate() throws Exception {
+        var instance = new BodyInstance("block-1", "block.body", Transform.translation(35, 35, 0));
+        var setup = PrintSetup.empty().addPlate("second").withInstances(List.of(instance));
+        var document = new AtomicReference<>(new CadDocument("doc", List.of(), 0, setup));
+        var saves = new ArrayList<CadDocument>();
+
+        assertThat(script(document, saves, """
+                [["slicer","plate","select","--plate=plate-1"],
+                 ["slicer","placement","move-to-plate","--instance=block-1","--plate=plate-1"],
+                 ["document","save"]]
+                """)).isZero();
+
+        var updated = document.get().printSetup();
+        assertThat(updated.activePlateId()).isEqualTo("plate-1");
+        assertThat(updated.instances()).containsExactly(instance);
+        assertThat(updated.selectPlate("second").instances()).isEmpty();
+    }
+
+    @Test
+    void movingAnUnknownPlacementToTheActivePlateFailsWithoutSaving() {
+        var initial = CadDocument.empty();
+        var document = new AtomicReference<>(initial);
+        var saves = new ArrayList<CadDocument>();
+        var errors = new StringWriter();
+
+        assertThat(parser(document, saves)
+                        .setErr(new PrintWriter(errors))
+                        .execute(
+                                "--document",
+                                "virtual.vxb",
+                                "slicer",
+                                "placement",
+                                "move-to-plate",
+                                "--instance=missing",
+                                "--plate=plate-1"))
+                .isNotZero();
+
+        assertThat(errors.toString()).contains("Unknown instance missing");
+        assertThat(saves).isEmpty();
+        assertThat(document.get()).isEqualTo(initial);
     }
 
     private int script(AtomicReference<CadDocument> document, List<CadDocument> saves, String json) throws Exception {

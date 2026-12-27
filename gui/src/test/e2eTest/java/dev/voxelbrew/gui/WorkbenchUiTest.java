@@ -2725,11 +2725,31 @@ class WorkbenchUiTest {
         assertThat(fx(() -> ((TextField) node("#print-bed-temperature")).getText()))
                 .isEqualTo("70");
         assertThat(fx(() -> node("#print-bed-temperature").isDisabled())).isTrue();
-        choice("print-build-surface", BedSettings.Surface.BAMBU_3D_EFFECT.ordinal());
+        click("print-build-surface");
+        var unavailable = fx(() -> {
+            var combo = (ComboBox<?>) node("#print-build-surface");
+            var skin = (javafx.scene.control.skin.ComboBoxListViewSkin<?>) combo.getSkin();
+            var popup = skin.getPopupContent();
+            Screenshot.save(popup, artifacts.resolve("slicer-build-surface-options.png"));
+            return popup.lookupAll(".list-cell").stream()
+                    .map(ListCell.class::cast)
+                    .filter(cell -> cell.getItem() == BedSettings.Surface.BAMBU_3D_EFFECT)
+                    .findFirst()
+                    .orElseThrow();
+        });
+        assertThat(fx(unavailable::isDisabled)).isTrue();
+        assertThat(fx(unavailable::getOpacity)).isLessThan(1.0);
+        key(KeyCode.HOME);
+        for (int i = 0; i < BedSettings.Surface.BAMBU_3D_EFFECT.ordinal(); i++) key(KeyCode.DOWN);
+        key(KeyCode.ENTER);
+        assertThat(BedSettings.read(document().printSetup()).surface()).isEqualTo(BedSettings.Surface.SUPERTACK);
+        assertThat(document().printSetup().materialId()).isEqualTo("PETG");
         choice("print-material", 4);
+        choice("print-build-surface", BedSettings.Surface.BAMBU_3D_EFFECT.ordinal());
         assertThat(fx(() -> ((TextField) node("#print-bed-temperature")).getText()))
                 .isEqualTo("40");
         assertThat(fx(() -> node("#print-bed-temperature").isDisabled())).isTrue();
+        assertThat(document().printSetup().materialId()).isEqualTo("TPU");
     }
 
     @Test
@@ -2854,10 +2874,56 @@ class WorkbenchUiTest {
                 .isEqualTo("60");
         assertThat(fx(() -> node("#print-nozzle-temperature").isDisabled())).isTrue();
         assertThat(fx(() -> node("#print-bed-temperature").isDisabled())).isTrue();
-        choice("print-material", materials.indexOf("custom"));
+        click("print-material");
+        key(KeyCode.END);
+        assertThat(fx(combo::getValue)).isEqualTo("custom");
+        assertThat(CustomTemperatures.selected(document().printSetup())).isFalse();
         assertThat(document().printSetup().materialId()).isEqualTo("TPU");
+        key(KeyCode.ESCAPE);
+        assertThat(fx(combo::getValue)).isEqualTo("TPU");
+        click("print-material");
+        var custom = fx(() -> {
+            var skin = (javafx.scene.control.skin.ComboBoxListViewSkin<?>) combo.getSkin();
+            return skin.getPopupContent().lookupAll(".list-cell").stream()
+                    .map(ListCell.class::cast)
+                    .filter(cell -> "custom".equals(cell.getItem()))
+                    .findFirst()
+                    .orElseThrow();
+        });
+        fx(() -> {
+            var bounds = custom.localToScreen(custom.getBoundsInLocal());
+            robot.mouseMove(bounds.getCenterX(), bounds.getCenterY());
+            robot.mouseClick(MouseButton.PRIMARY);
+            return null;
+        });
+        ready();
+        assertThat(document().printSetup().materialId()).isEqualTo("TPU");
+        assertThat(CustomTemperatures.selected(document().printSetup())).isTrue();
+        assertThat(fx(() -> ((ComboBox<?>) node("#print-build-surface")).getValue()))
+                .isEqualTo(BedSettings.Surface.CUSTOM);
+        assertThat(BedSettings.read(document().printSetup()))
+                .isEqualTo(new BedSettings(BedSettings.Surface.TEXTURED_PEI, 60));
         assertThat(fx(() -> node("#print-nozzle-temperature").isDisabled())).isFalse();
         assertThat(fx(() -> node("#print-bed-temperature").isDisabled())).isFalse();
+        choice("print-build-surface", BedSettings.Surface.SMOOTH_PEI.ordinal());
+        assertThat(fx(combo::getValue)).isEqualTo("custom");
+        assertThat(document().printSetup().materialId()).isEqualTo("TPU");
+        assertThat(fx(() -> node("#print-bed-temperature").isDisabled())).isTrue();
+        String oldPlate = document().printSetup().activePlateId();
+        click("print-add-plate");
+        ready();
+        assertThat(document().printSetup().activePlateId()).isNotEqualTo(oldPlate);
+        click("print-material");
+        key(KeyCode.HOME);
+        assertThat(fx(combo::getValue)).isEqualTo("PLA");
+        click("print-plate-" + oldPlate);
+        ready();
+        assertThat(document().printSetup().activePlateId()).isEqualTo(oldPlate);
+        assertThat(fx(combo::getValue)).isEqualTo("custom");
+        assertThat(document().printSetup().materialId()).isEqualTo("TPU");
+        choice("print-material", materials.indexOf("custom"));
+        assertThat(BedSettings.read(document().printSetup()))
+                .isEqualTo(new BedSettings(BedSettings.Surface.SMOOTH_PEI, 60));
     }
 
     private void showBedTemperatureProcessTab() throws Exception {

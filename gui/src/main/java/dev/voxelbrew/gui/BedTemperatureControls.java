@@ -6,17 +6,27 @@ import dev.voxelbrew.api.model.parameters.ParameterSet;
 import dev.voxelbrew.api.model.parameters.ParameterUnit;
 import dev.voxelbrew.api.model.printing.BedSettings;
 import dev.voxelbrew.api.model.printing.BedSettings.Surface;
-import dev.voxelbrew.engine.printing.CustomTemperatures;
+import java.util.EnumSet;
+import java.util.List;
 import java.util.Objects;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
+import javafx.beans.binding.Bindings;
+import javafx.beans.property.SimpleStringProperty;
+import javafx.beans.property.StringProperty;
+import javafx.collections.FXCollections;
+import javafx.collections.ObservableSet;
 import javafx.scene.control.ComboBox;
 import javafx.scene.control.Label;
+import javafx.scene.control.ListCell;
 import javafx.scene.layout.VBox;
 import javafx.util.StringConverter;
 
 final class BedTemperatureControls extends VBox {
     private final ComboBox<Surface> surface = new ComboBox<>();
+    private final ObservableSet<Surface> unavailableSurfaces =
+            FXCollections.observableSet(EnumSet.noneOf(Surface.class));
+    private final StringProperty customLabel = new SimpleStringProperty();
     private final FormulaField temperature;
     private final Label status = new Label();
     private final TranslationService translations;
@@ -40,6 +50,19 @@ final class BedTemperatureControls extends VBox {
         surface.setId("print-build-surface");
         surface.setMaxWidth(Double.MAX_VALUE);
         surface.getItems().setAll(Surface.values());
+        customLabel.set(translations.translate("print.bed.custom"));
+        surface.setButtonCell(surfaceCell());
+        surface.setCellFactory(list -> {
+            var cell = surfaceCell();
+            cell.disableProperty()
+                    .bind(Bindings.createBooleanBinding(
+                            () -> unavailableSurfaces.contains(cell.getItem()),
+                            unavailableSurfaces,
+                            cell.itemProperty()));
+            cell.opacityProperty()
+                    .bind(Bindings.when(cell.disabledProperty()).then(0.45).otherwise(1.0));
+            return cell;
+        });
         surface.setConverter(new StringConverter<>() {
             @Override
             public String toString(Surface value) {
@@ -74,11 +97,7 @@ final class BedTemperatureControls extends VBox {
         status.managedProperty().bind(status.visibleProperty());
         getChildren().addAll(surfaceLabel, surface, temperatureLabel, temperature, status);
 
-        // The popup updates the selection while the user moves through its options with the keyboard.
-        surface.setOnAction(event -> {
-            if (!surface.isShowing()) selectSurface();
-        });
-        surface.setOnHidden(event -> selectSurface());
+        new ConfirmedComboSelection<>(surface, this::selectedSurface, this::selectSurface);
         temperature.setOnAction(event -> applyDraft());
         temperature.focusedProperty().addListener((observable, before, focused) -> {
             if (!focused) applyDraft();
@@ -97,11 +116,12 @@ final class BedTemperatureControls extends VBox {
         displayed = Objects.toString(settings.custom() ? settings.overrideCelsius() : presetTemperature(), "");
         loading = true;
         try {
-            surface.setValue(settings.custom() ? Surface.CUSTOM : settings.surface());
+            updateSurfaceChoices(document);
+            surface.setValue(selectedSurface());
             var maximum = target.maximumCelsius();
             temperature.bounds(0, true, maximum == null ? Double.POSITIVE_INFINITY : maximum, maximum != null);
             temperature.setExpression(displayed);
-            temperature.setDisable(!settings.custom() && !CustomTemperatures.selected(setup));
+            temperature.setDisable(!settings.custom());
         } finally {
             loading = false;
         }
@@ -122,6 +142,10 @@ final class BedTemperatureControls extends VBox {
     private void selectSurface() {
         var selected = surface.getValue();
         if (loading || selected == null) return;
+        if (unavailableSurfaces.contains(selected)) {
+            surface.setValue(selectedSurface());
+            return;
+        }
         if (selected == Surface.CUSTOM) {
             if (!settings.custom()) {
                 commit.accept(new BedSettings(settings.surface(), presetTemperature(), true));
@@ -132,6 +156,38 @@ final class BedTemperatureControls extends VBox {
         }
     }
 
+    private Surface selectedSurface() {
+        return settings.custom() ? Surface.CUSTOM : settings.surface();
+    }
+
+    private void updateSurfaceChoices(CadDocument document) {
+        customLabel.set(customSurfaceName());
+        var setup = document.printSetup();
+        var filament = List.of(setup.materialId());
+        for (var candidate : surface.getItems()) {
+            if (candidate == Surface.CUSTOM) continue;
+            var preset = new BedSettings(candidate, null);
+            if (preset.target(setup, filament).issue() == null
+                    && preset.target(document).issue() == null) {
+                unavailableSurfaces.remove(candidate);
+            } else {
+                unavailableSurfaces.add(candidate);
+            }
+        }
+    }
+
+    private ListCell<Surface> surfaceCell() {
+        return new ListCell<>() {
+            @Override
+            protected void updateItem(Surface item, boolean empty) {
+                super.updateItem(item, empty);
+                textProperty().unbind();
+                if (item == Surface.CUSTOM && !empty) textProperty().bind(customLabel);
+                else setText(empty || item == null ? null : surfaceName(item));
+            }
+        };
+    }
+
     private String surfaceName(Surface value) {
         return switch (value) {
             case SMOOTH_PEI -> translations.translate("print.bed.smoothPei");
@@ -140,7 +196,7 @@ final class BedTemperatureControls extends VBox {
             case HIGH_TEMP -> translations.translate("print.bed.highTemp");
             case BAMBU_3D_EFFECT -> "Bambu 3D Effect Plate";
             case GRAPHIC_EFFECT -> "Snapmaker Graphic Effect Plate";
-            case CUSTOM -> customSurfaceName();
+            case CUSTOM -> customLabel.get();
         };
     }
 

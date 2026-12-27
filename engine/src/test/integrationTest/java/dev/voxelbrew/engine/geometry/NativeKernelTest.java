@@ -7,6 +7,7 @@ import dev.voxelbrew.api.model.geometry.Bounds;
 import dev.voxelbrew.api.model.geometry.PlanarProfile;
 import dev.voxelbrew.api.model.mesh.MeshOptions;
 import dev.voxelbrew.api.model.mesh.MeshValidation;
+import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -115,6 +116,41 @@ class NativeKernelTest {
             assertThat(box.faceEdges().length >= 2).isTrue();
             assertThat(box.faceEdges().length % 2).isEqualTo(0);
             assertThat(box.edgeSamples().length % 4).isEqualTo(0);
+        }
+        assertThat(NativeKernel.liveHandles()).isEqualTo(before);
+    }
+
+    @Test
+    void filletIdentifiesConflictingEdgesOnAChamferedBlock() {
+        int before = NativeKernel.liveHandles();
+        try (var box = Solid.rectanglePrism(0, 0, 0, 80, 45, 26)) {
+            int[] faceEdges = box.faceEdges();
+            var bottomEdges = new ArrayList<Integer>();
+            for (int i = 0; i < faceEdges.length; i += 2) {
+                if (faceEdges[i] == 4) bottomEdges.add(faceEdges[i + 1]);
+            }
+            try (var beveled = box.edgeFinish(
+                    false,
+                    0.45,
+                    bottomEdges.stream().mapToInt(Integer::intValue).toArray())) {
+                int[] perimeter = {5, 15, 20, 22};
+                double beveledVolume = beveled.volume();
+                for (int edge : perimeter) {
+                    try (var rounded = beveled.edgeFinish(true, 1.25, new int[] {edge})) {
+                        assertThat(rounded.volume()).isLessThan(beveledVolume);
+                    }
+                }
+                assertThatThrownBy(
+                                () -> beveled.edgeFinish(true, 1.25, perimeter).close())
+                        .isInstanceOf(GeometryException.class)
+                        .hasMessageContaining("edges 5 and 22 could not be filleted together at this radius");
+                try (var rounded = beveled.edgeFinish(true, 0.2, perimeter)) {
+                    assertThat(rounded.volume()).isLessThan(beveledVolume);
+                    var report = MeshValidation.inspect(rounded.tessellate(MeshOptions.DEFAULT));
+                    assertThat(report.closed()).as(report.toString()).isTrue();
+                }
+                assertThat(beveled.volume()).isCloseTo(beveledVolume, within(VOLUME_TOLERANCE_MM3));
+            }
         }
         assertThat(NativeKernel.liveHandles()).isEqualTo(before);
     }

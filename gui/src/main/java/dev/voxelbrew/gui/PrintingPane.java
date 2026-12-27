@@ -947,12 +947,12 @@ final class PrintingPane extends BorderPane implements AutoCloseable {
             });
         }
         backends.setOnAction(event -> saveProcess(true));
-        materials.setOnAction(event -> saveProcess());
+        new ConfirmedComboSelection<>(materials, this::selectedMaterial, this::saveMaterial);
         autoSupports.setOnAction(event -> saveProcess());
         bedOnly.setOnAction(event -> saveProcess());
         workspace.initialize();
         fields.values().forEach(field -> field.textProperty().addListener((o, before, after) -> invalidateJob()));
-        for (var choice : List.of(materials, backends, supportRole, supportOwners, rotationSpace)) {
+        for (var choice : List.of(backends, supportRole, supportOwners, rotationSpace)) {
             choice.valueProperty().addListener((o, before, after) -> invalidateJob());
         }
         for (var check : List.of(autoSupports, bedOnly, supportsEnabled)) {
@@ -1058,7 +1058,7 @@ final class PrintingPane extends BorderPane implements AutoCloseable {
         if (!supportIds.getItems().contains(supportIds.getValue())) {
             supportIds.setValue(supportIds.getItems().stream().findFirst().orElse(null));
         }
-        materials.setValue(CustomTemperatures.selected(setup()) ? CUSTOM_MATERIAL : setup().materialId());
+        materials.setValue(selectedMaterial());
         bedControls.load(document.snapshot().document());
         nozzleTemperatureControls.load(document.snapshot().document());
         backends.setValue(selectedSlicer());
@@ -2030,15 +2030,11 @@ final class PrintingPane extends BorderPane implements AutoCloseable {
                 integer("print-interfaces"),
                 number("print-brim"),
                 integer("print-raft"));
-        String selection =
-                Objects.requireNonNull(materials.getValue(), translations.translate("gui.choose_a_material"));
-        boolean custom = CUSTOM_MATERIAL.equals(selection);
         var next = current.withProfile(
                 backend == null ? current.backendId() : backend.providerId(),
                 current.printerId(),
-                custom ? current.materialId() : selection,
+                current.materialId(),
                 process);
-        if (custom != CustomTemperatures.selected(current)) next = CustomTemperatures.select(next, custom);
         if (backend != null) next = backend.select(next);
         next = next.withWorkspaceSettings(
                 sliceProcessFields.options().forBackend(next.backendId()).applyTo(next.workspaceSettings()));
@@ -2656,6 +2652,31 @@ final class PrintingPane extends BorderPane implements AutoCloseable {
         saveProcess(false);
     }
 
+    private String selectedMaterial() {
+        var current = setup();
+        return CustomTemperatures.selected(current) ? CUSTOM_MATERIAL : current.materialId();
+    }
+
+    private void saveMaterial() {
+        String selection = materials.getValue();
+        if (updating || selection == null) return;
+        var snapshot = document.snapshot().document();
+        var current = snapshot.printSetup();
+        boolean custom = CUSTOM_MATERIAL.equals(selection);
+        var next = current.withProfile(
+                current.backendId(), current.printerId(), custom ? current.materialId() : selection, current.process());
+        if (custom != CustomTemperatures.selected(current)) next = CustomTemperatures.select(next, custom);
+        if (custom) {
+            var bed = BedSettings.read(current);
+            if (!bed.custom()) {
+                var target = bed.target(snapshot);
+                Integer preset = target.issue() == null ? target.celsius() : null;
+                next = new BedSettings(bed.surface(), preset, true).apply(next);
+            }
+        }
+        if (!next.equals(current)) commit(next);
+    }
+
     private void saveBedSettings(BedSettings settings) {
         var next = settings.apply(setup());
         if (next.equals(setup())) {
@@ -2680,7 +2701,7 @@ final class PrintingPane extends BorderPane implements AutoCloseable {
     }
 
     private void saveProcess(boolean selectSlicer) {
-        if (updating || materials.getValue() == null) return;
+        if (updating) return;
         try {
             applyProcess(selectSlicer);
         } catch (IllegalArgumentException failure) {

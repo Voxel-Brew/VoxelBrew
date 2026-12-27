@@ -6,6 +6,7 @@ import dev.voxelbrew.api.model.mesh.MeshOptions;
 import dev.voxelbrew.api.model.printing.*;
 import dev.voxelbrew.engine.persistence.DocumentCodec;
 import dev.voxelbrew.engine.printing.*;
+import dev.voxelbrew.engine.printing.BedSettings;
 import dev.voxelbrew.printer.DefaultPrinterProfileCatalog;
 import dev.voxelbrew.printer.ProfileHardware;
 import dev.voxelbrew.slicer.internal.BundledSlicers;

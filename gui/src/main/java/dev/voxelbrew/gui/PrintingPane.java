@@ -14,6 +14,7 @@ import dev.voxelbrew.api.userconfig.UserConfigService;
 import dev.voxelbrew.engine.parameters.*;
 import dev.voxelbrew.engine.persistence.DocumentCodec;
 import dev.voxelbrew.engine.printing.*;
+import dev.voxelbrew.engine.printing.BedSettings;
 import dev.voxelbrew.printer.ProfileHardware;
 import dev.voxelbrew.slicer.SliceService;
 import dev.voxelbrew.slicer.SlicerInstallation;

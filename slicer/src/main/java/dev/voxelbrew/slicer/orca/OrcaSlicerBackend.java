@@ -4,6 +4,7 @@ import com.google.gson.*;
 import dev.voxelbrew.api.model.printing.*;
 import dev.voxelbrew.api.slicer.SlicerException;
 import dev.voxelbrew.engine.printing.*;
+import dev.voxelbrew.engine.printing.BedSettings;
 import dev.voxelbrew.slicer.internal.ProcessRunner;
 import dev.voxelbrew.slicer.internal.ProcessSlicer;
 import java.io.*;

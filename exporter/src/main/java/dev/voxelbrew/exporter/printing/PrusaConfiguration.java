@@ -4,6 +4,7 @@ import static dev.voxelbrew.api.model.units.Measurements.*;
 
 import dev.voxelbrew.api.model.printing.*;
 import dev.voxelbrew.engine.printing.*;
+import dev.voxelbrew.engine.printing.BedSettings;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.util.*;

@@ -3,6 +3,7 @@ package dev.voxelbrew.slicer;
 import dev.voxelbrew.api.model.printing.*;
 import dev.voxelbrew.api.slicer.*;
 import dev.voxelbrew.engine.printing.*;
+import dev.voxelbrew.engine.printing.BedSettings;
 import dev.voxelbrew.importer.GcodeReader;
 import dev.voxelbrew.util.preferences.PrinterProfileGcode;
 import java.io.*;

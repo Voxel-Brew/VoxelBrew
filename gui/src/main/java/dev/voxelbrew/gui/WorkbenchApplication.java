@@ -12,6 +12,8 @@ import javafx.stage.Stage;
 
 @lombok.extern.slf4j.Slf4j
 public final class WorkbenchApplication extends Application {
+    private ApplicationModule application;
+    private WorkbenchStartup startup;
     private Workbench workbench;
 
     static Workbench openWindow(Stage stage, Path plugins, Path open) throws java.io.IOException {
@@ -31,14 +33,6 @@ public final class WorkbenchApplication extends Application {
         if (open != null) workbench.openWithRecovery(open);
         stage.setOnHidden(event -> workbench.close());
         return workbench;
-    }
-
-    private static java.util.List<String> launchArguments(java.util.List<String> args) {
-        if (args.size() == 1
-                && args.getFirst().toLowerCase(java.util.Locale.ROOT).endsWith(".vxb")) {
-            return java.util.List.of("--open", args.getFirst());
-        }
-        return args;
     }
 
     static void checkForUpdates(Stage stage, Workbench workbench, ApplicationModule application) {
@@ -63,39 +57,44 @@ public final class WorkbenchApplication extends Application {
     }
 
     @Override
+    public void init() {
+        application = ApplicationModule.system(ApplicationImage.Component.GUI);
+        var shell = DesktopShell.forLauncher();
+        startup = WorkbenchStartup.parse(
+                shell.launchArguments(getParameters().getRaw()),
+                application.configuration().pluginsFolder(),
+                Path.of(System.getProperty("voxelbrew.smoke.output", "build/gui-smoke.png")));
+        shell.refresh(application.translations());
+    }
+
+    @Override
     public void start(Stage stage) throws java.io.IOException {
-        var application = ApplicationModule.system(ApplicationImage.Component.GUI);
         var translations = application.translations();
         if (!Platform.isSupported(ConditionalFeature.SCENE3D)) {
             throw new IllegalStateException(translations.translate("graphics.unavailable"));
         }
-        var args = launchArguments(getParameters().getRaw());
-        Path
-                plugins =
-                        dev.voxelbrew.util.services.Services.load(dev.voxelbrew.api.userconfig.UserConfigService.class)
-                                .pluginsFolder(),
-                open = null;
-        Path smokeOutput = Path.of(System.getProperty("voxelbrew.smoke.output", "build/gui-smoke.png"));
-        for (int i = 0; i < args.size(); i++) {
-            if (args.get(i).equals("--plugin-dir") && i + 1 < args.size()) plugins = Path.of(args.get(++i));
-            else if (args.get(i).equals("--open") && i + 1 < args.size()) {
-                open = Path.of(args.get(++i));
-            } else if (args.get(i).equals("--smoke-output") && i + 1 < args.size()) {
-                smokeOutput = Path.of(args.get(++i));
-            } else if (!args.get(i).equals("--smoke-test")) {
-                throw new IllegalArgumentException(
-                        "Usage: gui [design.vxb | --open design.vxb] [--plugin-dir directory] [--smoke-test] [--smoke-output screenshot.png]");
+        boolean picker = startup.action() == WorkbenchStartup.Action.OPEN_DIALOG;
+        if (picker) {
+            // Closing the picker must not trigger implicit exit while the workbench is being opened.
+            Platform.setImplicitExit(false);
+        }
+        try {
+            var request = startup.windowRequest(
+                    () -> FileDialog.chooseProject(translations, new RecentFiles(application.configuration()).paths()));
+            if (request.isEmpty()) {
+                Platform.exit();
+                return;
             }
+            var window = request.orElseThrow();
+            workbench = openWindow(stage, startup.plugins(), window.project(), application);
+            if (window.recoverUntitled()) workbench.openWithRecovery(null);
+        } finally {
+            if (picker) Platform.setImplicitExit(true);
         }
-        if (open != null && args.contains("--smoke-test")) {
-            throw new IllegalArgumentException("--smoke-test creates an unsaved fixture; omit --open");
-        }
-        workbench = openWindow(stage, plugins, open, application);
-        if (open == null && !args.contains("--smoke-test")) workbench.openWithRecovery(null);
-        enableFinderOpen(stage, plugins);
+        enableFinderOpen(stage, startup.plugins());
         workbench.startMcpIfConfigured();
         checkForUpdates(stage, workbench, application);
-        if (args.contains("--smoke-test")) {
+        if (startup.action() == WorkbenchStartup.Action.SMOKE_TEST) {
             var controller = workbench.controller();
             controller.add(new Feature.Sketch(
                     "plate", "plate.profile", new Feature.Plane("origin-xy", 0), new Feature.Rectangle(0, 0, 60, 40)));
@@ -104,7 +103,7 @@ public final class WorkbenchApplication extends Application {
                     "hole", "hole.profile", new Feature.Plane("origin-xy", 0), new Feature.Circle(10, 10, 4)));
             controller.add(new Feature.ThroughCut(
                     "cut", new Feature.ProfileRef("hole", "hole.profile"), new Feature.BodyRef("thickness", "body")));
-            PackageSmoke.verify(workbench, stage, smokeOutput);
+            PackageSmoke.verify(workbench, stage, startup.smokeOutput());
         }
     }
 

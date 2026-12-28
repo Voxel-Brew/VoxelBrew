@@ -320,6 +320,9 @@ class TranslationServiceImplTest {
             var translated = readCatalog(locale.getLanguage());
             assertThat(service.currentLocale()).isEqualTo(locale);
             assertThat(translated.keySet()).as(locale.toString()).isEqualTo(keys.keySet());
+            assertThat(translated)
+                    .as("Temperature labels in %s", locale)
+                    .containsKeys("print.bed.manual", "print.bed.preset", "print.bed.noPreset");
             for (String key : keys.stringPropertyNames()) {
                 assertThat(service.tryTranslate(key, "test").orElseThrow())
                         .as(key)

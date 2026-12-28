@@ -6,6 +6,7 @@ import dev.voxelbrew.api.model.*;
 import dev.voxelbrew.api.model.construction.ConstructionTools;
 import dev.voxelbrew.api.model.mesh.MeshData;
 import dev.voxelbrew.api.model.parameters.*;
+import dev.voxelbrew.api.model.printing.PrintProfile;
 import dev.voxelbrew.api.model.sketch.SketchGeometry.Entity;
 import dev.voxelbrew.api.userconfig.UserConfigException;
 import dev.voxelbrew.engine.feature.FeatureRegistry;
@@ -1831,7 +1832,10 @@ public final class Workbench extends BorderPane implements AutoCloseable {
         var style = document.bodyStyle(bodyId);
         var material = new ComboBox<String>();
         material.setId("body-material");
-        material.getItems().setAll("PLA", "PETG", "ABS", "ASA", "TPU");
+        material.getItems()
+                .setAll(PrintProfile.materialPresets().stream()
+                        .map(PrintProfile.Material::id)
+                        .toList());
         material.setEditable(true);
         material.getEditor().setId("body-material-name");
         material.setValue(style.material());

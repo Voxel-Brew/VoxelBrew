@@ -20,6 +20,18 @@ else()
     target_compile_options(voxelbrew_native PRIVATE -Wall -Wextra -Wpedantic)
 endif()
 
+if(WIN32)
+    # Independent GUI shell bridge, built with the same Windows SDK as the geometry bridge.
+    add_library(voxelbrew_shell SHARED ../../gui/native/windows_jump_list.cpp)
+    target_include_directories(voxelbrew_shell PRIVATE ${JNI_INCLUDE_DIRS})
+    target_compile_definitions(voxelbrew_shell PRIVATE _WIN32_WINNT=0x0601)
+    target_link_libraries(voxelbrew_shell PRIVATE ole32 propsys shell32 uuid)
+    target_compile_options(voxelbrew_shell PRIVATE /W4 /EHsc)
+    set_target_properties(voxelbrew_shell PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "${VOXELBREW_RUNTIME}/../desktop-shell"
+        RUNTIME_OUTPUT_DIRECTORY_RELEASE "${VOXELBREW_RUNTIME}/../desktop-shell")
+endif()
+
 # Separate read-side acceptance tool. Kept outside the redistributed runtime directory.
 add_executable(voxelbrew_step_inspect tests/step_inspect.cpp)
 target_include_directories(voxelbrew_step_inspect PRIVATE ${OpenCASCADE_INCLUDE_DIR})

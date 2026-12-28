@@ -21,10 +21,22 @@ try {
     $link = (New-Object -ComObject WScript.Shell).CreateShortcut($shortcut)
     if ($link.TargetPath -ne (Join-Path $installed 'VoxelBrew.exe')) { throw 'Start menu target differs from installed launcher' }
     if ($link.WorkingDirectory -ne $installed) { throw 'Start menu working directory differs from installation' }
+    $launcherConfig = Get-Content -LiteralPath (Join-Path $installed 'app\VoxelBrew.cfg')
+    $appIdOption = $launcherConfig | Where-Object { $_ -like 'java-options=-Dvoxelbrew.windows.appId=*' }
+    if (!$appIdOption) { throw 'The packaged GUI has no Windows AppUserModelID' }
+    $appId = $appIdOption -replace '^java-options=-Dvoxelbrew\.windows\.appId=', ''
+    $shell = New-Object -ComObject Shell.Application
+    $shortcutItem = $shell.NameSpace((Split-Path -Parent $shortcut)).ParseName((Split-Path -Leaf $shortcut))
+    if ($shortcutItem.ExtendedProperty('System.AppUserModel.ID') -ne $appId) {
+        throw 'Start menu AppUserModelID differs from the launcher configuration'
+    }
+    if ((Get-Item -LiteralPath $design).GetValue('AppUserModelID') -ne $appId) {
+        throw '.vxb association AppUserModelID differs from the launcher configuration'
+    }
     if ((Get-Item -LiteralPath $handlers).GetValueNames() -notcontains 'VoxelBrew.Design') { throw 'Missing .vxb handler' }
     $command = (Get-Item -LiteralPath (Join-Path $design 'shell\open\command')).GetValue('')
     if ($command -ne ('"{0}\VoxelBrew.exe" --open "%1"' -f $installed)) { throw "Incorrect .vxb open command: $command" }
-    $document = Join-Path $evidence ('associated design {0}.vxb' -f [guid]::NewGuid())
+    $document = Join-Path $evidence ('associated design {0} {1}.vxb' -f [char]0x672C, [guid]::NewGuid())
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot '../fixtures/reference-8mm.vxb') -Destination $document
     $opened = Start-Process -FilePath $document -Verb Open -PassThru
     if (!$opened) { throw 'Windows did not launch a process for the .vxb document' }
@@ -32,7 +44,7 @@ try {
         $deadline = [DateTime]::UtcNow.AddSeconds(60)
         $log = Join-Path $env:USERPROFILE '.voxelbrew\log\app.log'
         do {
-            $loaded = Select-String -LiteralPath $log -SimpleMatch " from $document" -Quiet -ErrorAction SilentlyContinue
+            $loaded = Select-String -LiteralPath $log -Encoding utf8 -SimpleMatch " from $document" -Quiet -ErrorAction SilentlyContinue
             if ($loaded) { break }
             Start-Sleep -Milliseconds 250
         } while ([DateTime]::UtcNow -lt $deadline)

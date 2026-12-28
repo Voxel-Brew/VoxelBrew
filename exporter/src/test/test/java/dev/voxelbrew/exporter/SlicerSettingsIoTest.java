@@ -54,7 +54,8 @@ class SlicerSettingsIoTest {
         var defaults = setup();
         var options = new SliceProcessOptions(SliceProcessOptions.InfillPattern.GYROID, 6, 0);
         var bed = new BedSettings(BedSettings.Surface.TEXTURED_PEI, 72);
-        var expected = bed.apply(defaults.withWorkspaceSettings(options.applyTo(defaults.workspaceSettings())));
+        var expected = new NozzleTemperature(230)
+                .apply(bed.apply(defaults.withWorkspaceSettings(options.applyTo(defaults.workspaceSettings()))));
         var document = new CadDocument("settings", List.of(), 0, expected);
         assertThat(DocumentCodec.fingerprint(document))
                 .isNotEqualTo(DocumentCodec.fingerprint(new CadDocument("settings", List.of(), 0, defaults)));
@@ -82,6 +83,25 @@ class SlicerSettingsIoTest {
                 assertThat(DocumentReader.load(copy).printSetup()).isEqualTo(expected);
             }
         }
+    }
+
+    @Test
+    void prusaUsesTheOverrideForAllFilamentsAndLayers() throws Exception {
+        var palette = new PlateFilaments(
+                List.of(new BodyStyle("PLA", "#FF0000"), new BodyStyle("PETG", "#00FF00")), Map.of());
+        var setup = PrintSetup.empty();
+        setup = new BedSettings(BedSettings.Surface.TEXTURED_PEI, 60)
+                .apply(setup.withWorkspaceSettings(palette.metadata()));
+        var profile = PrintProfile.resolve(setup);
+        var preset = new ManufacturingModel("settings", "revision", setup, profile, Map.of());
+        assertThat(PrusaConfiguration.settings(preset))
+                .containsEntry("temperature", "210,240")
+                .containsEntry("first_layer_temperature", "210,240");
+        var manual = new ManufacturingModel(
+                "settings", "revision", new NozzleTemperature(230).apply(setup), profile, Map.of());
+        assertThat(PrusaConfiguration.settings(manual))
+                .containsEntry("temperature", "230,230")
+                .containsEntry("first_layer_temperature", "230,230");
     }
 
     @Test

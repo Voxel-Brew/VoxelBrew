@@ -110,7 +110,7 @@ public final class PrusaSlicerBackend implements ProcessSlicer {
     @Override
     public RunResult slice(Request request) throws IOException, SlicerException {
         var profile = request.model().profile();
-        if (!Set.of("PLA", "PETG").contains(profile.material().id())) {
+        if (PrintProfile.materialPreset(profile.material().id()).isEmpty()) {
             throw new SlicerException.UnsupportedInput(
                     "Unsupported material profile: " + profile.material().id());
         }

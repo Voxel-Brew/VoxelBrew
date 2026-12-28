@@ -57,13 +57,14 @@ class DocumentVersionTest {
         var message = message(bytes);
         assertThat(message.getApplicationVersion()).isEqualTo(Version.version());
         assertThat(DocumentCodec.decode(bytes)).isEqualTo(document);
+        var identity = message.toBuilder()
+                .clearApplicationVersion()
+                .setPrintSetup(message.getPrintSetup().toBuilder()
+                        .putWorkspaceSettings("process.build-surface", "textured-pei"))
+                .build();
         assertThat(DocumentCodec.fingerprint(document))
                 .isEqualTo(java.util.HexFormat.of()
-                        .formatHex(MessageDigest.getInstance("SHA-256")
-                                .digest(message.toBuilder()
-                                        .clearApplicationVersion()
-                                        .build()
-                                        .toByteArray())));
+                        .formatHex(MessageDigest.getInstance("SHA-256").digest(identity.toByteArray())));
         bytes[bytes.length - 1] ^= 1;
         assertThat(org.assertj.core.api.Assertions.catchThrowableOfType(
                                 () -> DocumentCodec.decode(bytes), DocumentFormatException.class)

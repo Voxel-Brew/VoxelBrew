@@ -270,8 +270,9 @@ public final class ModelSession {
         id = document.id();
         uuidGenerator = document.uuidGenerator();
         features = document.features();
-        printSetup = document.printSetup();
-        parameters = document.parameters();
+        printSetup = dev.voxelbrew.engine.printing.NozzleTemperatureFormula.refresh(
+                document.printSetup(), document.parameters());
+        parameters = document.parameters().withPrintSetup(printSetup);
         bodyStyles = document.bodyStyles();
         bodyNames = document.bodyNames();
         featureNames = document.featureNames();
@@ -738,6 +739,7 @@ public final class ModelSession {
             Map<String, BodyStyle> styles,
             Map<String, String> names,
             List<TimelineGroup> nextGroups) {
+        setup = dev.voxelbrew.engine.printing.NozzleTemperatureFormula.refresh(setup, expressions);
         var document = new CadDocument(
                 id,
                 next,

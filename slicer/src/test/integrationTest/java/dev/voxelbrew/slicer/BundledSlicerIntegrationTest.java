@@ -4,8 +4,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import dev.voxelbrew.api.model.mesh.MeshOptions;
+import dev.voxelbrew.api.model.printing.BedSettings;
 import dev.voxelbrew.api.model.printing.Cancellation;
-import dev.voxelbrew.engine.printing.BedSettings;
 import dev.voxelbrew.engine.printing.ManufacturingModels;
 import dev.voxelbrew.printer.DefaultPrinterProfileCatalog;
 import dev.voxelbrew.printer.ProfileHardware;
@@ -52,7 +52,7 @@ class BundledSlicerIntegrationTest {
             var catalog = new DefaultPrinterProfileCatalog(directory.resolve("profiles")).load();
             setup = setup.withPrinter(ProfileHardware.resolve(catalog.require("bambu-lab-a1")));
         }
-        var surface = providerId.equals("orca") ? BedSettings.Surface.SUPERTACK : BedSettings.Surface.GENERIC;
+        var surface = providerId.equals("orca") ? BedSettings.Surface.SUPERTACK : BedSettings.Surface.TEXTURED_PEI;
         var bed = new BedSettings(surface, 48);
         session.setPrintSetup(
                 bed.apply(setup.withProfile(providerId, setup.printerId(), setup.materialId(), setup.process())));

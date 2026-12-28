@@ -2654,8 +2654,6 @@ class WorkbenchUiTest {
         Path input = PreparedDocuments.copy("plate-5mm.vxb", directory);
         fx(() -> workbench.controller().open(input)).get(20, TimeUnit.SECONDS);
         ready();
-        click("workspace-print");
-        ready();
         var catalog = new DefaultPrinterProfileCatalog(directory.resolve("bed-profiles")).load();
         var hardware = dev.voxelbrew.printer.ProfileHardware.resolve(catalog.require("bambu-lab-a1-mini"));
         fx(() -> {
@@ -2663,39 +2661,383 @@ class WorkbenchUiTest {
             controller.printSetup(controller.snapshot().document().printSetup().withPrinter(hardware));
             return null;
         });
-        click("print-tab-process");
-        choice("print-build-surface", 2);
+        ready();
+        showBedTemperatureProcessTab();
+        var surfaces = fx(() -> (ComboBox<?>) node("#print-build-surface"));
+        assertThat(fx(surfaces::getValue)).isEqualTo(BedSettings.Surface.TEXTURED_PEI);
+        assertThat(fx(() -> surfaces.getItems().stream()
+                        .map(BedSettings.Surface.class::cast)
+                        .toList()))
+                .containsExactly(
+                        BedSettings.Surface.TEXTURED_PEI,
+                        BedSettings.Surface.SMOOTH_PEI,
+                        BedSettings.Surface.SUPERTACK,
+                        BedSettings.Surface.HIGH_TEMP,
+                        BedSettings.Surface.BAMBU_3D_EFFECT,
+                        BedSettings.Surface.CUSTOM);
         assertThat(fx(() -> ((TextField) node("#print-bed-temperature")).getText()))
                 .isEqualTo("65");
-        choice("print-build-surface", 3);
+        assertThat(fx(() -> node("#print-bed-temperature").isDisabled())).isTrue();
+        fx(() -> {
+            var label = (Label) node("#print-bed-temperature-label");
+            var field = node("#print-bed-temperature");
+            var labelBounds = label.localToScene(label.getBoundsInLocal());
+            var fieldBounds = field.localToScene(field.getBoundsInLocal());
+            assertThat(label.getLabelFor()).isSameAs(field);
+            assertThat(labelBounds.getMaxY()).isLessThanOrEqualTo(fieldBounds.getMinY());
+            assertThat(labelBounds.getMinX()).isCloseTo(fieldBounds.getMinX(), within(1.0));
+            return null;
+        });
+        Path artifacts = Path.of(System.getProperty("voxelbrew.ui.artifacts"));
+        fx(() -> {
+            Screenshot.save(node("#print-bed-settings"), artifacts.resolve("slicer-default-bed-surface.png"));
+            return null;
+        });
+        chooseBuildSurface(BedSettings.Surface.SUPERTACK);
         assertThat(fx(() -> ((TextField) node("#print-bed-temperature")).getText()))
                 .isEqualTo("45");
-        text("print-bed-temperature", "81");
+        assertThat(fx(() -> node("#print-bed-temperature").isDisabled())).isTrue();
+        chooseBuildSurface(BedSettings.Surface.BAMBU_3D_EFFECT);
+        assertThat(fx(() -> ((TextField) node("#print-bed-temperature")).getText()))
+                .isEqualTo("60");
+        click("print-build-surface");
+        key(KeyCode.END);
+        assertThat(fx(() -> ((ComboBox<?>) node("#print-build-surface")).getValue()))
+                .isEqualTo(BedSettings.Surface.CUSTOM);
+        key(KeyCode.ENTER);
+        assertThat(fx(() -> node("#print-bed-temperature").isDisabled())).isFalse();
+        assertThat(fx(() -> node("#print-nozzle-temperature").isDisabled())).isTrue();
+        assertThat(fx(() -> ((FormulaField) node("#print-bed-temperature")).bounds()))
+                .isEqualTo(new NumericFieldBounds(0, true, 65, true));
+        text("print-bed-temperature", "66");
         key(KeyCode.ENTER);
         assertThat(fx(() -> ((Label) node("#print-bed-temperature-status")).getText()))
-                .contains("80");
+                .contains("65");
         assertThat(fx(() -> node("#print-slice-all").isDisabled())).isTrue();
-        text("print-bed-temperature", "48");
+        text("print-bed-temperature", "60+4");
         key(KeyCode.ENTER);
-        assertThat(BedSettings.read(document().printSetup()).overrideCelsius()).isEqualTo(48);
+        assertThat(BedSettings.read(document().printSetup()))
+                .isEqualTo(new BedSettings(BedSettings.Surface.BAMBU_3D_EFFECT, 64));
         Path saved = directory.resolve("build-surface.vxb");
+        fx(() -> workbench.controller().save(saved, false)).get(20, TimeUnit.SECONDS);
+        fx(() -> workbench.controller().open(saved)).get(20, TimeUnit.SECONDS);
+        ready();
+        showBedTemperatureProcessTab();
+        assertThat(fx(() -> ((TextField) node("#print-bed-temperature")).getText()))
+                .isEqualTo("64");
+        fx(() -> {
+            Screenshot.save(node("#print-bed-settings"), artifacts.resolve("slicer-bed-temperature.png"));
+            return null;
+        });
+        chooseBuildSurface(BedSettings.Surface.SUPERTACK);
+        assertThat(fx(() -> ((TextField) node("#print-bed-temperature")).getText()))
+                .isEqualTo("45");
+        assertThat(fx(() -> node("#print-bed-temperature").isDisabled())).isTrue();
+        assertThat(BedSettings.read(document().printSetup()).overrideCelsius()).isNull();
+        choice("print-material", 1);
+        assertThat(document().printSetup().materialId()).isEqualTo("PETG");
+        assertThat(fx(() -> ((TextField) node("#print-bed-temperature")).getText()))
+                .isEqualTo("70");
+        assertThat(fx(() -> node("#print-bed-temperature").isDisabled())).isTrue();
+        click("print-build-surface");
+        var unavailable = fx(() -> {
+            var combo = (ComboBox<?>) node("#print-build-surface");
+            var skin = (javafx.scene.control.skin.ComboBoxListViewSkin<?>) combo.getSkin();
+            var popup = skin.getPopupContent();
+            Screenshot.save(popup, artifacts.resolve("slicer-build-surface-options.png"));
+            return popup.lookupAll(".list-cell").stream()
+                    .map(ListCell.class::cast)
+                    .filter(cell -> cell.getItem() == BedSettings.Surface.BAMBU_3D_EFFECT)
+                    .findFirst()
+                    .orElseThrow();
+        });
+        assertThat(fx(unavailable::isDisabled)).isTrue();
+        assertThat(fx(unavailable::getOpacity)).isLessThan(1.0);
+        key(KeyCode.HOME);
+        int unavailableIndex = fx(unavailable::getIndex);
+        for (int i = 0; i < unavailableIndex; i++) key(KeyCode.DOWN);
+        key(KeyCode.ENTER);
+        assertThat(BedSettings.read(document().printSetup()).surface()).isEqualTo(BedSettings.Surface.SUPERTACK);
+        assertThat(document().printSetup().materialId()).isEqualTo("PETG");
+        choice("print-material", 4);
+        chooseBuildSurface(BedSettings.Surface.BAMBU_3D_EFFECT);
+        assertThat(fx(() -> ((TextField) node("#print-bed-temperature")).getText()))
+                .isEqualTo("40");
+        assertThat(fx(() -> node("#print-bed-temperature").isDisabled())).isTrue();
+        assertThat(document().printSetup().materialId()).isEqualTo("TPU");
+        var snapmaker = ProfileHardware.resolve(catalog.require("snapmaker-u1"));
+        fx(() -> {
+            var controller = workbench.controller();
+            controller.printSetup(controller.snapshot().document().printSetup().withPrinter(snapmaker));
+            return null;
+        });
+        ready();
+        assertThat(fx(() -> surfaces.getItems().stream()
+                        .map(BedSettings.Surface.class::cast)
+                        .toList()))
+                .containsExactly(
+                        BedSettings.Surface.TEXTURED_PEI,
+                        BedSettings.Surface.SMOOTH_PEI,
+                        BedSettings.Surface.GRAPHIC_EFFECT,
+                        BedSettings.Surface.CUSTOM);
+        assertThat(fx(surfaces::getValue)).isNull();
+        assertThat(BedSettings.read(document().printSetup()).surface()).isEqualTo(BedSettings.Surface.BAMBU_3D_EFFECT);
+        choice("print-material", 0);
+        chooseBuildSurface(BedSettings.Surface.GRAPHIC_EFFECT);
+        assertThat(fx(surfaces::getValue)).isEqualTo(BedSettings.Surface.GRAPHIC_EFFECT);
+        assertThat(fx(() -> ((FormulaField) node("#print-bed-temperature")).getText()))
+                .isEqualTo("60");
+        click("print-build-surface");
+        fx(() -> {
+            var skin = (javafx.scene.control.skin.ComboBoxListViewSkin<?>) surfaces.getSkin();
+            Screenshot.save(skin.getPopupContent(), artifacts.resolve("slicer-build-surface-snapmaker.png"));
+            return null;
+        });
+        key(KeyCode.ESCAPE);
+    }
+
+    @Test
+    void slicerCustomMaterialPreservesTheNozzleFormulaAfterReopening() throws Exception {
+        openPrepared("plate-5mm.vxb");
+        fx(() -> {
+            var controller = workbench.controller();
+            controller.parameters(
+                    controller.snapshot().document().parameters().put("target", ParameterUnit.NUMBER, "220", ""));
+            return null;
+        });
+        ready();
+        click("workspace-print");
+        ready();
+        click("print-tab-process");
+        var field = fx(() -> (FormulaField) node("#print-nozzle-temperature"));
+        NumericFieldBounds bounds = fx(field::bounds);
+        assertThat(bounds).isEqualTo(new NumericFieldBounds(1, true, 300, true));
+        String preset = fx(field::getText);
+        assertThat(preset).containsOnlyDigits();
+        assertThat(fx(field::isDisabled)).isTrue();
+        assertThat(fx(() -> workbench.lookup("#print-nozzle-temperature-reset")))
+                .isNull();
+        assertThat(fx(() -> workbench.lookup("#print-bed-temperature-reset"))).isNull();
+        choice("print-material", 5);
+        assertThat(fx(field::isDisabled)).isFalse();
+
+        text("print-nozzle-temperature", "=300 + 1");
+        key(KeyCode.ENTER);
+        assertThat(fx(() -> ((Label) node("#print-nozzle-temperature-status")).getText()))
+                .contains("300");
+        assertThat(fx(() -> node("#print-slice-all").isDisabled())).isTrue();
+        assertThat(NozzleTemperature.read(document().printSetup()).overrideCelsius())
+                .isNull();
+
+        text("print-nozzle-temperature", "=$target + 5");
+        key(KeyCode.ENTER);
+        assertThat(NozzleTemperature.read(document().printSetup()).overrideCelsius())
+                .isEqualTo(225);
+        Path saved = directory.resolve("nozzle-temperature.vxb");
         fx(() -> workbench.controller().save(saved, false)).get(20, TimeUnit.SECONDS);
         fx(() -> workbench.controller().open(saved)).get(20, TimeUnit.SECONDS);
         ready();
         click("workspace-print");
         click("print-tab-process");
-        assertThat(fx(() -> ((TextField) node("#print-bed-temperature")).getText()))
-                .isEqualTo("48");
+        assertThat(fx(() -> ((TextField) node("#print-nozzle-temperature")).getText()))
+                .isEqualTo("=$target + 5");
         fx(() -> {
             Screenshot.save(
-                    node("#print-bed-settings"),
-                    Path.of(System.getProperty("voxelbrew.ui.artifacts"), "slicer-bed-temperature.png"));
+                    node("#print-nozzle-temperature-settings"),
+                    Path.of(System.getProperty("voxelbrew.ui.artifacts"), "slicer-nozzle-temperature.png"));
             return null;
         });
-        click("print-bed-temperature-reset");
+        choice("print-material", 0);
+        assertThat(fx(() -> ((TextField) node("#print-nozzle-temperature")).getText()))
+                .isEqualTo(preset);
+        assertThat(NozzleTemperature.read(document().printSetup()).overrideCelsius())
+                .isNull();
+        assertThat(fx(() -> node("#print-nozzle-temperature").isDisabled())).isTrue();
+    }
+
+    @Test
+    void firstObjectOnAnEmptySlicerAdoptsItsFilamentPreset() throws Exception {
+        openPrepared("plate-5mm.vxb");
+        fx(() -> {
+            var controller = workbench.controller();
+            var body = controller.build().bodies().getFirst().id();
+            controller.bodyStyle(body, new BodyStyle("petg", "#4C9371"));
+            return null;
+        });
+        ready();
+        click("workspace-print");
+        ready();
+        assertThat(document().printSetup().instances()).isEmpty();
+        assertThat(document().printSetup().materialId()).isEqualTo("PLA");
+        click("print-add");
+        ready();
+        click("print-tab-process");
+        assertThat(document().printSetup().materialId()).isEqualTo("PETG");
+        assertThat(fx(() -> (String) ((ComboBox<?>) node("#print-material")).getValue()))
+                .isEqualTo("PETG");
+        assertThat(fx(() -> ((TextField) node("#print-nozzle-temperature")).getText()))
+                .isEqualTo("240");
         assertThat(fx(() -> ((TextField) node("#print-bed-temperature")).getText()))
-                .isEqualTo("45");
-        assertThat(BedSettings.read(document().printSetup()).overrideCelsius()).isNull();
+                .isEqualTo("85");
+
+        choice("print-material", 0);
+        click("print-tab-placement");
+        click("print-add");
+        ready();
+        assertThat(document().printSetup().instances()).hasSize(2);
+        assertThat(document().printSetup().materialId()).isEqualTo("PLA");
+    }
+
+    @Test
+    void slicerOffersAdditionalMaterialPresets() throws Exception {
+        openPrepared("plate-5mm.vxb");
+        click("workspace-print");
+        ready();
+        click("print-tab-process");
+        var combo = fx(() -> (ComboBox<?>) node("#print-material"));
+        List<String> materials =
+                fx(() -> combo.getItems().stream().map(Object::toString).toList());
+        assertThat(materials).containsExactly("PLA", "PETG", "ABS", "ASA", "TPU", "custom");
+        fx(() -> {
+            combo.show();
+            return null;
+        });
+        fx(() -> {
+            var skin = (javafx.scene.control.skin.ComboBoxListViewSkin<?>) combo.getSkin();
+            Screenshot.save(
+                    skin.getPopupContent(),
+                    Path.of(System.getProperty("voxelbrew.ui.artifacts"), "slicer-material-presets.png"));
+            combo.hide();
+            return null;
+        });
+        choice("print-material", materials.indexOf("TPU"));
+        assertThat(document().printSetup().materialId()).isEqualTo("TPU");
+        assertThat(fx(() -> ((TextField) node("#print-nozzle-temperature")).getText()))
+                .isEqualTo("235");
+        assertThat(fx(() -> ((TextField) node("#print-bed-temperature")).getText()))
+                .isEqualTo("60");
+        assertThat(fx(() -> node("#print-nozzle-temperature").isDisabled())).isTrue();
+        assertThat(fx(() -> node("#print-bed-temperature").isDisabled())).isTrue();
+        click("print-material");
+        key(KeyCode.END);
+        assertThat(fx(combo::getValue)).isEqualTo("custom");
+        assertThat(CustomTemperatures.selected(document().printSetup())).isFalse();
+        assertThat(document().printSetup().materialId()).isEqualTo("TPU");
+        key(KeyCode.ESCAPE);
+        assertThat(fx(combo::getValue)).isEqualTo("TPU");
+        click("print-material");
+        var custom = fx(() -> {
+            var skin = (javafx.scene.control.skin.ComboBoxListViewSkin<?>) combo.getSkin();
+            return skin.getPopupContent().lookupAll(".list-cell").stream()
+                    .map(ListCell.class::cast)
+                    .filter(cell -> "custom".equals(cell.getItem()))
+                    .findFirst()
+                    .orElseThrow();
+        });
+        fx(() -> {
+            var bounds = custom.localToScreen(custom.getBoundsInLocal());
+            robot.mouseMove(bounds.getCenterX(), bounds.getCenterY());
+            robot.mouseClick(MouseButton.PRIMARY);
+            return null;
+        });
+        ready();
+        assertThat(document().printSetup().materialId()).isEqualTo("TPU");
+        assertThat(CustomTemperatures.selected(document().printSetup())).isTrue();
+        assertThat(fx(() -> ((ComboBox<?>) node("#print-build-surface")).getValue()))
+                .isEqualTo(BedSettings.Surface.CUSTOM);
+        assertThat(BedSettings.read(document().printSetup()))
+                .isEqualTo(new BedSettings(BedSettings.Surface.TEXTURED_PEI, 60));
+        assertThat(fx(() -> node("#print-nozzle-temperature").isDisabled())).isFalse();
+        assertThat(fx(() -> node("#print-bed-temperature").isDisabled())).isFalse();
+        var surfaces = fx(() -> (ComboBox<?>) node("#print-build-surface"));
+        var skin = fx(() -> (javafx.scene.control.skin.ComboBoxListViewSkin<?>) surfaces.getSkin());
+        assertThat(fx(() -> ((Labeled) skin.getDisplayNode()).getText())).isEqualTo("Custom");
+        click("print-build-surface");
+        fx(() -> {
+            var popup = skin.getPopupContent();
+            var cells = popup.lookupAll(".list-cell").stream()
+                    .map(ListCell.class::cast)
+                    .filter(cell -> !cell.isEmpty())
+                    .toList();
+            assertThat(cells.stream().map(Labeled::getText))
+                    .containsExactlyInAnyOrder("Textured PEI", "Smooth PEI", "Custom");
+            assertThat(cells.stream().filter(cell -> !cell.isDisabled()).map(Labeled::getText))
+                    .containsExactly("Custom");
+            Screenshot.save(
+                    popup,
+                    Path.of(System.getProperty("voxelbrew.ui.artifacts"), "slicer-custom-material-surfaces.png"));
+            return null;
+        });
+        key(KeyCode.HOME);
+        key(KeyCode.ENTER);
+        assertThat(fx(surfaces::getValue)).isEqualTo(BedSettings.Surface.CUSTOM);
+        assertThat(BedSettings.read(document().printSetup()))
+                .isEqualTo(new BedSettings(BedSettings.Surface.TEXTURED_PEI, 60));
+        assertThat(fx(combo::getValue)).isEqualTo("custom");
+        assertThat(document().printSetup().materialId()).isEqualTo("TPU");
+        assertThat(fx(() -> node("#print-bed-temperature").isDisabled())).isFalse();
+        String oldPlate = document().printSetup().activePlateId();
+        click("print-add-plate");
+        ready();
+        assertThat(document().printSetup().activePlateId()).isNotEqualTo(oldPlate);
+        click("print-material");
+        key(KeyCode.HOME);
+        assertThat(fx(combo::getValue)).isEqualTo("PLA");
+        click("print-plate-" + oldPlate);
+        ready();
+        assertThat(document().printSetup().activePlateId()).isEqualTo(oldPlate);
+        assertThat(fx(combo::getValue)).isEqualTo("custom");
+        assertThat(document().printSetup().materialId()).isEqualTo("TPU");
+        fx(() -> {
+            var controller = workbench.controller();
+            controller.printSetup(new BedSettings(BedSettings.Surface.SMOOTH_PEI, null)
+                    .apply(controller.snapshot().document().printSetup()));
+            return null;
+        });
+        ready();
+        assertThat(fx(surfaces::getValue)).isEqualTo(BedSettings.Surface.CUSTOM);
+        assertThat(fx(() -> node("#print-bed-temperature").isDisabled())).isFalse();
+        click("print-build-surface");
+        key(KeyCode.HOME);
+        key(KeyCode.ENTER);
+        assertThat(BedSettings.read(document().printSetup()))
+                .isEqualTo(new BedSettings(BedSettings.Surface.SMOOTH_PEI, null));
+        text("print-bed-temperature", "55");
+        key(KeyCode.ENTER);
+        assertThat(BedSettings.read(document().printSetup()))
+                .isEqualTo(new BedSettings(BedSettings.Surface.SMOOTH_PEI, 55));
+        choice("print-material", materials.indexOf("TPU"));
+        chooseBuildSurface(BedSettings.Surface.TEXTURED_PEI);
+        assertThat(fx(surfaces::getValue)).isEqualTo(BedSettings.Surface.TEXTURED_PEI);
+        assertThat(fx(() -> node("#print-bed-temperature").isDisabled())).isTrue();
+    }
+
+    private void chooseBuildSurface(BedSettings.Surface surface) throws Exception {
+        int index =
+                fx(() -> ((ComboBox<?>) node("#print-build-surface")).getItems().indexOf(surface));
+        assertThat(index).as("Visible build surface %s", surface).isNotNegative();
+        choice("print-build-surface", index);
+    }
+
+    private void showBedTemperatureProcessTab() throws Exception {
+        fx(() -> {
+            ((TabPane) node("#workspaces")).getSelectionModel().select(1);
+            return null;
+        });
+        ready();
+        fx(() -> {
+            workbench.applyCss();
+            workbench.layout();
+            var tabs = (TabPane) node("#print-controls");
+            tabs.getSelectionModel()
+                    .select(tabs.getTabs().stream()
+                            .filter(tab -> "print-tab-process".equals(tab.getId()))
+                            .findFirst()
+                            .orElseThrow());
+            workbench.applyCss();
+            workbench.layout();
+            return null;
+        });
     }
 
     @Test
@@ -2712,7 +3054,7 @@ class WorkbenchUiTest {
         ready();
         fx(() -> {
             var controller = workbench.controller();
-            controller.printSetup(new BedSettings(BedSettings.Surface.GENERIC, 53)
+            controller.printSetup(new BedSettings(BedSettings.Surface.TEXTURED_PEI, 53)
                     .apply(controller.snapshot().document().printSetup()));
             return null;
         });
@@ -9108,6 +9450,42 @@ class WorkbenchUiTest {
         assertThat(fx(() -> ((FormulaField) node("#file-path")).getText()))
                 .isEqualTo(FileDialog.projectsFolder().resolve("Untitled.vxb").toString());
         key(KeyCode.ESCAPE);
+    }
+
+    @Test
+    void standaloneProjectPickerReturnsTheSelectedPathAndClosesOnCancel() throws Exception {
+        ready();
+        Path design = directory.resolve("Pièce 本.vxb");
+        var translations = new TranslationServiceImpl();
+        assertThat(useStandaloneProjectPicker(
+                        translations, pane -> ((Button) pane.lookupButton(ButtonType.CANCEL)).fire()))
+                .isEmpty();
+        assertThat(useStandaloneProjectPicker(translations, pane -> {
+                    ((FormulaField) pane.lookup("#file-path")).setText(design.toString());
+                    ((Button) pane.lookup("#file-confirm")).fire();
+                }))
+                .contains(design);
+        assertThat(fx(() ->
+                        Window.getWindows().stream().filter(Window::isShowing).toList()))
+                .containsExactly(stage);
+    }
+
+    private Optional<Path> useStandaloneProjectPicker(
+            TranslationService translations, java.util.function.Consumer<DialogPane> interact) throws Exception {
+        var pick = new FutureTask<>(() -> FileDialog.chooseProject(translations, List.of()));
+        Platform.runLater(pick);
+        fx(() -> {
+            var pane = Window.getWindows().stream()
+                    .filter(Window::isShowing)
+                    .map(window -> window.getScene().getRoot())
+                    .filter(DialogPane.class::isInstance)
+                    .map(DialogPane.class::cast)
+                    .findFirst()
+                    .orElseThrow();
+            interact.accept(pane);
+            return null;
+        });
+        return pick.get(20, TimeUnit.SECONDS);
     }
 
     @Test

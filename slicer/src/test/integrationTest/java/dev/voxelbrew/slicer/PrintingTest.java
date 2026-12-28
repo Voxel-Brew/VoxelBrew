@@ -15,6 +15,8 @@ import java.nio.file.*;
 import java.util.*;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 class PrintingTest {
     @TempDir
@@ -61,11 +63,35 @@ class PrintingTest {
         assertThat(positive).isNotEmpty().containsOnly((double) target);
     }
 
+    @ParameterizedTest
+    @CsvSource({"ABS, 255, 100", "ASA, 260, 105", "TPU, 235, 60"})
+    void prusaUsesNewMaterialPresets(String material, int nozzle, int bed) throws Exception {
+        var session = reference();
+        var setup = session.document().printSetup();
+        session.setPrintSetup(setup.withProfile(setup.backendId(), setup.printerId(), material, setup.process()));
+        var model = ManufacturingModels.evaluate(session.document(), MeshOptions.DEFAULT);
+        var result = SliceService.slice(
+                        new dev.voxelbrew.slicer.prusa.PrusaSlicerProvider(),
+                        model,
+                        PlateFilaments.from(session.document(), model),
+                        SlicerTestSupport.window(Map.of()),
+                        new Cancellation(),
+                        System.out::println)
+                .orElseThrow();
+        assertThat(result.job().lines())
+                .contains(
+                        "; filament_type = " + material,
+                        "; temperature = " + nozzle,
+                        "; first_layer_temperature = " + nozzle);
+        assertBedTarget(result.job().lines(), bed);
+    }
+
     @Test
     void prusaUsesTheSameFilamentForEachBodyAfterReordering() throws Exception {
         var session = reference();
-        var manualBed = new BedSettings(BedSettings.Surface.GENERIC, 57);
-        session.setPrintSetup(manualBed.apply(session.document().printSetup()));
+        var manualBed = new BedSettings(BedSettings.Surface.TEXTURED_PEI, 57);
+        session.setPrintSetup(new NozzleTemperature(230)
+                .apply(manualBed.apply(session.document().printSetup())));
         PlateFilaments previous = null;
         for (boolean reverse : List.of(false, true)) {
             var model = twoFilamentModel(session, reverse);
@@ -85,7 +111,11 @@ class PrintingTest {
                     .contains("; filament_colour = #55BB22;#AA0033", "; filament_type = PETG;PLA");
             assertBedTarget(result.job().lines(), 57);
             assertThat(result.job().lines())
-                    .contains("; bed_temperature = 57,57", "; first_layer_bed_temperature = 57,57");
+                    .contains(
+                            "; bed_temperature = 57,57",
+                            "; first_layer_bed_temperature = 57,57",
+                            "; temperature = 230,230",
+                            "; first_layer_temperature = 230,230");
             int tool = -1;
             var deposits = new HashSet<Integer>();
             for (String line : result.job().lines()) {

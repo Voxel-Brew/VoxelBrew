@@ -165,8 +165,8 @@ public final class CuraSlicerBackend implements ProcessSlicer {
             properties.forEach((key, value) -> result.put(key.toString(), value.toString()));
         }
         result.put("machine_gcode_flavor", "RepRap (Marlin/Sprinter)");
-        int tools =
-                PlateFilaments.read(model.setup().workspaceSettings()).slots().size();
+        var filaments = PlateFilaments.read(model.setup().workspaceSettings());
+        int tools = filaments.slots().size();
         result.put("machine_extruder_count", Integer.toString(Math.max(1, tools)));
         result.put("machine_nozzle_size", Double.toString(profile.printer().nozzleMm()));
         for (var key : List.of(
@@ -178,13 +178,14 @@ public final class CuraSlicerBackend implements ProcessSlicer {
                 "skin_line_width")) {
             result.put(key, Double.toString(profile.printer().nozzleMm()));
         }
+        result.put("material_type", profile.material().id());
         result.put("material_diameter", Double.toString(profile.material().filamentDiameter()));
-        result.put(
-                "material_print_temperature", Double.toString(profile.material().nozzleTemperature()));
-        result.put(
-                "material_print_temperature_layer_0",
-                Double.toString(profile.material().nozzleTemperature()));
-        String bedTemperature = Integer.toString(BedSettings.read(model.setup()).requireCelsius(model));
+        String nozzleTemperature = Double.toString(
+                NozzleTemperature.read(model.setup()).target(profile.material().nozzleTemperature()));
+        result.put("material_print_temperature", nozzleTemperature);
+        result.put("material_print_temperature_layer_0", nozzleTemperature);
+        String bedTemperature =
+                Integer.toString(filaments.bedTarget(model.setup()).requireCelsius());
         result.put("material_bed_temperature", bedTemperature);
         result.put("material_bed_temperature_layer_0", bedTemperature);
         result.put("layer_height", Double.toString(process.layerHeight()));
@@ -258,22 +259,24 @@ public final class CuraSlicerBackend implements ProcessSlicer {
         var palette = PlateFilaments.read(request.model().setup().workspaceSettings());
         var slots = palette.slots();
         if (!slots.isEmpty()) {
+            var setup = request.model().setup();
+            var nozzle = NozzleTemperature.read(setup);
             for (int i = 0; i < slots.size(); i++) {
                 var slot = slots.get(i);
-                var setup = request.model().setup();
                 var material = PrintProfile.resolve(setup.withProfile(
                                 setup.backendId(), setup.printerId(), slot.material(), setup.process()))
                         .material();
+                double temperature = nozzle.target(material.nozzleTemperature());
                 arguments.addAll(List.of(
                         "-e" + i,
                         "-s",
-                        "material_type=" + slot.material(),
+                        "material_type=" + material.id(),
                         "-s",
                         "material_color=" + slot.color(),
                         "-s",
-                        "material_print_temperature=" + material.nozzleTemperature(),
+                        "material_print_temperature=" + temperature,
                         "-s",
-                        "material_print_temperature_layer_0=" + material.nozzleTemperature(),
+                        "material_print_temperature_layer_0=" + temperature,
                         "-s",
                         "material_bed_temperature=" + settings.get("material_bed_temperature"),
                         "-s",

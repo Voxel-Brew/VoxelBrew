@@ -7,7 +7,7 @@ plugins {
 }
 
 dependencies {
-    api("dev.voxelbrew.api:model")
+    api("dev.voxelbrew.api:model:1.0.4")
     add("integrationTestImplementation", project(":importer-impl"))
     add("integrationTestImplementation", project(":exporter-impl"))
     implementation(project(":util"))
@@ -208,6 +208,10 @@ val buildNative by
     tasks.registering(Exec::class) {
         dependsOn(configureNative)
         inputs.dir("native")
+        if (windows) {
+            inputs.dir(rootProject.file("gui/native"))
+            outputs.dir(nativeRoot.resolve("desktop-shell"))
+        }
         inputs.file(nativeRoot.resolve("bridge/CMakeCache.txt"))
         outputs.dir(runtime)
         outputs.dir(nativeRoot.resolve("validation"))

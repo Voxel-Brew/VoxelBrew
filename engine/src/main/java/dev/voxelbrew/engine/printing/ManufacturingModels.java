@@ -37,7 +37,11 @@ public final class ManufacturingModels {
             }
         });
         for (int i = 0; i < bodies.size(); i++) meshes.put(bodies.get(i).id(), detached.get(i));
-        return fromMeshes(document.id(), DocumentCodec.fingerprint(document), document.printSetup(), meshes);
+        return fromMeshes(
+                document.id(),
+                DocumentCodec.fingerprint(document),
+                NozzleTemperatureFormula.resolve(document.printSetup(), document.parameters()),
+                meshes);
     }
 
     /** Prepare the active plate from current geometry, retaining the saved document revision. */

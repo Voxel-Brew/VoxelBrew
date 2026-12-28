@@ -167,3 +167,33 @@ independent provider fixture still compiles against published artifacts.
 Cover rejection, uncertain submission, monitoring failure, timeout, interruption,
 resource cleanup, and plugin discovery. Record physical hardware qualification
 separately, including printer model, firmware, transport, and observed operations.
+
+## Desktop launcher actions
+
+The Windows installer and GUI launcher share an AppUserModelID. At startup the GUI
+refreshes the native Jump List with localized **New project** and **Open project…**
+tasks. Each task launches a separate GUI process. The open task shows the project
+picker before creating a workbench window. [Windows Jump List tasks](https://learn.microsoft.com/en-us/windows/win32/api/shobjidl_core/nf-shobjidl_core-icustomdestinationlist-addusertasks)
+
+To qualify the installed build, launch it from the Start menu and check both tasks
+and **Close window** on the unpinned taskbar icon. Pin the running icon, close all
+windows, relaunch from the pin, and check the tasks again. For upgrade testing,
+check an existing pin and recreate it from the installed shortcut if Windows
+retained the old shortcut identity. With unsaved edits and an autosave in the
+original window, run New, Open, and Open followed by Cancel. Check that the
+original edits and backup remain available and that Cancel leaves no extra
+window. Repeat with a non-English application language and a `.vxb` path with
+spaces and non-ASCII characters.
+
+Platform follow-ups
+
+- macOS can add Dock commands through AppKit’s application delegate. Connect
+  the actions to the running JavaFX application and preserve the Glass delegate’s
+  Finder open-document and quit handling. [AppKit Dock menu callback](https://developer.apple.com/documentation/appkit/nsapplicationdelegate/applicationdockmenu%28_%3A%29)
+- Linux can declare localized desktop actions in the packaged `.desktop` entry,
+  invoking the GUI launcher with `--new-project` and `--open-dialog`. Verify
+  the desktop environments supported by the package because launchers may omit
+  desktop actions. [Desktop Entry Specification](https://specifications.freedesktop.org/desktop-entry/latest/ar01s11.html)
+- Before exposing Recent projects in the Windows Jump List, check Windows
+  privacy settings, exclude destinations the user removed, and filter missing
+  files from the existing project history.

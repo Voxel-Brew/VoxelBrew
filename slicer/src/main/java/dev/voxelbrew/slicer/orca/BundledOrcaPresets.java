@@ -58,27 +58,38 @@ public class BundledOrcaPresets {
                 break;
             }
         }
+        if (filament == null && material.equals("TPU")) {
+            filament = compatibleFilament(catalog, machineName, material, "Generic TPU", cancellation);
+        }
         if (filament == null) {
-            for (var entry : catalog.entrySet()) {
-                cancellation.check();
-                var preset = entry.getValue();
-                if (!field(preset, "type").equals("filament")
-                        || !entry.getKey().startsWith("Bambu " + material)
-                        || !values(preset, "compatible_printers").contains(machineName)) {
-                    continue;
-                }
-                var candidate = resolve(catalog, entry.getKey(), new HashSet<>());
-                if (values(candidate, "filament_type").contains(material)) {
-                    filament = candidate;
-                    break;
-                }
-            }
+            filament = compatibleFilament(catalog, machineName, material, "Bambu " + material, cancellation);
         }
         if (filament == null) {
             throw new SlicerException.UnsupportedInput(
                     "Bundled OrcaSlicer has no " + material + " preset for " + machineName);
         }
         return filament;
+    }
+
+    private static JsonObject compatibleFilament(
+            Map<String, JsonObject> catalog,
+            String machineName,
+            String material,
+            String prefix,
+            Cancellation cancellation)
+            throws SlicerException {
+        for (var entry : catalog.entrySet()) {
+            cancellation.check();
+            var preset = entry.getValue();
+            if (!field(preset, "type").equals("filament")
+                    || !entry.getKey().startsWith(prefix)
+                    || !values(preset, "compatible_printers").contains(machineName)) {
+                continue;
+            }
+            var candidate = resolve(catalog, entry.getKey(), new HashSet<>());
+            if (values(candidate, "filament_type").contains(material)) return candidate;
+        }
+        return null;
     }
 
     static Map<String, JsonObject> readCatalog(Path directory, Cancellation cancellation)

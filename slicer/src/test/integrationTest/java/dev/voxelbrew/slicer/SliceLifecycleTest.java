@@ -4,7 +4,7 @@ import static org.assertj.core.api.Assertions.*;
 
 import dev.voxelbrew.api.model.mesh.MeshOptions;
 import dev.voxelbrew.api.model.printing.*;
-import dev.voxelbrew.engine.printing.BedSettings;
+import dev.voxelbrew.api.model.printing.BedSettings;
 import dev.voxelbrew.engine.printing.ManufacturingModels;
 import dev.voxelbrew.slicer.cura.CuraSlicerProvider;
 import dev.voxelbrew.slicer.prusa.PrusaSlicerProvider;

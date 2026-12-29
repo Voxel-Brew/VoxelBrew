@@ -16,8 +16,8 @@ files and do not operate physical printers.
 | PrusaSlicer 2.9.8        | Snapmaker Original, A150, J1 and J1s, A250, A250T, F250, A350, A350T and F350                                                              |
 | PrusaSlicer 2.9.8        | Prusa MK3.9S, XL+ with 1, 2 or 5 tools, CORE One+ Gen2 INDX and CORE One L+ INDX with 4 or 8 tools, Pro HT90                               |
 | Bambu Studio 02.09.02.65 | Bambu Lab H3C                                                                                                                              |
-| OrcaSlicer 2.5.0         | Prusa CORE One, CORE One+, CORE One+ Gen2, CORE One L, CORE One L+, MK4S, Snapmaker Artisan and Artisan Premium                            |
-| OrcaSlicer 2.5.0         | Bambu Lab A1, A1 mini, A2L, H2C, H2D, H2D Pro, H2S, P1P, P1S, P2S, X1, X1 Carbon, X1E and X2D                                              |
+| OrcaSlicer 2.5.5         | Prusa CORE One, CORE One+, CORE One+ Gen2, CORE One L, CORE One L+, MK4S, Snapmaker Artisan, Artisan Premium and U1                        |
+| OrcaSlicer 2.5.5         | Bambu Lab A1, A1 mini, A2L, H2C, H2D, H2D Pro, H2S, P1P, P1S, P2S, X1, X1 Carbon, X1E and X2D                                              |
 
 PrusaSlicer reads PrusaResearch.ini and Snapmaker.ini from the selected
 installation. Keep the installation's resources alongside its executable.
@@ -27,7 +27,7 @@ The 2.9.8 Snapmaker presets reserve 5 mm of build height. Reselect A250, A250T a
 If a saved MK3, MK3S, MK3S+, MK3.5 or MK3.5S shows 220 mm of height,
 reselect its updated 210 mm profile before slicing.
 
-Managed OrcaSlicer uses vendor presets packaged with VoxelBrew. Bambu jobs
+On Windows and Linux, install OrcaSlicer 2.5.5 in **Slicers > Configure slicers** to update a managed installation. Existing custom OrcaSlicer 2.5.0 configurations still accept their own JSON files. Managed OrcaSlicer uses vendor presets packaged with VoxelBrew. Bambu jobs
 retain the original G-code 3MF package. Other printers receive the G-code
 from the first plate. A matching material preset must exist for the machine.
 
@@ -36,7 +36,7 @@ from the first plate. A matching material preset must exist for the machine.
 - VoxelBrew includes the additional Prusa Research machine settings. INDX profiles assume 0.4 mm high-flow nozzles. HT90 uses material-specific chamber and filament commands.
 - Reselect the Pro HT90 or i3 3mm printer in older documents. HT90 uses a centered circular bed. The i3 3mm profile uses Y from 3 to 203 mm and the 2.9 mm extrusion diameter from the [archived PLA preset](https://github.com/prusa3d/PrusaSlicer-settings/blob/3064a6c872fa3fb32cf120b5a6e0807dbef1487b/old/Slic3r%20settings%203mm/filament/Prusa%20PLA%202.85mm.ini). Check your stock against this setting.
 - Original and A150 use the Snapmaker Luban startup and shutdown sequence for a stock single extruder and heated bed. MK3.5S shares the MK3.5 preset. Single-tool CORE One+ models share the corresponding CORE One or L preset. Artisan Premium uses the Artisan dual extrusion module preset.
-- For H3C, select **Bambu Studio (H3C)** and point it to the installed Windows executable. Keep its resources/profiles/BBL directory in place. VoxelBrew reads the machine, process and material presets from that installation. The tested setup uses one PLA filament and a 0.4 mm nozzle. The H3C profile describes nine interchangeable nozzles on one extruder. OrcaSlicer 2.5.0 cannot expand its nozzle macros.
+- For H3C, select **Bambu Studio (H3C)** and point it to the installed Windows executable. Keep its resources/profiles/BBL directory in place. VoxelBrew reads the machine, process and material presets from that installation. The tested setup uses one PLA filament and a 0.4 mm nozzle. The H3C profile describes nine interchangeable nozzles on one extruder.
 
 ## Custom presets
 

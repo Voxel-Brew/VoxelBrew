@@ -14,6 +14,7 @@ import java.util.zip.ZipFile;
 
 /** Keeps the Orca package for Bambu targets and publishes plate G-code for other printers. */
 public final class OrcaSlicerBackend implements ProcessSlicer {
+    public static final String VERSION = "2.5.5";
     private static final Set<Capability> CAPABILITIES =
             Set.of(Capability.AUTOMATIC_SUPPORTS, Capability.BUILD_PLATE_SUPPORTS, Capability.BRIM, Capability.RAFT);
     private final boolean bambuStudio;
@@ -213,11 +214,11 @@ public final class OrcaSlicerBackend implements ProcessSlicer {
                 }
                 return new Probe("Bambu Studio 02.09.02.65", CAPABILITIES);
             }
-            if (!exported.has("version")
-                    || !"2.5.0".equals(exported.get("version").getAsString())) {
-                throw new SlicerException.Configuration("Expected qualified OrcaSlicer 2.5.0");
+            String version = BundledOrcaPresets.field(exported, "version");
+            if (!VERSION.equals(version) && !"2.5.0".equals(version)) {
+                throw new SlicerException.Configuration("Expected OrcaSlicer " + VERSION + " or 2.5.0");
             }
-            return new Probe("OrcaSlicer 2.5.0", CAPABILITIES);
+            return new Probe("OrcaSlicer " + version, CAPABILITIES);
         }
     }
 

@@ -5,6 +5,7 @@ import dev.voxelbrew.api.model.printing.ManufacturingModel;
 import dev.voxelbrew.api.slicer.*;
 import dev.voxelbrew.slicer.SlicerInstallation;
 import dev.voxelbrew.slicer.orca.BundledOrcaPresets;
+import dev.voxelbrew.slicer.orca.OrcaSlicerBackend;
 import java.io.*;
 import java.nio.file.*;
 import java.util.*;
@@ -18,7 +19,7 @@ public class BundledSlicers {
     private static final String RESOURCES = "/dev/voxelbrew/slicer/bundled/" + PLATFORM + "/";
     private static final List<Bundle> BUNDLES = List.of(
             new Bundle("35c9a5d1-6c00-44cc-9e4b-2caa6b02ff8b", "prusa-slicer", "PrusaSlicer", "2.9.8"),
-            new Bundle("f5893e13-b7d8-45bc-92c4-73ff47be535f", "orca", "OrcaSlicer", "2.5.0"));
+            new Bundle("f5893e13-b7d8-45bc-92c4-73ff47be535f", "orca", "OrcaSlicer", OrcaSlicerBackend.VERSION));
 
     public static final class Window implements SlicerWindow {
         private final Bundle bundle;

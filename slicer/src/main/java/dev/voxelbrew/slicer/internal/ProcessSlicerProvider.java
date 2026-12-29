@@ -138,7 +138,7 @@ public abstract class ProcessSlicerProvider implements SlicerProvider {
             MeshExporter serializer = switch (format.exporterId()) {
                 case "stl" -> new BinaryStlExporter();
                 case "3mf" -> new ThreeMfExporter();
-                case "prusa-project" -> new PrusaProjectExporter();
+                case "prusa-project" -> PrusaProjectExporter.forSlicing();
                 default -> throw new IllegalStateException("Unsupported slicer input format " + format.exporterId());
             };
             if (!format.exporterId().equals("stl") || model.instances().size() == 1) {

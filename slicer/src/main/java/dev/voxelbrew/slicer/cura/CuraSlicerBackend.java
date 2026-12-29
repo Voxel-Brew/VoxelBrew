@@ -140,6 +140,42 @@ public final class CuraSlicerBackend implements ProcessSlicer {
         return new Probe("CuraEngine " + version.group(1), Set.of());
     }
 
+    private void configureMachine(ManufacturingModel model, Map<String, String> result)
+            throws IOException, SlicerException {
+        var profile = model.profile();
+        var hardware = model.setup().printerSnapshot();
+        String configuredPrinter = result.remove("voxelbrew.printer_id");
+        if (profile.printer().firmware().equals("vendor") || (hardware != null && !hardware.genericGcode())) {
+            if (!profile.printer().id().equals(configuredPrinter)) {
+                throw new SlicerException.Configuration("Configure Cura machine settings with voxelbrew.printer_id="
+                        + profile.printer().id());
+            }
+            for (String key : List.of("machine_start_gcode", "machine_end_gcode", "machine_gcode_flavor")) {
+                if (result.getOrDefault(key, "").isBlank()) {
+                    String definition = configuration.getOrDefault("definition", "");
+                    if (!definition.isBlank()) {
+                        result.put(key, definitionGcode(Path.of(definition).toAbsolutePath(), key));
+                    }
+                    if (result.getOrDefault(key, "").isBlank()) {
+                        throw new SlicerException.Configuration("Missing Cura machine setting: " + key);
+                    }
+                }
+            }
+        } else {
+            result.put("machine_gcode_flavor", "RepRap (Marlin/Sprinter)");
+        }
+        var filaments = PlateFilaments.read(model.setup().workspaceSettings());
+        int tools = filaments.slots().size();
+        if (hardware != null && !hardware.genericGcode()) {
+            if (tools > hardware.toolCount()) {
+                throw new SlicerException.UnsupportedInput("Cura machine has too few tools");
+            }
+            tools = hardware.toolCount();
+        }
+        result.put("machine_extruder_count", Integer.toString(Math.max(1, tools)));
+        result.put("machine_nozzle_size", Double.toString(profile.printer().nozzleMm()));
+    }
+
     Map<String, String> settings(ManufacturingModel model) throws IOException, SlicerException {
         var profile = model.profile();
         var process = profile.process();
@@ -164,11 +200,8 @@ public final class CuraSlicerBackend implements ProcessSlicer {
             }
             properties.forEach((key, value) -> result.put(key.toString(), value.toString()));
         }
-        result.put("machine_gcode_flavor", "RepRap (Marlin/Sprinter)");
+        configureMachine(model, result);
         var filaments = PlateFilaments.read(model.setup().workspaceSettings());
-        int tools = filaments.slots().size();
-        result.put("machine_extruder_count", Integer.toString(Math.max(1, tools)));
-        result.put("machine_nozzle_size", Double.toString(profile.printer().nozzleMm()));
         for (var key : List.of(
                 "line_width",
                 "wall_line_width",

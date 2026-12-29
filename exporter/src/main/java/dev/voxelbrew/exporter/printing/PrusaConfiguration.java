@@ -6,6 +6,7 @@ import dev.voxelbrew.api.model.printing.*;
 import dev.voxelbrew.engine.printing.*;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
 import java.util.*;
 import java.util.stream.Collectors;
 
@@ -53,6 +54,12 @@ public final class PrusaConfiguration {
     }
 
     public static SortedMap<String, String> settings(ManufacturingModel model) throws IOException {
+        String path = System.getProperty("voxelbrew.slicer", System.getenv("VOXELBREW_SLICER"));
+        return settings(model, Path.of(path == null || path.isBlank() ? "prusa-slicer" : path), null);
+    }
+
+    public static SortedMap<String, String> settings(ManufacturingModel model, Path executable, Path custom)
+            throws IOException {
         var result = readBaseSettings();
         var profile = model.profile();
         var p = profile.process();
@@ -145,7 +152,15 @@ public final class PrusaConfiguration {
                 result.put(key, String.join(",", Collections.nCopies(slots.size(), bedTemperature)));
             }
         }
+        if (requiresMachinePreset(model)) PrusaMachinePreset.apply(model, result, executable, custom);
         return Collections.unmodifiableSortedMap(result);
+    }
+
+    public static boolean requiresMachinePreset(ManufacturingModel model) {
+        var snapshot = model.setup().printerSnapshot();
+        return !model.profile().printer().id().equals("snapmaker-u1")
+                && (model.profile().printer().firmware().equals("vendor")
+                        || (snapshot != null && !snapshot.genericGcode()));
     }
 
     public static String ini(ManufacturingModel model) throws IOException {

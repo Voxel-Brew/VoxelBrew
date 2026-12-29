@@ -129,7 +129,8 @@ or OrcaSlicer, and click **Install**. The CLI offers the same downloads with
 `slicer install prusa-slicer` and `slicer install orca`. Both frontends share
 installed engines, which work offline. You can also configure an existing
 executable. Select your installation in the **Process** tab. macOS includes
-both engines. Managed OrcaSlicer installations include Bambu printer and nozzle presets.
+both engines. Choose a slicer with a matching [machine preset](docs/machine-presets.md)
+before generating G-code.
 
 ![Slicer workspace in the light theme](docs/screenshots/slicer-light.png)
 

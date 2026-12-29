@@ -22,6 +22,8 @@ import java.util.regex.Pattern;
 import javax.imageio.ImageIO;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 class PrinterPresetSlicingTest {
     @TempDir
@@ -114,7 +116,7 @@ class PrinterPresetSlicingTest {
     }
 
     @Test
-    void selectedHardwareControlsRealSliceIncludingVendorPresets() throws Exception {
+    void selectedGenericHardwareControlsRealSlice() throws Exception {
         var catalog = new dev.voxelbrew.printer.DefaultPrinterProfileCatalog(directory).load();
         var session = SlicerAcceptanceTest.cube();
         session.setPrintSetup(session.document()
@@ -144,25 +146,6 @@ class PrinterPresetSlicingTest {
         assertThat(Double.parseDouble(move.group(1))).isBetween(29.0, 31.0);
         assertThat(result.job().lines()).containsSubsequence("G90", move.group(), "M104 S0", "M140 S0");
         assertThat(target).content().doesNotContain("; thumbnail begin ");
-        for (String id : java.util.List.of("bambu-lab-a1-mini", "prusa-xl-5-tool")) {
-            session.setPrintSetup(
-                    session.document().printSetup().withPrinter(ProfileHardware.resolve(catalog.require(id))));
-            var vendorModel = ManufacturingModels.evaluate(session.document(), MeshOptions.DEFAULT);
-            var settings = PrusaConfiguration.settings(vendorModel);
-            assertThat(settings.get("gcode_flavor")).isEqualTo("marlin2");
-            assertThat(settings.get("printer_settings_id")).isEqualTo(id);
-            assertThat(settings.get("max_print_height"))
-                    .isEqualTo(Double.toString(catalog.require(id).printer().usableHeight()));
-            var sliced = SlicerTestSupport.slice(
-                    new dev.voxelbrew.slicer.prusa.PrusaSlicerProvider(),
-                    vendorModel,
-                    Map.of(),
-                    target,
-                    true,
-                    new Cancellation(),
-                    ignored -> {});
-            assertThat(sliced.job().modelLayers().isEmpty()).isFalse();
-        }
         session.setPrintSetup(session.document()
                 .printSetup()
                 .withPrinter(ProfileHardware.resolve(catalog.require("generic-marlin-200-0.4"))
@@ -171,5 +154,56 @@ class PrinterPresetSlicingTest {
                         .diagnostics()
                         .isEmpty())
                 .isFalse();
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+        "prusa-mini,G29",
+        "prusa-mini-plus,G29",
+        "prusa-mk2s,G80",
+        "prusa-mk2-5,G80",
+        "prusa-mk2-5s,G80",
+        "prusa-mk3,G80",
+        "prusa-mk3s,G80",
+        "prusa-mk3s-plus,G80",
+        "prusa-mk3-5,G29",
+        "prusa-mk3-9,G29",
+        "prusa-mk4,G29",
+        "prusa-xl-1-tool,G29",
+        "prusa-xl-2-tool,G29",
+        "prusa-xl-5-tool,G29",
+        "snapmaker-j1,T0",
+        "snapmaker-j1s,T0",
+        "snapmaker-2-0-a250t,T0",
+        "snapmaker-2-0-a350t,T0",
+        "snapmaker-2-0-f250,T0",
+        "snapmaker-2-0-f350,T0",
+        "snapmaker-2-0-a250,T0",
+        "snapmaker-2-0-a350,T0"
+    })
+    void vendorMachineStartupRunsBeforeFirstModelLayer(String id, String expected) throws Exception {
+        var catalog = new dev.voxelbrew.printer.DefaultPrinterProfileCatalog(directory).load();
+        var session = SlicerAcceptanceTest.cube();
+        var target = directory.resolve("vendor.gcode");
+        session.setPrintSetup(
+                session.document().printSetup().withPrinter(ProfileHardware.resolve(catalog.require(id))));
+        var vendorModel = ManufacturingModels.evaluate(session.document(), MeshOptions.DEFAULT);
+        var settings = PrusaConfiguration.settings(vendorModel);
+        assertThat(settings.get("printer_model")).isNotEqualTo("Generic Marlin");
+        assertThat(settings.get("printer_settings_id")).isEqualTo(id);
+        assertThat(settings.get("max_print_height"))
+                .isEqualTo(Double.toString(catalog.require(id).printer().usableHeight()));
+        var sliced = SlicerTestSupport.slice(
+                new dev.voxelbrew.slicer.prusa.PrusaSlicerProvider(),
+                vendorModel,
+                Map.of(),
+                target,
+                true,
+                new Cancellation(),
+                ignored -> {});
+        assertThat(sliced.job().modelLayers().isEmpty()).isFalse();
+        assertThat(sliced.job().lines().stream().takeWhile(line -> !line.startsWith(";LAYER_CHANGE")))
+                .as(id)
+                .anyMatch(line -> line.startsWith(expected));
     }
 }

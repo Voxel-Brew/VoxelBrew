@@ -44,11 +44,7 @@ public class BundledSlicers {
                 var options = new LinkedHashMap<String, String>();
                 options.put("executable", installedExecutable.toString());
                 if (bundle.provider().equals("orca")) {
-                    try (var presets = BundledSlicers.class.getResourceAsStream("/dev/voxelbrew/slicer/orca-bbl.zip")) {
-                        if (presets == null) throw new IOException("Orca preset catalog is missing");
-                        unzip(presets, scratch, cancellation);
-                    }
-                    options.putAll(BundledOrcaPresets.prepare(scratch, model.profile(), cancellation));
+                    options.putAll(orcaPresets(scratch, model, cancellation));
                 }
                 return process.configure(options);
             }
@@ -87,7 +83,7 @@ public class BundledSlicers {
             Map<String, String> options = new LinkedHashMap<>();
             options.put("executable", executable.toString());
             if (bundle.provider().equals("orca")) {
-                options.putAll(BundledOrcaPresets.prepare(scratch, model.profile(), cancellation));
+                options.putAll(orcaPresets(scratch, model, cancellation));
             }
             return process.configure(options);
         }
@@ -101,6 +97,19 @@ public class BundledSlicers {
         private String descriptor() {
             return RESOURCES + provider + ".properties";
         }
+    }
+
+    private static Map<String, String> orcaPresets(Path scratch, ManufacturingModel model, Cancellation cancellation)
+            throws IOException, SlicerException {
+        String vendor = BundledOrcaPresets.vendor(model.profile().printer().id());
+        if (!Files.isDirectory(scratch.resolve("voxelbrew-" + vendor))) {
+            try (var presets =
+                    BundledSlicers.class.getResourceAsStream("/dev/voxelbrew/slicer/orca-" + vendor + ".zip")) {
+                if (presets == null) throw new IOException("Orca preset catalog is missing for " + vendor);
+                unzip(presets, scratch, cancellation);
+            }
+        }
+        return BundledOrcaPresets.prepare(scratch, model.profile(), cancellation);
     }
 
     public static boolean reserved(UUID id) {

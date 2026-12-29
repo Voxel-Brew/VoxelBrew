@@ -24,6 +24,53 @@ class PrinterProfileCatalogTest {
     }
 
     @Test
+    void vendorProfilesNeverInheritGenericStartupWhenMachineFilesAreMissing() throws Exception {
+        var executable = directory.resolve("prusa-slicer");
+        var entries = catalog().load().entries();
+        assertThat(entries).hasSize(62);
+        for (var entry : entries) {
+            var hardware = ProfileHardware.resolve(entry.definition());
+            String id = hardware.printer().id();
+            if (hardware.genericGcode() || id.equals("snapmaker-u1")) continue;
+            var setup = PrintSetup.empty().withPrinter(hardware);
+            var model = new ManufacturingModel("document", "revision", setup, PrintProfile.resolve(setup), Map.of());
+            assertThatThrownBy(
+                            () -> dev.voxelbrew.exporter.printing.PrusaConfiguration.settings(model, executable, null))
+                    .as(id)
+                    .isInstanceOf(java.io.IOException.class)
+                    .hasMessageContaining(id);
+        }
+    }
+
+    @Test
+    void explicitPrinterIniRequiresMatchingIdentityNozzleAndStartup() throws Exception {
+        var setup = PrintSetup.empty()
+                .withPrinter(ProfileHardware.resolve(catalog().load().require("prusa-core-one")));
+        var model = new ManufacturingModel("document", "revision", setup, PrintProfile.resolve(setup), Map.of());
+        var ini = directory.resolve("machine.ini");
+        String preset = """
+                printer_settings_id = prusa-core-one
+                printer_model = COREONE
+                gcode_flavor = marlin2
+                nozzle_diameter = 0.4
+                start_gcode = M117 test-start
+                end_gcode = M117 test-end
+                """;
+        for (String invalid : List.of(
+                preset.replace("prusa-core-one", "prusa-mini"),
+                preset.replace("0.4", "0.6"),
+                preset.replace("M117 test-start", ""))) {
+            Files.writeString(ini, invalid);
+            assertThatThrownBy(() -> dev.voxelbrew.exporter.printing.PrusaConfiguration.settings(model, directory, ini))
+                    .isInstanceOf(java.io.IOException.class);
+        }
+        Files.writeString(ini, preset);
+        assertThat(dev.voxelbrew.exporter.printing.PrusaConfiguration.settings(model, directory, ini))
+                .containsEntry("start_gcode", "M117 test-start")
+                .containsEntry("end_gcode", "M117 test-end");
+    }
+
+    @Test
     void exportsEditableDefaultsWithMatchingImagesWithoutOverwritingUserFiles() throws Exception {
         assertThat(catalog().exportDefaults(Set.of())).isEqualTo(0);
         try (var files = Files.list(directory)) {

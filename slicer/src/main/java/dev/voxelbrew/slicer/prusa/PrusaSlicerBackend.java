@@ -121,7 +121,10 @@ public final class PrusaSlicerBackend implements ProcessSlicer {
                     "Unsupported printer/output pairing; this backend requires Marlin 2 or vendor hardware with generic text G-code");
         }
         Path project = request.input(), config = request.workingDirectory().resolve("process.ini");
-        var settings = new TreeMap<>(PrusaConfiguration.settings(request.model()));
+        boolean vendor = PrusaConfiguration.requiresMachinePreset(request.model());
+        String baseProfile = configuration.getOrDefault("profile", "");
+        Path custom = baseProfile.isBlank() ? null : Path.of(baseProfile).toAbsolutePath();
+        var settings = new TreeMap<>(PrusaConfiguration.settings(request.model(), request.executable(), custom));
         var movement = request.profileGcode();
         if (!movement.before().isEmpty()) {
             settings.put(
@@ -130,7 +133,7 @@ public final class PrusaSlicerBackend implements ProcessSlicer {
                             + movement.before().replace("\\", "\\\\").replace("\n", "\\n"));
         }
         String end = movement.after();
-        if (end.isEmpty() && !profile.printer().id().equals("snapmaker-u1")) end = DEFAULT_PART_CLEARANCE;
+        if (end.isEmpty() && !vendor && !profile.printer().id().equals("snapmaker-u1")) end = DEFAULT_PART_CLEARANCE;
         if (!end.isEmpty()) {
             settings.put(
                     "end_gcode", end.replace("\\", "\\\\").replace("\n", "\\n") + "\\n" + settings.get("end_gcode"));
@@ -138,10 +141,8 @@ public final class PrusaSlicerBackend implements ProcessSlicer {
         Files.writeString(config, PrusaConfiguration.ini(settings), StandardCharsets.UTF_8);
         var arguments = new ArrayList<String>();
         arguments.add(request.executable().toString());
-        String baseProfile = configuration.getOrDefault("profile", "");
-        if (!baseProfile.isBlank()) {
-            arguments.addAll(
-                    List.of("--load", Path.of(baseProfile).toAbsolutePath().toString()));
+        if (!vendor && custom != null) {
+            arguments.addAll(List.of("--load", custom.toString()));
         }
         arguments.addAll(List.of(
                 "--datadir",

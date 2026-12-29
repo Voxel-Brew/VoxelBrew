@@ -9,24 +9,29 @@ import java.nio.file.*;
 import java.util.*;
 import lombok.experimental.UtilityClass;
 
-/** Resolves vendor profiles against the selected single-tool Bambu printer and material. */
+/** Resolves vendor profiles against the selected printer and material. */
 @UtilityClass
 public class BundledOrcaPresets {
+    public static String vendor(String id) throws SlicerException.UnsupportedInput {
+        if (id.startsWith("bambu-lab-")) return "bbl";
+        if (id.startsWith("snapmaker-")) return "snapmaker";
+        if (id.startsWith("prusa-")) return "prusa";
+        throw new SlicerException.UnsupportedInput("No OrcaSlicer vendor presets for " + id);
+    }
+
     public static Map<String, String> prepare(Path root, PrintProfile profile, Cancellation cancellation)
             throws IOException, SlicerException {
-        var catalog = readCatalog(root.resolve("voxelbrew-bbl"), cancellation);
+        var catalog =
+                readCatalog(root.resolve("voxelbrew-" + vendor(profile.printer().id())), cancellation);
         var printer = profile.printer();
         String material = profile.material().id();
         String machineName = catalog.values().stream()
                 .filter(preset -> field(preset, "type").equals("machine"))
                 .filter(preset -> OrcaSlicerBackend.normalize(field(preset, "printer_model"))
-                        .equals(OrcaSlicerBackend.normalize(printer.id())))
-                .filter(preset -> values(preset, "nozzle_diameter")
-                        .equals(List.of(java.math.BigDecimal.valueOf(printer.nozzleMm())
-                                .stripTrailingZeros()
-                                .toPlainString())))
+                        .equals(OrcaSlicerBackend.machineId(printer.id())))
+                .filter(preset -> matchesNozzles(preset, printer.nozzleMm()))
                 .map(preset -> field(preset, "name"))
-                .filter(name -> name.endsWith(" nozzle"))
+                .filter(name -> name.endsWith(" nozzle") || name.endsWith(" nozzle)"))
                 .sorted()
                 .findFirst()
                 .orElseThrow(() -> new SlicerException.UnsupportedInput("Bundled OrcaSlicer has no profile for "
@@ -43,6 +48,13 @@ public class BundledOrcaPresets {
                 write(root, "filament", filament));
     }
 
+    private static boolean matchesNozzles(JsonObject preset, double diameter) {
+        var nozzles = values(preset, "nozzle_diameter");
+        String expected =
+                java.math.BigDecimal.valueOf(diameter).stripTrailingZeros().toPlainString();
+        return !nozzles.isEmpty() && nozzles.stream().allMatch(expected::equals);
+    }
+
     static JsonObject filament(
             Map<String, JsonObject> catalog,
             JsonObject machine,
@@ -52,17 +64,23 @@ public class BundledOrcaPresets {
             throws SlicerException {
         JsonObject filament = null;
         for (String name : values(machine, "default_filament_profile")) {
+            if (!catalog.containsKey(name)) continue;
             var candidate = resolve(catalog, name, new HashSet<>());
             if (values(candidate, "filament_type").contains(material)) {
                 filament = candidate;
                 break;
             }
         }
-        if (filament == null && material.equals("TPU")) {
-            filament = compatibleFilament(catalog, machineName, material, "Generic TPU", cancellation);
+        if (filament == null) {
+            filament = compatibleFilament(catalog, machineName, material, "Generic " + material, cancellation);
         }
         if (filament == null) {
-            filament = compatibleFilament(catalog, machineName, material, "Bambu " + material, cancellation);
+            filament = compatibleFilament(
+                    catalog,
+                    machineName,
+                    material,
+                    (machineName.startsWith("Bambu") ? "Bambu " : "Prusament ") + material,
+                    cancellation);
         }
         if (filament == null) {
             throw new SlicerException.UnsupportedInput(
@@ -141,6 +159,7 @@ public class BundledOrcaPresets {
 
     private static List<String> values(JsonObject object, String key) {
         var element = object.get(key);
+        if (element != null && element.isJsonPrimitive()) return List.of(element.getAsString());
         return element != null && element.isJsonArray()
                 ? element.getAsJsonArray().asList().stream()
                         .map(JsonElement::getAsString)

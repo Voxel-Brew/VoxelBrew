@@ -60,7 +60,16 @@ class ProjectBackupsTest {
             var original = java.nio.file.Files.readAllBytes(project);
             files.execute(resume::join);
             controller.printWorkspace(() -> Map.of("test", "unsaved"));
+            long entriesBeforeAutosave;
+            try (var entries = java.nio.file.Files.list(folder)) {
+                entriesBeforeAutosave = entries.count();
+            }
             backups.check(1);
+            try (var entries = java.nio.file.Files.list(folder)) {
+                assertThat(entries.count())
+                        .as("autosave must leave session creation to the blocked file worker")
+                        .isEqualTo(entriesBeforeAutosave);
+            }
             backups.configure(new ProjectBackups.Settings(false, 5, 1));
             resume.complete(null);
             files.submit(() -> {}).get(5, TimeUnit.SECONDS);

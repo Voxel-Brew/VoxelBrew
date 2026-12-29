@@ -46,6 +46,8 @@ message PrintArtifact {
   bytes payload = 2;
   string sha256 = 3;
   map<string, string> metadata = 4;
+  // Schema 14. Preview lines are the UTF-8 lines of this exact payload.
+  bool derive_gcode = 5;
 }
 // Stable body IDs, including inactive ancestors retained for split inheritance.
 message BodyStyle {

@@ -56,8 +56,8 @@ def fetch(cache, name, expected, url):
     return destination
 
 
-def copy_orca_presets(source, target):
-    prefix = "OrcaSlicer-2.5.0/resources/profiles/BBL/"
+def copy_orca_presets(source, target, vendor="BBL"):
+    prefix = f"OrcaSlicer-2.5.0/resources/profiles/{vendor}/"
     with tarfile.open(source, "r:gz") as archive:
         for entry in archive:
             category, _, name = entry.name.removeprefix(prefix).partition("/")
@@ -157,20 +157,20 @@ def main(platform, cache, destination):
         output.replace(destination)
 
 
-def write_preset_archive(source, target):
+def write_preset_archive(source, target, vendor="BBL"):
     if sha256(source) != ORCA_SOURCE_SHA256:
         raise ValueError("Orca source checksum mismatch")
     with tempfile.TemporaryDirectory() as temporary:
         directory = Path(temporary)
-        copy_orca_presets(source, directory)
+        copy_orca_presets(source, directory, vendor)
         with zipfile.ZipFile(target, "w") as archive:
             for preset in sorted(directory.rglob("*.json")):
-                name = "voxelbrew-bbl/" + preset.relative_to(directory).as_posix()
+                name = f"voxelbrew-{vendor.lower()}/" + preset.relative_to(directory).as_posix()
                 archive.writestr(zipfile.ZipInfo(name), preset.read_bytes(), zipfile.ZIP_DEFLATED, 9)
 
 
 if __name__ == "__main__" and sys.argv[1] == "presets":
-    write_preset_archive(Path(sys.argv[2]), Path(sys.argv[3]))
+    write_preset_archive(Path(sys.argv[2]), Path(sys.argv[3]), *sys.argv[4:])
 elif __name__ == "__main__" and sys.argv[1] == "test-downloads":
     platform = sys.argv[2]
     cache = Path(sys.argv[3])

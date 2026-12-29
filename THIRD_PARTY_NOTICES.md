@@ -76,7 +76,7 @@
   https://github.com/prusa3d/PrusaSlicer/tree/version_2.7.2.
   The app uses the portable payload and preserves the notices distributed with it.
 
-- **OrcaSlicer 2.5.0**, AGPL-3.0, upstream executables and resources (on demand on Windows and Linux), and bundled Bambu preset JSON. Corresponding release source, license, and build
+- **OrcaSlicer 2.5.0**, AGPL-3.0, upstream executables and resources (on demand on Windows and Linux), and bundled Bambu, Prusa and Snapmaker preset JSON. Corresponding release source, license, and build
   instructions are available at https://github.com/OrcaSlicer/OrcaSlicer/tree/v2.5.0.
   The app uses the portable payload and preserves the notices distributed with it.
 

@@ -50,15 +50,7 @@ final class SlicerWorkspace {
             saved = Map.copyOf(settings);
             documentIdentity = identity;
         }
-        // An unchanged control can still contain a draft. A refresh during save must
-        // not promote that draft to the default and drop it from the next capture.
-        var refreshed = new TreeMap<>(read());
-        pending.forEach((key, value) -> {
-            if (value.equals(refreshed.get(key)) && baseline.containsKey(key)) {
-                refreshed.put(key, baseline.get(key));
-            }
-        });
-        baseline = Map.copyOf(refreshed);
+        baseline = read();
         write(pending);
     }
 

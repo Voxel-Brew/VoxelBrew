@@ -3,9 +3,15 @@ $repoRoot = Split-Path $PSScriptRoot -Parent
 $slicerRoot = Join-Path $repoRoot '.tools\PrusaSlicer-2.9.8'
 $executable = Join-Path $slicerRoot 'PrusaSlicer-2.9.8\prusa-slicer-console.exe'
 function Test-Slicer {
-    $probe = & $executable --help
-    if ($LASTEXITCODE -ne 0 -or $probe[0] -notlike 'PrusaSlicer-2.9.8 *') { throw 'Slicer version probe failed' }
-    $probe | Select-Object -First 1
+    # Software rendering can print MESA diagnostics before the version banner.
+    $probe = @(& $executable --help)
+    $exitCode = $LASTEXITCODE
+    $version = $probe | Where-Object { $_ -match '^PrusaSlicer-2\.9\.8(?:\s|$)' } | Select-Object -First 1
+    if ($exitCode -ne 0 -or -not $version) {
+        $diagnostics = ($probe | Select-Object -First 6) -join [Environment]::NewLine
+        throw "Expected PrusaSlicer 2.9.8, probe exited with $exitCode. $diagnostics"
+    }
+    $version
 }
 if (Test-Path -LiteralPath $executable) {
     Test-Slicer

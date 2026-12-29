@@ -1167,7 +1167,7 @@ public final class Workbench extends BorderPane implements AutoCloseable {
     private PrintingPane printingPane() {
         if (printing == null) {
             printing = printingFactory.get();
-            printing.onExport3mf(() -> exportDocument("3mf"));
+            printing.onExport3mf(this::exportSlicerProject);
             printing.onConfigureDevices(printer::configure);
             printTab.setContent(printing);
             quickMenus.add(printing.quickMenu(this, this::quickWorkspaces));
@@ -4197,10 +4197,21 @@ public final class Workbench extends BorderPane implements AutoCloseable {
         return controller.saveAs(window).thenRun(() -> showSaveSuccess(window.acceptedDestination()));
     }
 
+    private void exportSlicerProject() {
+        String format = "3mf";
+        var window = exportWindow(format);
+        reportExport(format, window, controller.exportSlicerProject(window, translations));
+    }
+
     private CompletableFuture<Void> exportDocument(String format) {
         if (format.equals("vxb")) applyBodyStyleDraft();
         var window = exportWindow(format);
         var export = controller.exportDocument(registry.require(format), window);
+        reportExport(format, window, export);
+        return export;
+    }
+
+    private void reportExport(String format, DesktopExportWindow window, CompletableFuture<Void> export) {
         export.whenComplete((ignored, failure) -> {
             if (export.isCancelled() || failure instanceof java.util.concurrent.CancellationException) return;
             Platform.runLater(() -> {
@@ -4221,7 +4232,6 @@ public final class Workbench extends BorderPane implements AutoCloseable {
                 }
             });
         });
-        return export;
     }
 
     private void showSaveSuccess(Path output) {

@@ -10,6 +10,7 @@ dependencies {
     api("dev.voxelbrew.api:export")
     implementation(project(":importer-impl"))
     implementation(project(":util"))
+    implementation("com.google.code.gson:gson")
     testImplementation("com.google.protobuf:protobuf-java")
     testImplementation("com.google.protobuf:protobuf-java-util")
 }

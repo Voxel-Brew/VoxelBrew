@@ -16,17 +16,39 @@ import javax.xml.stream.XMLOutputFactory;
 import javax.xml.stream.XMLStreamException;
 
 public final class ThreeMfExporter extends MeshExporter {
-    private static String transformValues(Transform transform) {
+    static String transformValues(Transform transform) {
         var matrix = transform.matrix();
         var values = new StringJoiner(" ");
         for (int index : new int[] {0, 4, 8, 1, 5, 9, 2, 6, 10, 3, 7, 11}) values.add(Double.toString(matrix[index]));
         return values.toString();
     }
 
-    private static void text(ZipOutputStream zip, String name, String content) throws IOException {
+    static void text(ZipOutputStream zip, String name, String content) throws IOException {
         zip.putNextEntry(new ZipEntry(name));
         zip.write(content.getBytes(StandardCharsets.UTF_8));
         zip.closeEntry();
+    }
+
+    static void writeMesh(javax.xml.stream.XMLStreamWriter xml, dev.voxelbrew.api.model.mesh.MeshData mesh)
+            throws XMLStreamException {
+        xml.writeStartElement("mesh");
+        xml.writeStartElement("vertices");
+        for (int v = 0; v < mesh.vertexCount(); v++) {
+            xml.writeEmptyElement("vertex");
+            xml.writeAttribute("x", Double.toString(mesh.coordinate(v, 0)));
+            xml.writeAttribute("y", Double.toString(mesh.coordinate(v, 1)));
+            xml.writeAttribute("z", Double.toString(mesh.coordinate(v, 2)));
+        }
+        xml.writeEndElement();
+        xml.writeStartElement("triangles");
+        for (int t = 0; t < mesh.triangleCount(); t++) {
+            xml.writeEmptyElement("triangle");
+            for (int c = 0; c < 3; c++) {
+                xml.writeAttribute("v" + (c + 1), Integer.toString(mesh.vertexIndex(t, c)));
+            }
+        }
+        xml.writeEndElement();
+        xml.writeEndElement();
     }
 
     public ThreeMfExporter() {
@@ -97,24 +119,7 @@ public final class ThreeMfExporter extends MeshExporter {
                 xml.writeAttribute("id", Integer.toString(id));
                 xml.writeAttribute("type", body.role() == ModelView.Role.SOLID_SUPPORT ? "solidsupport" : "model");
                 xml.writeAttribute("name", body.name());
-                xml.writeStartElement("mesh");
-                xml.writeStartElement("vertices");
-                for (int v = 0; v < mesh.vertexCount(); v++) {
-                    xml.writeEmptyElement("vertex");
-                    xml.writeAttribute("x", Double.toString(mesh.coordinate(v, 0)));
-                    xml.writeAttribute("y", Double.toString(mesh.coordinate(v, 1)));
-                    xml.writeAttribute("z", Double.toString(mesh.coordinate(v, 2)));
-                }
-                xml.writeEndElement();
-                xml.writeStartElement("triangles");
-                for (int t = 0; t < mesh.triangleCount(); t++) {
-                    xml.writeEmptyElement("triangle");
-                    for (int c = 0; c < 3; c++) {
-                        xml.writeAttribute("v" + (c + 1), Integer.toString(mesh.vertexIndex(t, c)));
-                    }
-                }
-                xml.writeEndElement();
-                xml.writeEndElement();
+                writeMesh(xml, mesh);
                 xml.writeEndElement();
             }
             xml.writeEndElement();

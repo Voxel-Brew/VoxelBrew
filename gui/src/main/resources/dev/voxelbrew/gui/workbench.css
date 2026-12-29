@@ -1021,6 +1021,13 @@
   -fx-border-color: #51495f;
   -fx-text-fill: #eee8f8;
 }
+#project-save-progress {
+  -fx-font-weight: bold;
+  -fx-text-fill: -fx-accent;
+}
+#project-save-progress .progress-indicator {
+  -fx-progress-color: -fx-accent;
+}
 .document-icon {
   -fx-fill: transparent;
   -fx-stroke: -fx-text-background-color;

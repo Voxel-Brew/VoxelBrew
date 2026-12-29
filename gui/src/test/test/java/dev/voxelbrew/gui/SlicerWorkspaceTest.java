@@ -36,6 +36,8 @@ class SlicerWorkspaceTest {
         workspace.restore(first, Map.of(), pending);
         assertThat(field.get()).isEqualTo("custom.gcode");
         var saved = workspace.capture();
+        workspace.restore(first, Map.of(), workspace.pending(first));
+        assertThat(workspace.capture()).isEqualTo(saved);
         workspace.restore(first, saved, Map.of());
         assertThat(workspace.capture()).isEqualTo(saved);
         var second = new Object();

@@ -24,7 +24,9 @@ import java.util.List;
  */
 public final class DocumentCodec {
     public static final int SCHEMA_VERSION = 10;
-    public static final int LATEST_SCHEMA_VERSION = 13;
+    public static final int LATEST_SCHEMA_VERSION = 14;
+    private static final int DERIVED_GCODE_SCHEMA_VERSION = 14;
+    private static final int TIMELINE_SCHEMA_VERSION = 13;
     private static final int REFERENCE_DIMENSION_SCHEMA_VERSION = 12;
     private static final int PRINT_ARTIFACT_SCHEMA_VERSION = 11;
     private static final byte[] MAGIC = {'J', 'C', 'A', 'D', 13, 37, 13, 37};
@@ -44,7 +46,7 @@ public final class DocumentCodec {
                         + LATEST_SCHEMA_VERSION
                         + ". File is read-only; no write performed.");
             }
-            if (message.getTimelineGroupsCount() > 0 && message.getSchemaVersion() < LATEST_SCHEMA_VERSION) {
+            if (message.getTimelineGroupsCount() > 0 && message.getSchemaVersion() < TIMELINE_SCHEMA_VERSION) {
                 throw new DocumentFormatException("Timeline groups require .vxb schema 13");
             }
             requireSupportedApplicationVersion(message.getApplicationVersion());
@@ -76,29 +78,27 @@ public final class DocumentCodec {
                                             e.getValue().getColor()))),
                     message.getBodyNamesMap(),
                     message.getFeatureNamesMap(),
-                    message.getGcodeMap().entrySet().stream()
+                    readGcode(message),
+                    message.getPrintArtifactsMap().entrySet().stream()
                             .collect(java.util.stream.Collectors.toMap(
                                     java.util.Map.Entry::getKey,
-                                    e -> e.getValue().getLinesList())));
-            document = document.withPrintArtifacts(message.getPrintArtifactsMap().entrySet().stream()
-                    .collect(java.util.stream.Collectors.toMap(
-                            java.util.Map.Entry::getKey,
-                            e -> new dev.voxelbrew.api.model.printing.PrintArtifact(
-                                    e.getValue().getFormat(),
-                                            java.util.Base64.getEncoder()
-                                                    .encodeToString(e.getValue()
-                                                            .getPayload()
-                                                            .toByteArray()),
-                                    e.getValue().getSha256(), e.getValue().getMetadataMap()))));
-            document = document.withTimelineGroups(message.getTimelineGroupsList().stream()
-                    .map(group -> new TimelineGroup(
-                            group.getId(),
-                            group.getName(),
-                            TimelineGroup.Color.valueOf(group.getColor()),
-                            group.getFirstFeatureId(),
-                            group.getLastFeatureId(),
-                            group.getRolled()))
-                    .toList());
+                                    e -> new dev.voxelbrew.api.model.printing.PrintArtifact(
+                                            e.getValue().getFormat(),
+                                                    java.util.Base64.getEncoder()
+                                                            .encodeToString(e.getValue()
+                                                                    .getPayload()
+                                                                    .toByteArray()),
+                                            e.getValue().getSha256(),
+                                                    e.getValue().getMetadataMap()))),
+                    message.getTimelineGroupsList().stream()
+                            .map(group -> new TimelineGroup(
+                                    group.getId(),
+                                    group.getName(),
+                                    TimelineGroup.Color.valueOf(group.getColor()),
+                                    group.getFirstFeatureId(),
+                                    group.getLastFeatureId(),
+                                    group.getRolled()))
+                            .toList());
             document.parameters().builtins().fileVersion(message.getFileVersion());
             return document;
         } catch (DocumentFormatException failure) {
@@ -317,8 +317,49 @@ public final class DocumentCodec {
         return java.util.HexFormat.of().formatHex(sha256(definition.build().toByteArray()));
     }
 
+    private static java.util.Map<String, List<String>> readGcode(DocumentProto.Document message) throws IOException {
+        var jobs = new java.util.HashMap<String, List<String>>();
+        message.getGcodeMap().forEach((plate, job) -> jobs.put(plate, job.getLinesList()));
+        for (var entry : message.getPrintArtifactsMap().entrySet()) {
+            var artifact = entry.getValue();
+            if (!artifact.getDeriveGcode()) continue;
+            if (message.getSchemaVersion() < DERIVED_GCODE_SCHEMA_VERSION
+                    || !"gcode".equals(artifact.getFormat())
+                    || jobs.containsKey(entry.getKey())) {
+                throw new DocumentFormatException("Invalid derived G-code for plate " + entry.getKey());
+            }
+            var lines = new java.util.ArrayList<String>();
+            try (var reader = previewReader(artifact.getPayload())) {
+                for (String line; (line = reader.readLine()) != null; ) lines.add(line);
+            } catch (IOException failure) {
+                throw new DocumentFormatException("Invalid UTF-8 in derived G-code", failure);
+            }
+            jobs.put(entry.getKey(), lines);
+        }
+        return jobs;
+    }
+
+    private static java.io.BufferedReader previewReader(com.google.protobuf.ByteString payload) {
+        return new java.io.BufferedReader(new java.io.InputStreamReader(
+                payload.newInput(), java.nio.charset.StandardCharsets.UTF_8.newDecoder()));
+    }
+
+    private static boolean matchesPreview(com.google.protobuf.ByteString payload, List<String> lines) {
+        if (lines == null) return false;
+        try (var reader = previewReader(payload)) {
+            var expected = lines.iterator();
+            for (String line; (line = reader.readLine()) != null; ) {
+                if (!expected.hasNext() || !line.equals(expected.next())) return false;
+            }
+            return !expected.hasNext();
+        } catch (IOException invalidText) {
+            // Preserve both representations when decoding would be lossy.
+            return false;
+        }
+    }
+
     private static int schemaVersion(CadDocument document) {
-        if (!document.timelineGroups().isEmpty()) return LATEST_SCHEMA_VERSION;
+        if (!document.timelineGroups().isEmpty()) return TIMELINE_SCHEMA_VERSION;
         for (var feature : document.features()) {
             if (feature instanceof Feature.Sketch sketch
                     && sketch.profile() instanceof Feature.Constrained constrained
@@ -353,16 +394,23 @@ public final class DocumentCodec {
                 .sorted(java.util.Map.Entry.comparingByKey())
                 .forEach(entry -> {
                     var artifact = entry.getValue();
+                    var payload = com.google.protobuf.ByteString.copyFrom(artifact.bytes());
+                    boolean derive = "gcode".equals(artifact.format())
+                            && matchesPreview(payload, document.gcode().get(entry.getKey()));
+                    if (derive) message.setSchemaVersion(DERIVED_GCODE_SCHEMA_VERSION);
                     message.putPrintArtifacts(
                             entry.getKey(),
                             DocumentProto.PrintArtifact.newBuilder()
                                     .setFormat(artifact.format())
-                                    .setPayload(com.google.protobuf.ByteString.copyFrom(artifact.bytes()))
+                                    .setPayload(payload)
+                                    .setDeriveGcode(derive)
                                     .setSha256(artifact.sha256())
                                     .putAllMetadata(artifact.metadata())
                                     .build());
                 });
         document.gcode().entrySet().stream()
+                .filter(entry -> !message.containsPrintArtifacts(entry.getKey())
+                        || !message.getPrintArtifactsOrThrow(entry.getKey()).getDeriveGcode())
                 .sorted(java.util.Map.Entry.comparingByKey())
                 .forEach(entry -> message.putGcode(
                         entry.getKey(),

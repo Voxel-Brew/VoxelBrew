@@ -211,8 +211,10 @@ class InjectedDocumentIoTest {
                     return Optional.empty();
                 }
             });
+            assertThat(controller.saving()).isTrue();
             await(cancelled::isDone);
             assertThat(cancelled.isCancelled()).isTrue();
+            assertThat(controller.saving()).isFalse();
             assertThat(controller.ioBusy()).isFalse();
             assertThat(controller.path()).isNull();
             var json = controller.exportDocument(
@@ -225,7 +227,9 @@ class InjectedDocumentIoTest {
             assertThat(used.isEmpty()).isTrue();
             Path saved = directory.resolve("saved.vxb");
             var vxb = controller.saveAs(dev.voxelbrew.util.testing.FileExportWindows.destination(saved, false));
+            assertThat(controller.saving()).isTrue();
             await(vxb::isDone);
+            assertThat(controller.saving()).isFalse();
             vxb.join();
             assertThat(controller.path()).isEqualTo(saved);
             assertThat(controller.ioBusy()).isFalse();
@@ -243,6 +247,34 @@ class InjectedDocumentIoTest {
             assertThat(used).isEqualTo(List.of(saved, second, saved));
         } finally {
             controller.close();
+        }
+    }
+
+    @Test
+    void failedSaveRestoresCommandsAndRetryPublishesCapturedSettings() throws Exception {
+        try (var controller = new DocumentController(
+                callbacks::add, doc -> new DocumentController.Build(List.of(), List.of(), true))) {
+            var target = directory.resolve("project.vxb");
+            Files.writeString(target, "original");
+            controller.printWorkspace(() -> Map.of("custom", "first"));
+            var failure = controller.save(target, true);
+            await(failure::isDone);
+            assertThat(failure.isCompletedExceptionally()).isTrue();
+            assertThat(controller.saving()).isFalse();
+            assertThat(controller.ioBusy()).isFalse();
+            assertThat(controller.dirty()).isTrue();
+            assertThat(Files.readString(target)).isEqualTo("original");
+            var valid = directory.resolve("retry.vxb");
+            var retry = controller.save(valid, false);
+            controller.printWorkspace(() -> Map.of("custom", "second"));
+            await(retry::isDone);
+            retry.join();
+            assertThat(dev.voxelbrew.importer.DocumentReader.load(valid)
+                            .printSetup()
+                            .workspaceSettings())
+                    .containsEntry("custom", "first");
+            assertThat(controller.dirty()).isTrue();
+            assertThat(controller.saving()).isFalse();
         }
     }
 
@@ -285,6 +317,10 @@ class InjectedDocumentIoTest {
             assertThat(controller.snapshot().document()).isEqualTo(loaded);
             var save = controller.save(directory.resolve("saved.vxb"), false);
             assertThat(entered.await(10, TimeUnit.SECONDS)).isTrue();
+            assertThat(controller.saving()).isTrue();
+            assertThat(controller.snapshot().document()).isEqualTo(loaded);
+            assertThatThrownBy(() -> controller.save(directory.resolve("other.vxb"), false))
+                    .isInstanceOf(IllegalStateException.class);
             controller.close();
             release.countDown();
             assertThat(files.awaitTermination(10, TimeUnit.SECONDS)).isTrue();

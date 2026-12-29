@@ -73,11 +73,14 @@ class PrinterPresetSlicingTest {
     }
 
     @Test
-    void snapmakerSliceContainsDecodableModelThumbnails() throws Exception {
+    void snapmakerPetgSlicePreparesBedAndNozzleAndContainsDecodableThumbnails() throws Exception {
         var catalog = new dev.voxelbrew.printer.DefaultPrinterProfileCatalog(directory).load();
         var session = SlicerAcceptanceTest.cube();
+        var setup =
+                session.document().printSetup().withPrinter(ProfileHardware.resolve(catalog.require("snapmaker-u1")));
+        var bed = new BedSettings(BedSettings.Surface.TEXTURED_PEI, 85);
         session.setPrintSetup(
-                session.document().printSetup().withPrinter(ProfileHardware.resolve(catalog.require("snapmaker-u1"))));
+                bed.apply(setup.withProfile(setup.backendId(), setup.printerId(), "PETG", setup.process())));
         var model = ManufacturingModels.evaluate(session.document(), MeshOptions.DEFAULT);
         var target = directory.resolve("snapmaker.gcode");
         var result = SlicerTestSupport.slice(
@@ -89,6 +92,29 @@ class PrinterPresetSlicingTest {
                 new Cancellation(),
                 ignored -> {});
         var gcode = Files.readString(target, StandardCharsets.UTF_8);
+        var commands = gcode.lines()
+                .filter(line -> !line.isBlank() && !line.startsWith(";"))
+                .toList();
+        assertThat(commands)
+                .startsWith("SET_PRINT_AUTO_BED_LEVELING ENABLE=1", "PRINT_START", "M140 S85")
+                .containsOnlyOnce("PRINT_START", "BED_MESH_CALIBRATE ADAPTIVE=0", "G1 X185 E15 F360")
+                .containsSubsequence(
+                        "G28 X Y",
+                        "T0",
+                        "M109 T0 S240",
+                        "G28 Z I140 J140",
+                        "FINELY_CLEAN_NOZZLE_STAGE_2",
+                        "M190 S85",
+                        "G28 Z",
+                        "BED_MESH_CALIBRATE ADAPTIVE=0",
+                        "G0 X85 Y1 Z2 F18000",
+                        "M109 S240",
+                        "M83",
+                        "G1 X185 E15 F360",
+                        "G1 Z1.5",
+                        "G92 E0",
+                        "PRINT_END");
+        assertThat(gcode).contains("; gcode_flavor = klipper", "; printer_model = Snapmaker U1");
         assertThat(gcode.lines().filter(line -> line.equals("PRINT_END")).count())
                 .isEqualTo(1);
         var block = Pattern.compile(

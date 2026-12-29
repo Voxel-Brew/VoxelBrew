@@ -547,7 +547,20 @@ public final class DocumentController implements AutoCloseable {
         return Map.copyOf(workspaceSettings());
     }
 
-    CompletableFuture<Void> backup(Path destination, CadDocument document, Map<String, String> workspace) {
+    CompletableFuture<BackupSession> openBackupSession(Path directory, Path project) {
+        return CompletableFuture.supplyAsync(
+                () -> {
+                    try {
+                        return BackupSession.create(directory, project);
+                    } catch (java.io.IOException failure) {
+                        throw new java.io.UncheckedIOException(failure);
+                    }
+                },
+                io);
+    }
+
+    CompletableFuture<Void> backup(
+            CompletableFuture<BackupSession> session, CadDocument document, Map<String, String> workspace) {
         // The writer updates file metadata after publishing. Keep the live project's metadata separate.
         var parameters = document.parameters();
         var detached = new dev.voxelbrew.api.model.parameters.ParameterSet(
@@ -573,9 +586,8 @@ public final class DocumentController implements AutoCloseable {
         return CompletableFuture.runAsync(
                 () -> {
                     try {
-                        var parent = destination.getParent();
-                        if (parent != null) java.nio.file.Files.createDirectories(parent);
-                        documentWriter.save(captured, destination, true);
+                        // Session creation is queued ahead of this write on the serial file worker.
+                        documentWriter.save(captured, session.join().backup, true);
                     } catch (java.io.IOException failure) {
                         throw new java.io.UncheckedIOException(failure);
                     }

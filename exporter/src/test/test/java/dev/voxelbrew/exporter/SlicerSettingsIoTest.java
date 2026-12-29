@@ -2,6 +2,7 @@ package dev.voxelbrew.exporter;
 
 import static org.assertj.core.api.Assertions.*;
 
+import com.google.gson.JsonParser;
 import dev.voxelbrew.api.exporter.*;
 import dev.voxelbrew.api.importer.ServiceLoaderImporterProviderRegistry;
 import dev.voxelbrew.api.model.*;
@@ -13,6 +14,7 @@ import dev.voxelbrew.engine.persistence.proto.DocumentProto;
 import dev.voxelbrew.engine.printing.*;
 import dev.voxelbrew.exporter.printing.PrusaConfiguration;
 import dev.voxelbrew.importer.*;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.util.*;
 import java.util.zip.ZipFile;
@@ -23,6 +25,12 @@ import org.junit.jupiter.api.io.TempDir;
 class SlicerSettingsIoTest {
     @TempDir
     Path directory;
+
+    private static String contents(ZipFile zip, String path) throws Exception {
+        try (var input = zip.getInputStream(zip.getEntry(path))) {
+            return new String(input.readAllBytes(), StandardCharsets.UTF_8);
+        }
+    }
 
     private PrintSetup setup() {
         return PrintSetup.empty()
@@ -161,6 +169,56 @@ class SlicerSettingsIoTest {
                 .isEqualTo(SliceProcessOptions.InfillPattern.HILBERT_CURVE);
         assertThat(SliceProcessOptions.InfillPattern.availableFor("cura"))
                 .doesNotContain(SliceProcessOptions.InfillPattern.HONEYCOMB);
+    }
+
+    @Test
+    void slicerProjectKeepsEmptyPlatesPlacementAndSettingsRegardlessOfSelection() throws Exception {
+        var defaults = setup().selectPlate("spare")
+                .renamePlate("spare", "Second & final")
+                .withInstances(List.of(new BodyInstance("second", "other", Transform.translation(35, 40, 2))))
+                .addPlate("empty");
+        var options = new SliceProcessOptions(SliceProcessOptions.InfillPattern.GYROID, 6, 0);
+        var setup = new NozzleTemperature(230)
+                .apply(new BedSettings(BedSettings.Surface.TEXTURED_PEI, 72)
+                        .apply(defaults.withWorkspaceSettings(options.applyTo(defaults.workspaceSettings()))));
+        var mesh = MeshGeometry.box(
+                new SupportVolume("box", "part", SupportVolume.Role.SOLID_SUPPORT, 0, 0, 0, 10, 10, 10));
+        var entries = List.of("3D/3dmodel.model", "Metadata/model_settings.config", "Metadata/project_settings.config");
+        var expected = new ArrayList<String>();
+        for (String active : List.of("plate-1", "spare", "empty")) {
+            var file = directory.resolve(active + ".3mf");
+            try (var output = Files.newOutputStream(file)) {
+                SlicerProjectExporter.write(
+                        new CadDocument("settings", List.of(), 0, setup.selectPlate(active)),
+                        Map.of("body", mesh, "other", mesh),
+                        output);
+            }
+            try (var zip = new ZipFile(file.toFile())) {
+                var actual = new ArrayList<String>();
+                for (String entry : entries) actual.add(contents(zip, entry));
+                if (expected.isEmpty()) expected.addAll(actual);
+                else assertThat(actual).containsExactlyElementsOf(expected);
+            }
+        }
+        assertThat(expected.get(0)).contains("20.0 30.0 0.0", "275.0 40.0 2.0");
+        assertThat(expected.get(1))
+                .contains(
+                        "Second &amp; final",
+                        "subtype=\"support_blocker\"",
+                        "key=\"plater_id\" value=\"3\"",
+                        "key=\"locked\" value=\"false\"/></plate>");
+        var settings = JsonParser.parseString(expected.get(2)).getAsJsonObject();
+        assertThat(settings.get("wall_loops").getAsInt()).isEqualTo(4);
+        assertThat(settings.get("sparse_infill_density").getAsString()).isEqualTo("35.0%");
+        assertThat(settings.get("sparse_infill_pattern").getAsString()).isEqualTo("gyroid");
+        assertThat(settings.get("layer_height").getAsDouble()).isEqualTo(0.25);
+        assertThat(settings.get("bottom_shell_layers").getAsInt()).isZero();
+        assertThat(settings.getAsJsonArray("bed_exclude_area").get(0).getAsString())
+                .isEqualTo("0x0");
+        assertThat(settings.getAsJsonArray("nozzle_temperature").get(0).getAsInt())
+                .isEqualTo(230);
+        assertThat(settings.getAsJsonArray("textured_plate_temp").get(0).getAsInt())
+                .isEqualTo(72);
     }
 
     @Test

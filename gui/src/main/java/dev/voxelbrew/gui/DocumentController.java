@@ -1179,6 +1179,13 @@ public final class DocumentController implements AutoCloseable {
         return session.document();
     }
 
+    public CompletableFuture<Void> exportSlicerProject(
+            dev.voxelbrew.api.exporter.ExportWindow parent, dev.voxelbrew.api.i18n.TranslationService translations) {
+        var captured = captureExportDocument(false);
+        var exporter = new dev.voxelbrew.exporter.SlicerProjectExporter(pluginDirectory, translations);
+        return exportDocument(exporter, "3mf", false, parent, captured, captured);
+    }
+
     private CompletableFuture<Void> exportDocument(
             dev.voxelbrew.api.exporter.Exporter<?> exporter,
             String exporterId,

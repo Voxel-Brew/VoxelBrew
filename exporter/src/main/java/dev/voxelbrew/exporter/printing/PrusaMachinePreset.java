@@ -67,6 +67,7 @@ class PrusaMachinePreset {
         var locations = List.of(
                 "resources/profiles",
                 "../Resources/profiles",
+                "share/PrusaSlicer/profiles",
                 "usr/share/PrusaSlicer/profiles",
                 "usr/share/prusa-slicer/profiles",
                 "usr/bin/resources/profiles",
@@ -110,6 +111,10 @@ class PrusaMachinePreset {
                             line.substring(at + 1).strip());
                 }
             }
+        }
+        if (name.equals("Original Prusa MK3.5 0.4 nozzle")
+                && sections.containsKey("Original Prusa MK3.5 & MK3.5S 0.4 nozzle")) {
+            name = "Original Prusa MK3.5 & MK3.5S 0.4 nozzle";
         }
         var result = new HashMap<String, String>();
         inherit(sections, name, new HashSet<>(), result);

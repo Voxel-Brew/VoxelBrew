@@ -106,7 +106,7 @@ class SlicerInstallationStoreTest {
                 UUID.randomUUID(),
                 "prusa-slicer",
                 "Prusa A",
-                "PrusaSlicer-2.7.2",
+                "PrusaSlicer-2.9.8",
                 "",
                 Map.of("executable", "prusa-a", "profile", "a.ini"));
         var second = new SlicerInstallation(

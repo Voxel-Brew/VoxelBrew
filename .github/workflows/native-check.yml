@@ -97,7 +97,7 @@ jobs:
           clang --version
           bash scripts/bootstrap-native.sh
           bash scripts/bootstrap-slicer-macos.sh
-          echo "VOXELBREW_SLICER=$GITHUB_WORKSPACE/.tools/PrusaSlicer-2.7.2/PrusaSlicer.app/Contents/MacOS/PrusaSlicer" >> "$GITHUB_ENV"
+          echo "VOXELBREW_SLICER=$GITHUB_WORKSPACE/.tools/PrusaSlicer-2.9.8/PrusaSlicer.app/Contents/MacOS/PrusaSlicer" >> "$GITHUB_ENV"
       - name: Cache Ubuntu package downloads
         id: ubuntu-packages
         if: runner.os == 'Linux'

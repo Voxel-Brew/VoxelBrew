@@ -185,15 +185,7 @@ class PrinterPresetSlicingTest {
         "snapmaker-2-0-f250,T0",
         "snapmaker-2-0-f350,T0",
         "snapmaker-2-0-a250,T0",
-        "snapmaker-2-0-a350,T0"
-    })
-    void vendorMachineStartupRunsBeforeFirstModelLayer(String id, String expected) throws Exception {
-        verifyMachine(id, expected, Map.of());
-    }
-
-    @ParameterizedTest
-    @org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable(named = "VOXELBREW_PRUSA_298", matches = ".+")
-    @CsvSource({
+        "snapmaker-2-0-a350,T0",
         "prusa-mk3-9s,G29",
         "prusa-pro-ht90,_START_PRINT_PRE",
         "prusa-xl-plus-1-tool,G29",
@@ -204,11 +196,7 @@ class PrinterPresetSlicingTest {
         "prusa-core-one-l-plus-indx-4-tool,G29",
         "prusa-core-one-l-plus-indx-8-tool,G29"
     })
-    void currentPrusaMachineStartup(String id, String expected) throws Exception {
-        verifyMachine(id, expected, Map.of("executable", System.getenv("VOXELBREW_PRUSA_298")));
-    }
-
-    private void verifyMachine(String id, String expected, Map<String, String> configuration) throws Exception {
+    void vendorMachineStartupRunsBeforeFirstModelLayer(String id, String expected) throws Exception {
         var catalog = new dev.voxelbrew.printer.DefaultPrinterProfileCatalog(directory).load();
         var session = SlicerAcceptanceTest.cube();
         var target = directory.resolve("vendor.gcode");
@@ -216,6 +204,9 @@ class PrinterPresetSlicingTest {
                 session.document().printSetup().withPrinter(ProfileHardware.resolve(catalog.require(id))));
         var vendorModel = ManufacturingModels.evaluate(session.document(), MeshOptions.DEFAULT);
         var settings = PrusaConfiguration.settings(vendorModel);
+        assertThat(settings).containsEntry("binary_gcode", "0");
+        var presets = Files.createDirectories(Path.of("build", "printing-artifacts", "presets"));
+        Files.writeString(presets.resolve(id + ".ini"), PrusaConfiguration.ini(settings));
         assertThat(settings.get("printer_model")).isNotEqualTo("Generic Marlin");
         assertThat(settings.get("printer_settings_id")).isEqualTo(id);
         assertThat(settings.get("max_print_height"))
@@ -223,7 +214,7 @@ class PrinterPresetSlicingTest {
         var sliced = SlicerTestSupport.slice(
                 new dev.voxelbrew.slicer.prusa.PrusaSlicerProvider(),
                 vendorModel,
-                configuration,
+                Map.of(),
                 target,
                 true,
                 new Cancellation(),

@@ -45,12 +45,12 @@ public final class PrusaSlicerBackend implements ProcessSlicer {
         String configured = System.getProperty("voxelbrew.slicer", System.getenv("VOXELBREW_SLICER"));
         if (configured != null && !configured.isBlank()) return Path.of(configured);
         if (System.getProperty("os.name").startsWith("Windows")) {
-            Path local = Path.of(
-                    ".tools", "PrusaSlicer-2.7.2", "PrusaSlicer-2.7.2+win64-202402291307", "prusa-slicer-console.exe");
+            Path local = Path.of(".tools", "PrusaSlicer-2.9.8", "PrusaSlicer-2.9.8", "prusa-slicer-console.exe");
             if (Files.isRegularFile(local)) return local.toAbsolutePath();
             return Path.of("prusa-slicer-console.exe");
         }
-        return Path.of("prusa-slicer");
+        Path local = Path.of(".tools", "PrusaSlicer-2.9.8", "AppDir", "AppRun");
+        return Files.isExecutable(local) ? local.toAbsolutePath() : Path.of("prusa-slicer");
     }
 
     public PrusaSlicerBackend() {

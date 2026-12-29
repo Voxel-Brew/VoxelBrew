@@ -21,8 +21,13 @@ public class BundledOrcaPresets {
 
     public static Map<String, String> prepare(Path root, PrintProfile profile, Cancellation cancellation)
             throws IOException, SlicerException {
-        var catalog =
-                readCatalog(root.resolve("voxelbrew-" + vendor(profile.printer().id())), cancellation);
+        return prepare(
+                root, root.resolve("voxelbrew-" + vendor(profile.printer().id())), profile, cancellation);
+    }
+
+    static Map<String, String> prepare(Path root, Path directory, PrintProfile profile, Cancellation cancellation)
+            throws IOException, SlicerException {
+        var catalog = readCatalog(directory, cancellation);
         var printer = profile.printer();
         String material = profile.material().id();
         String machineName = catalog.values().stream()
@@ -152,12 +157,12 @@ public class BundledOrcaPresets {
         source.entrySet().forEach(entry -> result.add(entry.getKey(), entry.getValue()));
     }
 
-    private static String field(JsonObject object, String key) {
+    static String field(JsonObject object, String key) {
         var element = object.get(key);
         return element != null && element.isJsonPrimitive() ? element.getAsString() : "";
     }
 
-    private static List<String> values(JsonObject object, String key) {
+    static List<String> values(JsonObject object, String key) {
         var element = object.get(key);
         if (element != null && element.isJsonPrimitive()) return List.of(element.getAsString());
         return element != null && element.isJsonArray()

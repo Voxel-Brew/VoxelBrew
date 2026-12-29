@@ -76,6 +76,9 @@
   https://github.com/prusa3d/PrusaSlicer/tree/version_2.7.2.
   The app uses the portable payload and preserves the notices distributed with it.
 
+- **Additional Prusa Research machine settings** are extracted by `scripts/refresh-prusa-presets.py` from [Prusa FFF 2.5.20](https://github.com/prusa3d/PrusaSlicer-settings-prusa-fff/tree/c2fb1ad2f3af1c7eccdf10fd8906434690d2e250), [Prusa Pro HT 1.1.18](https://github.com/prusa3d/PrusaSlicer-settings-prusa-pro-ht/tree/ce4d69018bf666f13e2bd2eab789008d1c2094db) and the [legacy Slic3r settings](https://github.com/prusa3d/PrusaSlicer-settings/tree/3064a6c872fa3fb32cf120b5a6e0807dbef1487b/old) (AGPL-3.0). Legacy scripts include adaptations for PrusaSlicer temperature and extrusion handling.
+- **Snapmaker Luban**, AGPL-3.0. Original and A150 machine commands are adapted from [DefinitionManager.js](https://github.com/Snapmaker/Luban/blob/db573f5dff3c6db2361e198d120fb3481088196b/src/app/flux/manager/DefinitionManager.js#L733).
+
 - **OrcaSlicer 2.5.0**, AGPL-3.0, upstream executables and resources (on demand on Windows and Linux), and bundled Bambu, Prusa and Snapmaker preset JSON. Corresponding release source, license, and build
   instructions are available at https://github.com/OrcaSlicer/OrcaSlicer/tree/v2.5.0.
   The app uses the portable payload and preserves the notices distributed with it.

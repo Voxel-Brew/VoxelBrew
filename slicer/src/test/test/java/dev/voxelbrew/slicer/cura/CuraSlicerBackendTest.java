@@ -59,6 +59,7 @@ class CuraSlicerBackendTest {
                         model,
                         file,
                         Path.of("unused"),
+                        new dev.voxelbrew.slicer.internal.ProcessSlicer.Probe("test", java.util.Set.of()),
                         directory,
                         directory.resolve("out.gcode"),
                         new PrinterProfileGcode("", ""),

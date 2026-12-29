@@ -4157,7 +4157,7 @@ public final class Workbench extends BorderPane implements AutoCloseable {
                 try (declined) {
                     if (failure == null) declined.dismiss(project);
                 } catch (IOException writeFailure) {
-                    log.warn("Could not remember recovery choice for {}", declined.backup, writeFailure);
+                    log.warn("Could not discard project backup {}", declined.backup, writeFailure);
                 }
             });
             candidate = null;

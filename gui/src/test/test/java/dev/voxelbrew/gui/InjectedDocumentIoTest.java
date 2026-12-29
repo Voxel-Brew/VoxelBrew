@@ -182,6 +182,8 @@ class InjectedDocumentIoTest {
                             .printSetup()
                             .workspaceSettings())
                     .isEqualTo(settings);
+            assertThat(controller.snapshot().document().printSetup().workspaceSettings())
+                    .isEqualTo(settings);
             assertThat(controller.dirty()).isFalse();
             var json = directory.resolve("settings.json");
             var export = controller.exportDocument(

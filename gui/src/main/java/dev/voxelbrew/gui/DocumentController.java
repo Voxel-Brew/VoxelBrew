@@ -649,11 +649,7 @@ public final class DocumentController implements AutoCloseable {
         var setup = session.document().printSetup();
         var settings = printWorkspace.get();
         if (!settings.equals(setup.workspaceSettings())) {
-            var jobs = session.document().gcode();
-            var artifacts = session.document().printArtifacts();
-            session.setPrintSetup(setup.withWorkspaceSettings(settings));
-            session.setGcode(jobs);
-            session.setPrintArtifacts(artifacts);
+            session.setPrintWorkspace(settings);
         }
     }
 
@@ -1100,10 +1096,8 @@ public final class DocumentController implements AutoCloseable {
     }
 
     public CompletableFuture<Void> save(Path destination, boolean overwrite) {
-        requireIdleIo();
-        lastSaveSucceeded = false;
-        var captured = session.document();
-        var workspace = Map.copyOf(workspaceSettings());
+        var captured = captureExportDocument(true);
+        var workspace = exportWorkspace(true, captured);
         saving = true;
         long generation = documentGeneration.get();
         ioBusy = true;
@@ -1174,7 +1168,7 @@ public final class DocumentController implements AutoCloseable {
     private CadDocument captureExportDocument(boolean savesDocument) {
         requireIdleIo();
         if (savesDocument) lastSaveSucceeded = false;
-        else capturePrintWorkspace();
+        capturePrintWorkspace();
         return session.document();
     }
 
@@ -1187,7 +1181,7 @@ public final class DocumentController implements AutoCloseable {
 
     private Map<String, String> exportWorkspace(boolean savesDocument, CadDocument captured) {
         return savesDocument
-                ? Map.copyOf(workspaceSettings())
+                ? Map.copyOf(modelTreeWorkspace.apply(captured.printSetup().workspaceSettings()))
                 : captured.printSetup().workspaceSettings();
     }
 

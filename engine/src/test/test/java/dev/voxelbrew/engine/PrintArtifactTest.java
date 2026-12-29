@@ -41,6 +41,12 @@ class PrintArtifactTest {
         assertThat(session.document()).isSameAs(sliced);
         session.setPrintArtifacts(Map.of("plate", PrintArtifact.of("gcode", new byte[] {71, 50, 56}, Map.of())));
         assertThat(session.document().printArtifacts()).containsKey("plate");
+        var printed = session.document();
+        session.setPrintWorkspace(Map.of("print-view", "2d"));
+        assertThat(session.document().gcode()).isEqualTo(printed.gcode());
+        assertThat(session.document().printArtifacts()).isEqualTo(printed.printArtifacts());
+        assertThat(session.document().printSetup().workspaceSettings()).containsEntry("print-view", "2d");
+        session.setPrintWorkspace(Map.of());
         session.invalidateGcode();
         assertThat(session.document()).isEqualTo(empty);
         session.add(new Feature.Sketch("a", "a", Feature.Plane.origin("XY"), new Feature.Rectangle(0, 0, 1, 1)));

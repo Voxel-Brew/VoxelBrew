@@ -656,6 +656,15 @@ public final class ModelSession {
         throw new ModelException(featureId, "feature does not exist");
     }
 
+    /** Capture pending UI settings without re-importing the already validated print jobs. */
+    public synchronized void setPrintWorkspace(Map<String, String> settings) {
+        var retained = gcode;
+        var retainedArtifacts = printArtifacts;
+        commit(features, printSetup.withWorkspaceSettings(settings));
+        gcode = retained;
+        printArtifacts = retainedArtifacts;
+    }
+
     public synchronized void setPrintSetup(dev.voxelbrew.api.model.printing.PrintSetup setup) {
         var retained = gcode;
         var retainedArtifacts = printArtifacts;

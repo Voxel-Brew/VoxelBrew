@@ -5,7 +5,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 import dev.voxelbrew.api.model.CadDocument;
 import dev.voxelbrew.exporter.DocumentWriter;
 import dev.voxelbrew.importer.DocumentReader;
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.FileTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -14,26 +16,36 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 class ProjectBackupsTest {
+    private static Path interruptedBackup(Path directory, Path project, int modifiedDays) throws Exception {
+        try (var session = BackupSession.create(directory, project)) {
+            Files.createFile(session.backup);
+            Files.setLastModifiedTime(session.backup, FileTime.from(modifiedDays, TimeUnit.DAYS));
+            return session.backup;
+        }
+    }
+
     @Test
     void decliningTheLatestBackupStillOffersANewerInterruptedSession(@TempDir Path directory) throws Exception {
         Path project = directory.resolve("part.vxb");
-        for (int version = 1; version <= 3; version++) {
-            try (var session = BackupSession.create(directory, project)) {
-                DocumentWriter.save(CadDocument.empty(), session.backup, false);
-                java.nio.file.Files.setLastModifiedTime(
-                        session.backup, java.nio.file.attribute.FileTime.from(version, TimeUnit.DAYS));
-            }
-            if (version == 2) {
-                try (var candidate = BackupSession.latest(directory, project)) {
-                    candidate.dismiss(project);
-                }
-                assertThat(BackupSession.latest(directory, project)).isNull();
-            }
+        Path older = interruptedBackup(directory, project, 1);
+        Path offered = interruptedBackup(directory, project, 2);
+        Path newer;
+        try (var candidate = BackupSession.latest(directory, project);
+                var active = BackupSession.create(directory, project)) {
+            Files.createFile(active.backup);
+            Files.setLastModifiedTime(active.backup, FileTime.from(1, TimeUnit.DAYS));
+            assertThat(candidate.backup).isEqualTo(offered);
+            newer = interruptedBackup(directory, project, 3);
+
+            candidate.dismiss(project);
+
+            assertThat(older).doesNotExist();
+            assertThat(offered).doesNotExist();
+            assertThat(active.backup).isRegularFile();
         }
         try (var newest = BackupSession.latest(directory, project)) {
             assertThat(newest.interrupted).isTrue();
-            assertThat(java.nio.file.Files.getLastModifiedTime(newest.backup).to(TimeUnit.DAYS))
-                    .isEqualTo(3);
+            assertThat(newest.backup).isEqualTo(newer);
         }
     }
 

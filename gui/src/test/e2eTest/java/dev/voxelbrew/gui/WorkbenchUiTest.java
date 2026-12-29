@@ -8902,6 +8902,12 @@ class WorkbenchUiTest {
     void decliningRecoveryPromptsAgainOnlyIfOpeningTheSavedProjectFailed() throws Exception {
         ready();
         Path project = directory.resolve("original.vxb");
+        Path olderBackup;
+        try (var session = BackupSession.create(configuration.backupsFolder(), project)) {
+            olderBackup = session.backup;
+            DocumentWriter.save(CadDocument.empty(), olderBackup, false);
+            Files.setLastModifiedTime(olderBackup, java.nio.file.attribute.FileTime.fromMillis(1));
+        }
         Path backup;
         try (var session = BackupSession.create(configuration.backupsFolder(), project)) {
             backup = session.backup;
@@ -8916,14 +8922,22 @@ class WorkbenchUiTest {
         var failed = openFromDesktop(project);
         click("autosave-open-original");
         assertThatThrownBy(() -> failed.get(10, TimeUnit.SECONDS)).isInstanceOf(ExecutionException.class);
+        assertThat(backup).isRegularFile();
+        assertThat(olderBackup).isRegularFile();
 
         DocumentWriter.save(CadDocument.empty(), project, false);
         var opened = openFromDesktop(project);
         click("autosave-open-original");
         opened.get(10, TimeUnit.SECONDS);
+        fx(() -> {
+            assertThat(workbench.controller().dirty()).isFalse();
+            workbench.controller().newDocument();
+            return null;
+        });
         openFromDesktop(project).get(10, TimeUnit.SECONDS);
         assertThat(fx(() -> workbench.controller().path())).isEqualTo(project);
         assertThat(backup).doesNotExist();
+        assertThat(olderBackup).doesNotExist();
         try (var other = BackupSession.latest(configuration.backupsFolder(), otherProject)) {
             assertThat(other.backup).isEqualTo(otherBackup).isRegularFile();
         }

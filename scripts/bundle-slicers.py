@@ -11,19 +11,20 @@ import urllib.parse
 import zipfile
 from pathlib import Path
 
-PRUSA = "https://github.com/prusa3d/PrusaSlicer/releases/download/version_2.7.2/"
+PRUSA = "https://github.com/prusa3d/PrusaSlicer/releases/download/version_2.9.8/"
+PRUSA_LINUX = "https://github.com/pkgforge-dev/PrusaSlicer-AppImage/releases/download/2.9.8-3%402026-12-21_1797870673/"
 ORCA = "https://github.com/OrcaSlicer/OrcaSlicer/releases/download/v2.5.0/"
 ASSETS = {
     "windows": (
-        ("PrusaSlicer-2.7.2+win64-202402291307.zip", "a155f1179a987dfc8c5fa34aeed2384d1470f5390848c1fb489448e1e336b5d6"),
+        ("PrusaSlicer-2.9.8.zip", "225b91c988d06b0d6a41baf3bbe213dd6c0b6d4d3513f2f693d564207d080246"),
         ("OrcaSlicer_Windows_V2.5.0_x64_portable.zip", "e355d9f8ac0be4efa4b4f99ecae448d4e99def8dee97683847ede5aa0ccb9166"),
     ),
     "linux": (
-        ("PrusaSlicer-2.7.2+linux-x64-GTK3-202402291307.AppImage", "08af39db787abcdc46cc5da76a51be06cf91c67c2b6871cb3327db0c1d0c8832"),
+        ("PrusaSlicer-2.9.8-3-anylinux-x86_64.AppImage", "3e7a1dddcd6a2e2776cd66b38c1dc7e34dfacbb65eeb79b5ca9547cdaf8d9ddf"),
         ("OrcaSlicer_Linux_AppImage_Ubuntu2404_V2.5.0.AppImage", "d13eb0a9cd618ed080ab6b82c64c0a60c4501aac91e88d5ac2c3b526fb141a7c"),
     ),
     "macos": (
-        ("PrusaSlicer-2.7.2+MacOS-universal-202402291330.dmg", "70c6225c42e7ec0ba104375a986e8167fcdf2ee074dec648b8daf4fc467ff279"),
+        ("PrusaSlicer-2.9.8.dmg", "5197755e24f3f11d354b8920b95dbaed20049ad4cea70656d2a7f7e98171a2c3"),
         ("OrcaSlicer_Mac_universal_V2.5.0.dmg", "061e0c6ff104c37655c83190725ac2420960f23c39b56aae9b546e6c542995d5"),
     ),
 }
@@ -122,7 +123,7 @@ def prepare(platform, provider, vendor, orca_source, output):
             shutil.copyfile(vendor, image)
             image.chmod(0o700)
             subprocess.run([image, "--appimage-extract"], cwd=payload, stdout=subprocess.DEVNULL, check=True)
-            candidates = [payload / "squashfs-root/AppRun"]
+            candidates = [payload / ("AppDir/AppRun" if provider == "prusa-slicer" else "squashfs-root/AppRun")]
         if len(candidates) != 1 or not candidates[0].is_file():
             raise ValueError(f"Cannot find the {provider} executable in {vendor.name}")
         if provider == "orca":
@@ -149,7 +150,7 @@ def main(platform, cache, destination):
     with tempfile.TemporaryDirectory(dir=destination.parent) as temporary:
         output = Path(temporary) / "bundled"
         output.mkdir()
-        for provider, base, (name, digest) in zip(("prusa-slicer", "orca"), (PRUSA, ORCA), ASSETS[platform]):
+        for provider, base, (name, digest) in zip(("prusa-slicer", "orca"), (PRUSA_LINUX if platform == "linux" else PRUSA, ORCA), ASSETS[platform]):
             vendor = fetch(cache, name, digest, base + urllib.parse.quote(name))
             prepare(platform, provider, vendor, source, output)
         if destination.exists():
@@ -175,7 +176,7 @@ elif __name__ == "__main__" and sys.argv[1] == "test-downloads":
     platform = sys.argv[2]
     cache = Path(sys.argv[3])
     cache.mkdir(parents=True, exist_ok=True)
-    for base, (name, digest) in zip((PRUSA, ORCA), ASSETS[platform]):
+    for base, (name, digest) in zip((PRUSA_LINUX if platform == "linux" else PRUSA, ORCA), ASSETS[platform]):
         fetch(cache, name, digest, base + urllib.parse.quote(name))
 elif __name__ == "__main__":
     main(sys.argv[1], Path(sys.argv[2]).resolve(), Path(sys.argv[3]).resolve())

@@ -71,9 +71,9 @@
   and https://www.nuget.org/packages/Microsoft.Windows.SDK.CPP.x64/10.0.22621.1.
   SDK tools are not part of the application runtime.
 
-- **PrusaSlicer 2.7.2**, AGPL-3.0, upstream executables and resources (on demand on Windows and Linux).
+- **PrusaSlicer 2.9.8**, AGPL-3.0, upstream Windows and macOS executables and resources. Linux x86-64 uses the [pkgforge AppImage](https://github.com/pkgforge-dev/PrusaSlicer-AppImage/releases/tag/2.9.8-3%402026-12-21_1797870673), built from the Arch Linux package.
   Corresponding release source, license, and build instructions are available at
-  https://github.com/prusa3d/PrusaSlicer/tree/version_2.7.2.
+  https://github.com/prusa3d/PrusaSlicer/tree/version_2.9.8.
   The app uses the portable payload and preserves the notices distributed with it.
 
 - **Additional Prusa Research machine settings** are extracted by `scripts/refresh-prusa-presets.py` from [Prusa FFF 2.5.20](https://github.com/prusa3d/PrusaSlicer-settings-prusa-fff/tree/c2fb1ad2f3af1c7eccdf10fd8906434690d2e250), [Prusa Pro HT 1.1.18](https://github.com/prusa3d/PrusaSlicer-settings-prusa-pro-ht/tree/ce4d69018bf666f13e2bd2eab789008d1c2094db) and the [legacy Slic3r settings](https://github.com/prusa3d/PrusaSlicer-settings/tree/3064a6c872fa3fb32cf120b5a6e0807dbef1487b/old) (AGPL-3.0). Legacy scripts include adaptations for PrusaSlicer temperature and extrusion handling.

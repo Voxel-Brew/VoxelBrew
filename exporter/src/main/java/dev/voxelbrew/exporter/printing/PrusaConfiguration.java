@@ -18,7 +18,7 @@ public final class PrusaConfiguration {
 
     private static SortedMap<String, String> readBaseSettings() throws IOException {
         var result = new TreeMap<String, String>();
-        try (var input = Objects.requireNonNull(PrusaConfiguration.class.getResourceAsStream("prusa-2.7.2.ini"));
+        try (var input = Objects.requireNonNull(PrusaConfiguration.class.getResourceAsStream("prusa-2.9.8.ini"));
                 var reader = new BufferedReader(new InputStreamReader(input, StandardCharsets.UTF_8))) {
             for (String line; (line = reader.readLine()) != null; ) {
                 if (line.startsWith("#") || line.startsWith(";") || !line.contains("=")) continue;
@@ -168,7 +168,7 @@ public final class PrusaConfiguration {
     }
 
     public static String ini(SortedMap<String, String> settings) {
-        var out = new StringBuilder("# VoxelBrew / PrusaSlicer 2.7.2 / millimeters\n");
+        var out = new StringBuilder("# VoxelBrew / PrusaSlicer 2.9.8 / millimeters\n");
         for (var entry : settings.entrySet()) {
             out.append(entry.getKey()).append(" = ").append(entry.getValue()).append('\n');
         }

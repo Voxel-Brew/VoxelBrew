@@ -17,7 +17,7 @@ public class BundledSlicers {
     private static final String PLATFORM = platform(System.getProperty("os.name"), System.getProperty("os.arch"));
     private static final String RESOURCES = "/dev/voxelbrew/slicer/bundled/" + PLATFORM + "/";
     private static final List<Bundle> BUNDLES = List.of(
-            new Bundle("35c9a5d1-6c00-44cc-9e4b-2caa6b02ff8b", "prusa-slicer", "PrusaSlicer", "2.7.2"),
+            new Bundle("35c9a5d1-6c00-44cc-9e4b-2caa6b02ff8b", "prusa-slicer", "PrusaSlicer", "2.9.8"),
             new Bundle("f5893e13-b7d8-45bc-92c4-73ff47be535f", "orca", "OrcaSlicer", "2.5.0"));
 
     public static final class Window implements SlicerWindow {

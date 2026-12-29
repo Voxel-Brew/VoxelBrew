@@ -46,9 +46,7 @@ class BundledSlicerIntegrationTest {
                 .findFirst()
                 .orElseThrow();
         assertThat(store.require(installation.id().toString())).isEqualTo(installation);
-        if (providerId.equals("prusa-slicer")) {
-            assertThat(installation.version()).isEqualTo("2.9.8");
-        }
+        assertThat(installation.version()).isEqualTo(providerId.equals("prusa-slicer") ? "2.9.8" : "2.5.5");
         var session = PrintingTest.reference();
         var setup = session.document().printSetup();
         var catalog = new DefaultPrinterProfileCatalog(directory.resolve("profiles")).load();

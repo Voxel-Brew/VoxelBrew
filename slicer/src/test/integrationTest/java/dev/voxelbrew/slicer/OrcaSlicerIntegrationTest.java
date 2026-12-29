@@ -51,6 +51,8 @@ class OrcaSlicerIntegrationTest {
         "prusa-core-one-plus, PLA, 60",
         "prusa-core-one-plus-gen2, PLA, 60",
         "prusa-core-one-l-plus, PLA, 60",
+        "snapmaker-u1, PLA, 60",
+        "snapmaker-u1, PETG, 85",
         "snapmaker-artisan-premium, PLA, 60",
         "prusa-core-one, PLA, 60",
         "prusa-core-one-l, PLA, 60",
@@ -89,9 +91,16 @@ class OrcaSlicerIntegrationTest {
                         System.out::println)
                 .orElseThrow();
         assertThat(result.job().modelLayers()).isNotEmpty();
+        assertThat(result.artifact().metadata().get("backend_version")).contains("2.5.5");
         assertThat(result.artifact().format()).isEqualTo(printer.startsWith("bambu-lab-") ? "gcode.3mf" : "gcode");
         if (printer.startsWith("prusa-")) assertThat(result.job().lines()).anyMatch(line -> line.startsWith("G29"));
         if (printer.startsWith("snapmaker-")) assertThat(result.job().lines()).anyMatch(line -> line.startsWith("T0"));
+        if (printer.equals("snapmaker-u1")) {
+            assertThat(result.job().lines().stream().map(String::strip))
+                    .containsSubsequence(
+                            "SET_PRINT_AUTO_BED_LEVELING ENABLE=1", "PRINT_START", "G28 X Y", "T0", "M190 S" + bed)
+                    .anyMatch(line -> line.startsWith("BED_MESH_CALIBRATE "));
+        }
         assertThat(result.job().lines()).contains("; filament_type = " + material);
         PrintingTest.assertBedTarget(result.job().lines(), bed);
         if (material.equals("TPU")) {

@@ -158,6 +158,12 @@ class PrinterPresetSlicingTest {
 
     @ParameterizedTest
     @CsvSource({
+        "prusa-i3-3mm,M201 X750",
+        "prusa-i3-mk1,M92 E161.3",
+        "prusa-mk2,G80",
+        "prusa-mk3-5s,G29",
+        "snapmaker-original,G1 E20",
+        "snapmaker-2-0-a150,G1 E20",
         "prusa-mini,G29",
         "prusa-mini-plus,G29",
         "prusa-mk2s,G80",
@@ -182,6 +188,27 @@ class PrinterPresetSlicingTest {
         "snapmaker-2-0-a350,T0"
     })
     void vendorMachineStartupRunsBeforeFirstModelLayer(String id, String expected) throws Exception {
+        verifyMachine(id, expected, Map.of());
+    }
+
+    @ParameterizedTest
+    @org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable(named = "VOXELBREW_PRUSA_298", matches = ".+")
+    @CsvSource({
+        "prusa-mk3-9s,G29",
+        "prusa-pro-ht90,_START_PRINT_PRE",
+        "prusa-xl-plus-1-tool,G29",
+        "prusa-xl-plus-2-tool,G29",
+        "prusa-xl-plus-5-tool,G29",
+        "prusa-core-one-plus-gen2-indx-4-tool,G29",
+        "prusa-core-one-plus-gen2-indx-8-tool,G29",
+        "prusa-core-one-l-plus-indx-4-tool,G29",
+        "prusa-core-one-l-plus-indx-8-tool,G29"
+    })
+    void currentPrusaMachineStartup(String id, String expected) throws Exception {
+        verifyMachine(id, expected, Map.of("executable", System.getenv("VOXELBREW_PRUSA_298")));
+    }
+
+    private void verifyMachine(String id, String expected, Map<String, String> configuration) throws Exception {
         var catalog = new dev.voxelbrew.printer.DefaultPrinterProfileCatalog(directory).load();
         var session = SlicerAcceptanceTest.cube();
         var target = directory.resolve("vendor.gcode");
@@ -196,7 +223,7 @@ class PrinterPresetSlicingTest {
         var sliced = SlicerTestSupport.slice(
                 new dev.voxelbrew.slicer.prusa.PrusaSlicerProvider(),
                 vendorModel,
-                Map.of(),
+                configuration,
                 target,
                 true,
                 new Cancellation(),

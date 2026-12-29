@@ -28,6 +28,19 @@ public final class PrusaSlicerBackend implements ProcessSlicer {
 
     private final Map<String, String> configuration;
 
+    private static void validateMachineVersion(Request request, Path custom) throws SlicerException.Configuration {
+        String id = request.model().profile().printer().id();
+        if (custom == null
+                && request.probe().actualVersion().startsWith("PrusaSlicer-2.7.")
+                && (id.startsWith("prusa-xl-plus-")
+                        || id.startsWith("prusa-core-one-") && id.contains("-indx-")
+                        || id.equals("prusa-pro-ht90")
+                        || id.equals("prusa-mk3-9s"))) {
+            throw new SlicerException.Configuration(
+                    "Select PrusaSlicer 2.9.8 for " + id + " to support its machine macros");
+        }
+    }
+
     public static Path defaultExecutable() {
         String configured = System.getProperty("voxelbrew.slicer", System.getenv("VOXELBREW_SLICER"));
         if (configured != null && !configured.isBlank()) return Path.of(configured);
@@ -124,6 +137,7 @@ public final class PrusaSlicerBackend implements ProcessSlicer {
         boolean vendor = PrusaConfiguration.requiresMachinePreset(request.model());
         String baseProfile = configuration.getOrDefault("profile", "");
         Path custom = baseProfile.isBlank() ? null : Path.of(baseProfile).toAbsolutePath();
+        validateMachineVersion(request, custom);
         var settings = new TreeMap<>(PrusaConfiguration.settings(request.model(), request.executable(), custom));
         var movement = request.profileGcode();
         if (!movement.before().isEmpty()) {

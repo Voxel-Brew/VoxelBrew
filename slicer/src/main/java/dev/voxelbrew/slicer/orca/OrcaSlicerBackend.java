@@ -6,6 +6,7 @@ import dev.voxelbrew.api.slicer.SlicerException;
 import dev.voxelbrew.engine.printing.*;
 import dev.voxelbrew.slicer.internal.ProcessRunner;
 import dev.voxelbrew.slicer.internal.ProcessSlicer;
+import dev.voxelbrew.slicer.internal.SlicerScratch;
 import java.io.*;
 import java.nio.file.*;
 import java.util.*;
@@ -15,6 +16,7 @@ import java.util.zip.ZipFile;
 public final class OrcaSlicerBackend implements ProcessSlicer {
     private static final Set<Capability> CAPABILITIES =
             Set.of(Capability.AUTOMATIC_SUPPORTS, Capability.BUILD_PLATE_SUPPORTS, Capability.BRIM, Capability.RAFT);
+    private final boolean bambuStudio;
     private final Map<String, String> options;
 
     private record BedPreset(String type, String temperatureKey) {
@@ -30,6 +32,9 @@ public final class OrcaSlicerBackend implements ProcessSlicer {
 
     static String machineId(String id) {
         return switch (id) {
+            case "prusa-core-one-plus", "prusa-core-one-plus-gen2" -> "prusacoreone";
+            case "prusa-core-one-l-plus" -> "prusacoreonel";
+            case "snapmaker-artisan-premium" -> "snapmakerartisan";
             case "prusa-xl-1-tool" -> "prusaxl";
             case "prusa-xl-5-tool" -> "prusaxl5t";
             case "snapmaker-2-0-a250" -> "snapmakera250";
@@ -106,34 +111,28 @@ public final class OrcaSlicerBackend implements ProcessSlicer {
         }
     }
 
-    private static void validateTools(Request request, JsonArray nozzles) throws SlicerException.UnsupportedInput {
-        var hardware = request.model().setup().printerSnapshot();
-        if (hardware != null && nozzles.size() != hardware.toolCount()) {
-            throw new SlicerException.UnsupportedInput("Orca machine tool count differs from selected slicer printer");
-        }
-        if (nozzles.asList().stream()
-                .anyMatch(value -> Math.abs(value.getAsDouble()
-                                - request.model().profile().printer().nozzleMm())
-                        > 0.0001)) {
-            throw new SlicerException.UnsupportedInput("Orca machine nozzle differs from selected slicer printer");
-        }
+    static OrcaSlicerBackend bambuStudio() {
+        return new OrcaSlicerBackend(Map.of(), true);
     }
 
     public OrcaSlicerBackend() {
-        this(Map.of());
+        this(Map.of(), false);
     }
 
-    private OrcaSlicerBackend(Map<String, String> options) {
+    private OrcaSlicerBackend(Map<String, String> options, boolean bambuStudio) {
+        this.bambuStudio = bambuStudio;
         this.options = Map.copyOf(options);
     }
 
     @Override
     public Descriptor descriptor() {
+        if (bambuStudio) return new Descriptor("bambu-studio", "Bambu Studio (H3C)", CAPABILITIES, Set.of("gcode"));
         return new Descriptor("orca", "OrcaSlicer", CAPABILITIES, Set.of("gcode"));
     }
 
     @Override
     public Map<String, String> configurationOptions() {
+        if (bambuStudio) return Map.of("executable", "bambu-studio");
         return Map.of("executable", "orca-slicer", "machine", "", "process", "", "filament", "");
     }
 
@@ -144,17 +143,38 @@ public final class OrcaSlicerBackend implements ProcessSlicer {
         }
         var merged = new HashMap<>(options);
         merged.putAll(values);
-        return new OrcaSlicerBackend(merged);
+        return new OrcaSlicerBackend(merged, bambuStudio);
     }
 
     @Override
     public Path executable() {
-        return Path.of(options.getOrDefault("executable", "orca-slicer"));
+        return Path.of(options.getOrDefault("executable", configurationOptions().get("executable")));
     }
 
     @Override
     public InputFormat inputFormat() {
         return new InputFormat("3mf", "3mf");
+    }
+
+    private void validateTools(Request request, JsonArray nozzles, JsonObject machine)
+            throws SlicerException.UnsupportedInput {
+        var hardware = request.model().setup().printerSnapshot();
+        int tools = nozzles.size();
+        if (bambuStudio
+                && tools == 1
+                && BundledOrcaPresets.values(machine, "extruder_max_nozzle_count")
+                        .equals(List.of("9"))) {
+            tools = 9;
+        }
+        if (hardware != null && tools != hardware.toolCount()) {
+            throw new SlicerException.UnsupportedInput("Orca machine tool count differs from selected slicer printer");
+        }
+        if (nozzles.asList().stream()
+                .anyMatch(value -> Math.abs(value.getAsDouble()
+                                - request.model().profile().printer().nozzleMm())
+                        > 0.0001)) {
+            throw new SlicerException.UnsupportedInput("Orca machine nozzle differs from selected slicer printer");
+        }
     }
 
     private Path preset(String key) throws SlicerException.Configuration {
@@ -167,12 +187,14 @@ public final class OrcaSlicerBackend implements ProcessSlicer {
 
     @Override
     public Probe probe(Path executable, Cancellation cancellation) throws IOException, SlicerException {
-        machinePreset();
-        readPreset("process");
-        readPreset("filament");
-        Path directory = Files.createTempDirectory("voxelbrew-orca-probe-");
-        Path settings = directory.resolve("settings.json");
-        try {
+        if (!bambuStudio) {
+            machinePreset();
+            readPreset("process");
+            readPreset("filament");
+        }
+        try (var scratch = new SlicerScratch("voxelbrew-orca-probe-")) {
+            Path directory = scratch.directory();
+            Path settings = directory.resolve("settings.json");
             ProcessRunner.run(
                     List.of(executable.toString(), "--export-settings", settings.toString()),
                     directory,
@@ -185,17 +207,17 @@ public final class OrcaSlicerBackend implements ProcessSlicer {
             try (var reader = Files.newBufferedReader(settings)) {
                 exported = JsonParser.parseReader(reader).getAsJsonObject();
             }
+            if (bambuStudio) {
+                if (!"02.09.02.65".equals(BundledOrcaPresets.field(exported, "version"))) {
+                    throw new SlicerException.Configuration("Expected Bambu Studio 02.09.02.65");
+                }
+                return new Probe("Bambu Studio 02.09.02.65", CAPABILITIES);
+            }
             if (!exported.has("version")
                     || !"2.5.0".equals(exported.get("version").getAsString())) {
                 throw new SlicerException.Configuration("Expected qualified OrcaSlicer 2.5.0");
             }
             return new Probe("OrcaSlicer 2.5.0", CAPABILITIES);
-        } finally {
-            List<Path> cleanup;
-            try (var paths = Files.walk(directory)) {
-                cleanup = paths.sorted(Comparator.reverseOrder()).toList();
-            }
-            for (var path : cleanup) Files.deleteIfExists(path);
         }
     }
 
@@ -309,6 +331,20 @@ public final class OrcaSlicerBackend implements ProcessSlicer {
 
     @Override
     public RunResult slice(Request request) throws IOException, SlicerException {
+        if (bambuStudio) {
+            var profile = request.model().profile();
+            if (!profile.printer().id().equals("bambu-lab-h3c")) {
+                throw new SlicerException.UnsupportedInput("This Bambu Studio provider requires H3C");
+            }
+            var directory = request.executable().toAbsolutePath().resolveSibling("resources/profiles/BBL");
+            var presets =
+                    BundledOrcaPresets.prepare(request.workingDirectory(), directory, profile, request.cancellation());
+            return new OrcaSlicerBackend(presets, true).sliceConfigured(request);
+        }
+        return sliceConfigured(request);
+    }
+
+    private RunResult sliceConfigured(Request request) throws IOException, SlicerException {
         if (!request.model().setup().supports().isEmpty()) {
             throw new SlicerException.UnsupportedInput(
                     "Orca support volumes are not supported; remove explicit supports before slicing");
@@ -317,7 +353,7 @@ public final class OrcaSlicerBackend implements ProcessSlicer {
         String model = machine.get("printer_model").getAsString();
         var nozzles = machine.getAsJsonArray("nozzle_diameter");
         double nozzle = nozzles.get(0).getAsDouble();
-        validateTools(request, nozzles);
+        validateTools(request, nozzles, machine);
         String target = request.model().profile().printer().id();
         if (!normalize(model).equals(machineId(target))) {
             throw new SlicerException.UnsupportedInput(
@@ -346,10 +382,12 @@ public final class OrcaSlicerBackend implements ProcessSlicer {
         var bedPreset = BedPreset.forSurface(bed.surface());
         overrides.put("curr-bed-type", bedPreset.type());
         String bedKey = bedPreset.temperatureKey();
-        overrides.put("inner-wall-filament-id", "0");
-        overrides.put("outer-wall-filament-id", "0");
-        overrides.put("sparse-infill-filament-id", "0");
-        overrides.put("internal-solid-filament-id", "0");
+        if (!bambuStudio) {
+            overrides.put("inner-wall-filament-id", "0");
+            overrides.put("outer-wall-filament-id", "0");
+            overrides.put("sparse-infill-filament-id", "0");
+            overrides.put("internal-solid-filament-id", "0");
+        }
         overrides.put("support-filament", "1");
         overrides.put("support-interface-filament", "1");
         String filaments = preset("filament").toString();
@@ -375,10 +413,13 @@ public final class OrcaSlicerBackend implements ProcessSlicer {
         overrides.put("enable-prime-tower", palette.slots().size() > 1 ? "1" : "0");
         var machinePath = machineWithProfileGcode(request, machine);
         Path packageFile = request.workingDirectory().resolve("plate.gcode.3mf");
-        var command = new ArrayList<>(List.of(
-                request.executable().toString(),
-                "--logfile",
-                request.workingDirectory().resolve("orca.log").toString(),
+        var command = new ArrayList<String>();
+        command.add(request.executable().toString());
+        if (!bambuStudio) {
+            command.add("--logfile");
+            command.add(request.workingDirectory().resolve("orca.log").toString());
+        }
+        command.addAll(List.of(
                 "--load-settings",
                 machinePath + ";" + preset("process"),
                 "--load-filaments",
@@ -435,7 +476,7 @@ public final class OrcaSlicerBackend implements ProcessSlicer {
                         .mapToObj(Integer::toString)
                         .collect(java.util.stream.Collectors.joining(",")),
                 "backend",
-                "orca",
+                descriptor().id(),
                 "revision",
                 request.model().revision());
         return new RunResult(overrides, PrintArtifact.of("gcode.3mf", Files.readAllBytes(packageFile), metadata));

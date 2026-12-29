@@ -28,18 +28,43 @@ class PrinterProfileCatalogTest {
         var executable = directory.resolve("prusa-slicer");
         var entries = catalog().load().entries();
         assertThat(entries).hasSize(62);
+        var included = new HashSet<String>();
         for (var entry : entries) {
             var hardware = ProfileHardware.resolve(entry.definition());
             String id = hardware.printer().id();
             if (hardware.genericGcode() || id.equals("snapmaker-u1")) continue;
             var setup = PrintSetup.empty().withPrinter(hardware);
             var model = new ManufacturingModel("document", "revision", setup, PrintProfile.resolve(setup), Map.of());
-            assertThatThrownBy(
-                            () -> dev.voxelbrew.exporter.printing.PrusaConfiguration.settings(model, executable, null))
-                    .as(id)
-                    .isInstanceOf(java.io.IOException.class)
-                    .hasMessageContaining(id);
+            try {
+                var settings = dev.voxelbrew.exporter.printing.PrusaConfiguration.settings(model, executable, null);
+                assertThat(settings.get("printer_model")).as(id).isNotEqualTo("Generic Marlin");
+                assertThat(settings.get("start_gcode")).as(id).isNotBlank();
+                assertThat(settings.get("end_gcode")).as(id).isNotBlank();
+                assertThat(settings.get("nozzle_diameter").split(",")).as(id).hasSize(hardware.toolCount());
+                if (id.equals("prusa-pro-ht90")) {
+                    assertThat(settings.get("start_filament_gcode")).contains("set_pressure_advance");
+                }
+                included.add(id);
+            } catch (java.io.IOException missing) {
+                assertThat(missing).hasMessageContaining(id);
+            }
         }
+        assertThat(included)
+                .containsExactlyInAnyOrder(
+                        "prusa-i3-3mm",
+                        "prusa-i3-mk1",
+                        "prusa-mk2",
+                        "prusa-mk3-9s",
+                        "prusa-pro-ht90",
+                        "prusa-xl-plus-1-tool",
+                        "prusa-xl-plus-2-tool",
+                        "prusa-xl-plus-5-tool",
+                        "prusa-core-one-l-plus-indx-4-tool",
+                        "prusa-core-one-l-plus-indx-8-tool",
+                        "prusa-core-one-plus-gen2-indx-4-tool",
+                        "prusa-core-one-plus-gen2-indx-8-tool",
+                        "snapmaker-original",
+                        "snapmaker-2-0-a150");
     }
 
     @Test

@@ -24,8 +24,34 @@ class OrcaSlicerIntegrationTest {
     @TempDir
     Path directory;
 
+    @Test
+    @EnabledIfEnvironmentVariable(named = "VOXELBREW_BAMBU_TEST", matches = ".+")
+    void bambuStudioSlicesH3C() throws Exception {
+        var session = PrintingTest.reference();
+        var catalog = new DefaultPrinterProfileCatalog(directory.resolve("profiles")).load();
+        var setup =
+                session.document().printSetup().withPrinter(ProfileHardware.resolve(catalog.require("bambu-lab-h3c")));
+        session.setPrintSetup(setup.withProfile("bambu-studio", "bambu-lab-h3c", "PLA", setup.process()));
+        var model = ManufacturingModels.evaluate(session.document(), MeshOptions.DEFAULT);
+        var result = SliceService.slice(
+                        new dev.voxelbrew.slicer.orca.BambuStudioProvider(),
+                        model,
+                        PlateFilaments.from(session.document(), model),
+                        SlicerTestSupport.window(Map.of("executable", System.getenv("VOXELBREW_BAMBU_TEST"))),
+                        new Cancellation(),
+                        System.out::println)
+                .orElseThrow();
+        assertThat(result.job().modelLayers()).isNotEmpty();
+        assertThat(result.artifact().format()).isEqualTo("gcode.3mf");
+        assertThat(result.artifact().metadata()).containsEntry("model", "Bambu Lab H3C");
+    }
+
     @ParameterizedTest
     @CsvSource({
+        "prusa-core-one-plus, PLA, 60",
+        "prusa-core-one-plus-gen2, PLA, 60",
+        "prusa-core-one-l-plus, PLA, 60",
+        "snapmaker-artisan-premium, PLA, 60",
         "prusa-core-one, PLA, 60",
         "prusa-core-one-l, PLA, 60",
         "prusa-mk4s, PLA, 60",

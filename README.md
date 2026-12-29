@@ -130,7 +130,7 @@ or OrcaSlicer, and click **Install**. The CLI offers the same downloads with
 installed engines, which work offline. You can also configure an existing
 executable. Select your installation in the **Process** tab. macOS includes
 both engines. Choose a slicer with a matching [machine preset](docs/machine-presets.md)
-before generating G-code.
+before generating G-code. Some newer Prusa machines require a separate PrusaSlicer 2.9.8 installation. For H3C, configure Bambu Studio on Windows.
 
 ![Slicer workspace in the light theme](docs/screenshots/slicer-light.png)
 

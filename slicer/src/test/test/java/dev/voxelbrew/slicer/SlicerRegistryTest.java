@@ -21,7 +21,7 @@ class SlicerRegistryTest {
             registry.withDirectory(directory);
             assertThat(registry.descriptors())
                     .extracting(SlicerDescriptor::id)
-                    .containsExactly("cura", "orca", "probe-slicer", "prusa-slicer");
+                    .containsExactly("bambu-studio", "cura", "orca", "probe-slicer", "prusa-slicer");
             var provider = registry.require("probe-slicer");
             assertThat(provider.create()).isNotSameAs(provider.create());
         }
@@ -58,7 +58,7 @@ class SlicerRegistryTest {
             assertThat(registry.require("cura")).isSameAs(duplicate);
             assertThat(registry.descriptors())
                     .extracting(SlicerDescriptor::id)
-                    .containsExactly("cura", "orca", "prusa-slicer");
+                    .containsExactly("bambu-studio", "cura", "orca", "prusa-slicer");
         }
     }
 }

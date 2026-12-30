@@ -304,9 +304,13 @@ configure(libraryProjects) {
                     if (formatterWindows)
                         rootProject
                             .file(
-                                ".tools/PrusaSlicer-2.7.2/PrusaSlicer-2.7.2+win64-202402291307/prusa-slicer-console.exe"
+                                ".tools/PrusaSlicer-2.9.8/PrusaSlicer-2.9.8/prusa-slicer-console.exe"
                             )
                             .absolutePath
+                    else if (
+                        rootProject.file(".tools/PrusaSlicer-2.9.8/AppDir/AppRun").canExecute()
+                    )
+                        rootProject.file(".tools/PrusaSlicer-2.9.8/AppDir/AppRun").absolutePath
                     else "prusa-slicer"
                 )
                 .get(),

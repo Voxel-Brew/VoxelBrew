@@ -46,12 +46,12 @@ class BundledSlicerIntegrationTest {
                 .findFirst()
                 .orElseThrow();
         assertThat(store.require(installation.id().toString())).isEqualTo(installation);
+        assertThat(installation.version()).isEqualTo(providerId.equals("prusa-slicer") ? "2.9.8" : "2.5.5");
         var session = PrintingTest.reference();
         var setup = session.document().printSetup();
-        if (providerId.equals("orca")) {
-            var catalog = new DefaultPrinterProfileCatalog(directory.resolve("profiles")).load();
-            setup = setup.withPrinter(ProfileHardware.resolve(catalog.require("bambu-lab-a1")));
-        }
+        var catalog = new DefaultPrinterProfileCatalog(directory.resolve("profiles")).load();
+        setup = setup.withPrinter(
+                ProfileHardware.resolve(catalog.require(providerId.equals("orca") ? "bambu-lab-a1" : "prusa-mk3-5s")));
         var surface = providerId.equals("orca") ? BedSettings.Surface.SUPERTACK : BedSettings.Surface.TEXTURED_PEI;
         var bed = new BedSettings(surface, 48);
         session.setPrintSetup(

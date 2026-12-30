@@ -4,24 +4,24 @@
   "manufacturer": "Prusa",
   "name": "i3 3mm",
   "nozzleMm": 0.4,
-  "filamentDiameterMm": 3,
+  "filamentDiameterMm": 2.9,
   "toolCount": 1,
   "bed": [
     [
       0,
-      0
+      3
     ],
     [
       200,
-      0
+      3
     ],
     [
       200,
-      200
+      203
     ],
     [
       0,
-      200
+      203
     ]
   ],
   "excludedZones": [],

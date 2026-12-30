@@ -23,7 +23,7 @@ final class ProjectBackups {
     private long retryAfter;
     private CadDocument observed;
     private Map<String, String> workspace = Map.of();
-    private BackupSession session;
+    private CompletableFuture<BackupSession> session;
     private CompletableFuture<Void> writing;
 
     record Settings(boolean enabled, int minutes, int operations) {
@@ -106,7 +106,7 @@ final class ProjectBackups {
                 && now - retryAfter >= 0
                 && (operations >= settings.operations()
                         || now - pendingSince >= TimeUnit.MINUTES.toNanos(settings.minutes()))) {
-            startWrite(now);
+            startWrite();
         }
     }
 
@@ -125,7 +125,8 @@ final class ProjectBackups {
         try {
             writing.join();
         } catch (CompletionException failure) {
-            log.warn("Could not save project backup {}", session.backup, failure.getCause());
+            log.warn("Could not save project backup in {}", directory, failure.getCause());
+            if (session.isCompletedExceptionally()) session = null;
             operations = Math.max(1, operations);
             pendingSince = now - TimeUnit.MINUTES.toNanos(settings.minutes());
             retryAfter = now + Duration.ofSeconds(30).toNanos();
@@ -133,15 +134,10 @@ final class ProjectBackups {
         writing = null;
     }
 
-    private void startWrite(long now) {
-        try {
-            if (session == null) session = BackupSession.create(directory, controller.path());
-            writing = controller.backup(session.backup, observed, workspace);
-            operations = 0;
-        } catch (IOException failure) {
-            log.warn("Could not create backup session in {}", directory, failure);
-            retryAfter = now + Duration.ofSeconds(30).toNanos();
-        }
+    private void startWrite() {
+        if (session == null) session = controller.openBackupSession(directory, controller.path());
+        writing = controller.backup(session, observed, workspace);
+        operations = 0;
     }
 
     BackupSession latest(Path project) throws IOException {
@@ -152,7 +148,7 @@ final class ProjectBackups {
         return controller
                 .recover(candidate.backup, project, () -> {
                     startDocument(System.nanoTime());
-                    session = candidate;
+                    session = CompletableFuture.completedFuture(candidate);
                     recordProject(project);
                 })
                 .whenComplete((unused, failure) -> {
@@ -162,11 +158,13 @@ final class ProjectBackups {
 
     private void recordProject(Path path) {
         if (session == null) return;
-        try {
-            session.record(path, true);
-        } catch (IOException failure) {
-            log.warn("Could not update backup session {}", session.backup, failure);
-        }
+        session.thenAccept(active -> {
+            try {
+                active.record(path, true);
+            } catch (IOException failure) {
+                log.warn("Could not update backup session {}", active.backup, failure);
+            }
+        });
     }
 
     void endDocument() {
@@ -177,15 +175,18 @@ final class ProjectBackups {
         var ending = session;
         if (ending == null) return;
         var path = controller.path();
-        boolean remove = removeBackup
-                && !ending.backup
-                        .toAbsolutePath()
-                        .normalize()
-                        .equals(path == null ? null : path.toAbsolutePath().normalize());
         session = null;
         var pending = writing;
         writing = null;
-        if (pending == null) ending.finish(path, remove);
-        else pending.whenComplete((unused, failure) -> ending.finish(path, remove));
+        Runnable finish = () -> ending.thenAccept(active -> {
+            boolean remove = removeBackup
+                    && !active.backup
+                            .toAbsolutePath()
+                            .normalize()
+                            .equals(path == null ? null : path.toAbsolutePath().normalize());
+            active.finish(path, remove);
+        });
+        if (pending == null) finish.run();
+        else pending.whenComplete((unused, failure) -> finish.run());
     }
 }

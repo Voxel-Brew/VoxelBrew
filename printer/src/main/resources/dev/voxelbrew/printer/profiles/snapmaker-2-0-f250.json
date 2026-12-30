@@ -25,7 +25,7 @@
     ]
   ],
   "excludedZones": [],
-  "usableHeightMm": 235,
+  "usableHeightMm": 230,
   "firmware": "vendor",
   "outputFormat": "gcode",
   "genericGcode": false,

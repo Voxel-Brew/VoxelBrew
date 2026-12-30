@@ -9,11 +9,14 @@ public record PlateFilaments(List<BodyStyle> slots, Map<String, Integer> bodies)
     private static final String PREFIX = "filament.";
 
     public static PlateFilaments from(CadDocument document, ManufacturingModel model) {
+        return from(document, model.profile(), model.instances());
+    }
+
+    public static PlateFilaments from(CadDocument document, PrintProfile profile, List<BodyInstance> instances) {
         var byBody = new TreeMap<String, BodyStyle>();
-        for (var instance : model.instances()) {
+        for (var instance : instances) {
             var style = document.bodyStyle(instance.bodyId());
-            String type =
-                    style.material().isBlank() ? model.profile().material().id() : style.material();
+            String type = style.material().isBlank() ? profile.material().id() : style.material();
             String material = PrintProfile.materialPreset(type)
                     .map(PrintProfile.Material::id)
                     .orElse(type);

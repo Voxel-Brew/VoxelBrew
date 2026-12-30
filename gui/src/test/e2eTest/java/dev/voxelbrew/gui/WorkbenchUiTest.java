@@ -2297,8 +2297,20 @@ class WorkbenchUiTest {
         text("print-support-width", "7");
         click("print-tab-job");
         Path file = directory.resolve("slicer-settings.vxb");
-        fx(() -> workbench.controller().save(file, false)).get(20, TimeUnit.SECONDS);
+        var saving = fx(() -> {
+            var result = workbench.controller().save(file, false);
+            var title = (Label) node("#document-title");
+            assertThat(title.getGraphic().getId()).isEqualTo("project-save-progress");
+            assertThat(workbench.viewport().isDisabled()).isFalse();
+            assertThat(node("#workspaces").isDisabled()).isFalse();
+            assertThat(workbench.lookup(".properties-panel").isDisabled()).isTrue();
+            return result;
+        });
+        saving.get(20, TimeUnit.SECONDS);
         ready();
+        assertThat(fx(() -> ((Label) node("#document-title")).getGraphic().getId()))
+                .isNotEqualTo("project-save-progress");
+        assertThat(fx(() -> workbench.lookup(".properties-panel").isDisabled())).isFalse();
         assertThat(fx(() -> workbench.controller().dirty())).isFalse();
         fx(() -> workbench.controller().open(file)).get(20, TimeUnit.SECONDS);
         ready();
@@ -8902,6 +8914,12 @@ class WorkbenchUiTest {
     void decliningRecoveryPromptsAgainOnlyIfOpeningTheSavedProjectFailed() throws Exception {
         ready();
         Path project = directory.resolve("original.vxb");
+        Path olderBackup;
+        try (var session = BackupSession.create(configuration.backupsFolder(), project)) {
+            olderBackup = session.backup;
+            DocumentWriter.save(CadDocument.empty(), olderBackup, false);
+            Files.setLastModifiedTime(olderBackup, java.nio.file.attribute.FileTime.fromMillis(1));
+        }
         Path backup;
         try (var session = BackupSession.create(configuration.backupsFolder(), project)) {
             backup = session.backup;
@@ -8916,14 +8934,22 @@ class WorkbenchUiTest {
         var failed = openFromDesktop(project);
         click("autosave-open-original");
         assertThatThrownBy(() -> failed.get(10, TimeUnit.SECONDS)).isInstanceOf(ExecutionException.class);
+        assertThat(backup).isRegularFile();
+        assertThat(olderBackup).isRegularFile();
 
         DocumentWriter.save(CadDocument.empty(), project, false);
         var opened = openFromDesktop(project);
         click("autosave-open-original");
         opened.get(10, TimeUnit.SECONDS);
+        fx(() -> {
+            assertThat(workbench.controller().dirty()).isFalse();
+            workbench.controller().newDocument();
+            return null;
+        });
         openFromDesktop(project).get(10, TimeUnit.SECONDS);
         assertThat(fx(() -> workbench.controller().path())).isEqualTo(project);
         assertThat(backup).doesNotExist();
+        assertThat(olderBackup).doesNotExist();
         try (var other = BackupSession.latest(configuration.backupsFolder(), otherProject)) {
             assertThat(other.backup).isEqualTo(otherBackup).isRegularFile();
         }

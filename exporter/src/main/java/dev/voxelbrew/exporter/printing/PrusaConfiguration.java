@@ -6,18 +6,72 @@ import dev.voxelbrew.api.model.printing.*;
 import dev.voxelbrew.engine.printing.*;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
 import java.util.*;
 import java.util.stream.Collectors;
 
 /** Pinned, fully resolved base profile plus explicit document-owned overrides. */
 public final class PrusaConfiguration {
+    // Snapmaker U1 (0.4 nozzle) Orca sequence adapted to PrusaSlicer placeholders.
+    // Use the firmware's full mesh and default plate offset.
+    private static final String U1_START = """
+            SET_PRINT_AUTO_BED_LEVELING ENABLE=1
+            PRINT_START
+            M140 S[first_layer_bed_temperature]
+            M104 T[initial_tool] S140
+            G28 X Y
+            T[initial_tool]
+            G90
+            SM_PRINT_AUTO_FEED EXTRUDER=[initial_tool]
+            M109 T[initial_tool] S{first_layer_temperature[initial_tool]}
+            SM_PRINT_PREEXTRUDE_FILAMENT INDEX=[initial_tool]
+            M106 S255
+            MOVE_TO_DISCARD_FILAMENT_POSITION
+            M109 S{first_layer_temperature[initial_tool] - 90}
+            ROUGHLY_CLEAN_NOZZLE_WITH_DISCARD
+            MOVE_TO_XY_IDLE_POSITION_EXTRUDER
+            M107
+            G28 Z I140 J140
+            DETECT_BED_PLATE
+            M106 S255
+            G90
+            G0 Z5 F10000
+            MOVE_TO_DISCARD_FILAMENT_POSITION
+            M109 S{first_layer_temperature[initial_tool] - 50}
+            ROUGHLY_CLEAN_NOZZLE
+            MOVE_TO_XY_IDLE_POSITION_EXTRUDER
+            FINELY_CLEAN_NOZZLE_STAGE_1
+            M104 S{first_layer_temperature[initial_tool] - 90}
+            G0 Z5 F10000
+            MOVE_TO_DISCARD_FILAMENT_POSITION
+            ROUGHLY_CLEAN_NOZZLE
+            MOVE_TO_XY_IDLE_POSITION_EXTRUDER
+            FINELY_CLEAN_NOZZLE_STAGE_2
+            M109 S{first_layer_temperature[initial_tool] - 90}
+            M190 S[first_layer_bed_temperature]
+            M107
+            G90
+            G0 Z5 F10000
+            G28 Z
+            BED_MESH_CALIBRATE ADAPTIVE=0
+            G90
+            G1 Z1.5
+            G0 X85 Y1 Z2 F18000
+            M109 S{first_layer_temperature[initial_tool]}
+            G1 Z0.2
+            M83
+            G1 X185 E15 F360
+            G1 Z1.5
+            G92 E0
+            """.strip().replace("\n", "\\n");
+
     private static String amount(javax.measure.Quantity<?> quantity, javax.measure.Unit<?> unit) {
         return Double.toString(value(quantity, unit));
     }
 
     private static SortedMap<String, String> readBaseSettings() throws IOException {
         var result = new TreeMap<String, String>();
-        try (var input = Objects.requireNonNull(PrusaConfiguration.class.getResourceAsStream("prusa-2.7.2.ini"));
+        try (var input = Objects.requireNonNull(PrusaConfiguration.class.getResourceAsStream("prusa-2.9.8.ini"));
                 var reader = new BufferedReader(new InputStreamReader(input, StandardCharsets.UTF_8))) {
             for (String line; (line = reader.readLine()) != null; ) {
                 if (line.startsWith("#") || line.startsWith(";") || !line.contains("=")) continue;
@@ -53,6 +107,12 @@ public final class PrusaConfiguration {
     }
 
     public static SortedMap<String, String> settings(ManufacturingModel model) throws IOException {
+        String path = System.getProperty("voxelbrew.slicer", System.getenv("VOXELBREW_SLICER"));
+        return settings(model, Path.of(path == null || path.isBlank() ? "prusa-slicer" : path), null);
+    }
+
+    public static SortedMap<String, String> settings(ManufacturingModel model, Path executable, Path custom)
+            throws IOException {
         var result = readBaseSettings();
         var profile = model.profile();
         var p = profile.process();
@@ -66,11 +126,15 @@ public final class PrusaConfiguration {
                 profile.printer().bed().stream().map(v -> v.x() + "x" + v.y()).collect(Collectors.joining(",")));
         result.put("max_print_height", amount(profile.printer().usableHeightQuantity(), MILLIMETRE));
         result.put("nozzle_diameter", amount(profile.printer().nozzleDiameterQuantity(), MILLIMETRE));
-        result.put(
-                "gcode_flavor",
-                profile.printer().firmware().equals("vendor")
-                        ? "marlin2"
-                        : profile.printer().firmware());
+        if (profile.printer().id().equals("snapmaker-u1")) {
+            result.put("printer_model", "Snapmaker U1");
+            result.put("gcode_flavor", "klipper");
+            result.put("autoemit_temperature_commands", "0");
+            result.put("start_gcode", U1_START);
+        } else {
+            String firmware = profile.printer().firmware();
+            result.put("gcode_flavor", firmware.equals("vendor") ? "marlin2" : firmware);
+        }
         for (var key : List.of(
                 "extrusion_width",
                 "first_layer_extrusion_width",
@@ -145,7 +209,15 @@ public final class PrusaConfiguration {
                 result.put(key, String.join(",", Collections.nCopies(slots.size(), bedTemperature)));
             }
         }
+        if (requiresMachinePreset(model)) PrusaMachinePreset.apply(model, result, executable, custom);
         return Collections.unmodifiableSortedMap(result);
+    }
+
+    public static boolean requiresMachinePreset(ManufacturingModel model) {
+        var snapshot = model.setup().printerSnapshot();
+        return !model.profile().printer().id().equals("snapmaker-u1")
+                && (model.profile().printer().firmware().equals("vendor")
+                        || (snapshot != null && !snapshot.genericGcode()));
     }
 
     public static String ini(ManufacturingModel model) throws IOException {
@@ -153,7 +225,7 @@ public final class PrusaConfiguration {
     }
 
     public static String ini(SortedMap<String, String> settings) {
-        var out = new StringBuilder("# VoxelBrew / PrusaSlicer 2.7.2 / millimeters\n");
+        var out = new StringBuilder("# VoxelBrew / PrusaSlicer 2.9.8 / millimeters\n");
         for (var entry : settings.entrySet()) {
             out.append(entry.getKey()).append(" = ").append(entry.getValue()).append('\n');
         }

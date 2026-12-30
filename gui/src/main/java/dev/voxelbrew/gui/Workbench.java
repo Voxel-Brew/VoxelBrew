@@ -145,6 +145,7 @@ public final class Workbench extends BorderPane implements AutoCloseable {
     private final Button emboss;
 
     private final ProgressIndicator progress = new ProgressIndicator();
+    private final javafx.beans.property.BooleanProperty saving = new javafx.beans.property.SimpleBooleanProperty();
 
     private final Appearance appearance;
 
@@ -973,7 +974,18 @@ public final class Workbench extends BorderPane implements AutoCloseable {
         var documentIcon = new javafx.scene.shape.SVGPath();
         documentIcon.setContent("M 3 1 L 11 1 L 15 5 L 15 17 L 3 17 Z M 11 1 L 11 5 L 15 5");
         documentIcon.getStyleClass().add("document-icon");
-        documentTitle.setGraphic(documentIcon);
+        var saveProgress = new ProgressIndicator();
+        saveProgress.setPrefSize(14, 14);
+        saveProgress.setMaxSize(14, 14);
+        var saveStatus = new Label(translations.translate("gui.saving_project"), saveProgress);
+        saveStatus.setId("project-save-progress");
+        saveStatus.setGraphicTextGap(6);
+        saveStatus.setMinWidth(Region.USE_PREF_SIZE);
+        documentTitle
+                .graphicProperty()
+                .bind(javafx.beans.binding.Bindings.when(saving)
+                        .then((javafx.scene.Node) saveStatus)
+                        .otherwise(documentIcon));
         documentTitle.setGraphicTextGap(10);
         documentTitle.setTextOverrun(OverrunStyle.CENTER_ELLIPSIS);
         documentTitle.setMinWidth(0);
@@ -1012,6 +1024,7 @@ public final class Workbench extends BorderPane implements AutoCloseable {
         toolbar.getStyleClass().add("command-strip");
         constrainedSketch.getStyleClass().add("primary");
         var left = modelPanel();
+        inspector.disableProperty().bind(saving);
         inspector.getStyleClass().addAll("side-panel", "properties-panel");
         inspector.setPrefWidth(270);
         inspector.setMinWidth(240);
@@ -1167,7 +1180,7 @@ public final class Workbench extends BorderPane implements AutoCloseable {
     private PrintingPane printingPane() {
         if (printing == null) {
             printing = printingFactory.get();
-            printing.onExport3mf(() -> exportDocument("3mf"));
+            printing.onExport3mf(this::exportSlicerProject);
             printing.onConfigureDevices(printer::configure);
             printTab.setContent(printing);
             quickMenus.add(printing.quickMenu(this, this::quickWorkspaces));
@@ -4157,7 +4170,7 @@ public final class Workbench extends BorderPane implements AutoCloseable {
                 try (declined) {
                     if (failure == null) declined.dismiss(project);
                 } catch (IOException writeFailure) {
-                    log.warn("Could not remember recovery choice for {}", declined.backup, writeFailure);
+                    log.warn("Could not discard project backup {}", declined.backup, writeFailure);
                 }
             });
             candidate = null;
@@ -4197,10 +4210,21 @@ public final class Workbench extends BorderPane implements AutoCloseable {
         return controller.saveAs(window).thenRun(() -> showSaveSuccess(window.acceptedDestination()));
     }
 
+    private void exportSlicerProject() {
+        String format = "3mf";
+        var window = exportWindow(format);
+        reportExport(format, window, controller.exportSlicerProject(window, translations));
+    }
+
     private CompletableFuture<Void> exportDocument(String format) {
         if (format.equals("vxb")) applyBodyStyleDraft();
         var window = exportWindow(format);
         var export = controller.exportDocument(registry.require(format), window);
+        reportExport(format, window, export);
+        return export;
+    }
+
+    private void reportExport(String format, DesktopExportWindow window, CompletableFuture<Void> export) {
         export.whenComplete((ignored, failure) -> {
             if (export.isCancelled() || failure instanceof java.util.concurrent.CancellationException) return;
             Platform.runLater(() -> {
@@ -4221,7 +4245,6 @@ public final class Workbench extends BorderPane implements AutoCloseable {
                 }
             });
         });
-        return export;
     }
 
     private void showSaveSuccess(Path output) {
@@ -4867,7 +4890,7 @@ public final class Workbench extends BorderPane implements AutoCloseable {
                 workspaces.getSelectionModel().select(designTab);
                 return;
             }
-            if (b == printTab && (controller.path() == null || controller.dirty())) {
+            if (b == printTab && !controller.saving() && (controller.path() == null || controller.dirty())) {
                 javafx.application.Platform.runLater(() -> {
                     workspaces.getSelectionModel().select(designTab);
                     save(false)
@@ -5209,6 +5232,7 @@ public final class Workbench extends BorderPane implements AutoCloseable {
         configuration.setValue(document.parameters().activeName());
         configuration.setDisable(controller.ioBusy() || tool != Tool.NONE);
         fileBusy.set(controller.ioBusy());
+        saving.set(controller.saving());
     }
 
     private void refreshSweepCommand() {
@@ -5321,7 +5345,7 @@ public final class Workbench extends BorderPane implements AutoCloseable {
     }
 
     private void refreshStatus() {
-        progress.setVisible(controller.rebuilding() || controller.ioBusy());
+        progress.setVisible(controller.rebuilding() || (controller.ioBusy() && !controller.saving()));
         String diagnostics = controller.build().diagnostics().stream()
                 .filter(d -> d.state() == Evaluation.State.FAILED || d.state() == Evaluation.State.BLOCKED)
                 .map(d -> d.featureId() + ": " + UiText.sketchProfileIssue(translations, d.message()))
@@ -5346,6 +5370,7 @@ public final class Workbench extends BorderPane implements AutoCloseable {
 
     private String buildStatus(String diagnostics) {
         if (!controller.error().isBlank()) return UiText.sketchProfileIssue(translations, controller.error());
+        if (controller.saving()) return translations.translate("gui.saving_project");
         if (controller.ioBusy()) {
             return translations.translate("gui.working_with_file");
         }

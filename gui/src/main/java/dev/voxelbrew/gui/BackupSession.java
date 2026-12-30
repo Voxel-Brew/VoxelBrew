@@ -44,7 +44,7 @@ final class BackupSession implements AutoCloseable {
 
     static BackupSession latest(Path directory, Path project) throws IOException {
         var latest = newestSession(directory, project);
-        // Choosing the saved project also settles older snapshots of that same project.
+        // Respect recovery decisions recorded by versions that kept dismissed snapshots.
         if (latest != null && latest.dismissed) {
             latest.close();
             return null;
@@ -58,8 +58,7 @@ final class BackupSession implements AutoCloseable {
         FileTime newest = null;
         try (var entries = Files.newDirectoryStream(directory, "*.vxb.session")) {
             for (var entry : entries) {
-                String name = directory.relativize(entry).toString();
-                Path backup = entry.resolveSibling(name.substring(0, name.length() - ".session".length()));
+                Path backup = backupPath(entry);
                 BackupSession candidate = null;
                 try {
                     var modified = Files.getLastModifiedTime(backup);
@@ -83,6 +82,11 @@ final class BackupSession implements AutoCloseable {
             if (latest != null) latest.close();
             throw failure;
         }
+    }
+
+    private static Path backupPath(Path entry) {
+        String name = Objects.requireNonNull(entry.getFileName()).toString();
+        return entry.resolveSibling(name.substring(0, name.length() - ".session".length()));
     }
 
     private static Path sidecar(Path backup, String suffix) {
@@ -142,20 +146,35 @@ final class BackupSession implements AutoCloseable {
 
     void dismiss(Path project) throws IOException {
         if (project != null) {
-            if (project.toAbsolutePath().normalize().equals(backup)) {
-                record(project, "dismissed");
+            Path original = project.toAbsolutePath().normalize();
+            if (original.equals(backup)) {
+                record(original, "dismissed");
                 return;
             }
-            // Keep older copies from resurfacing after deleting the offered backup.
-            try (var previous = latest(Objects.requireNonNull(backup.getParent()), project)) {
-                if (previous != null
-                        && Files.getLastModifiedTime(previous.backup).compareTo(Files.getLastModifiedTime(backup))
-                                <= 0) {
-                    previous.record(project, "dismissed");
+            discardOlderCopies(original);
+        }
+        finish(project, true);
+    }
+
+    private void discardOlderCopies(Path project) throws IOException {
+        FileTime offeredTime = Files.getLastModifiedTime(backup);
+        try (var entries = Files.newDirectoryStream(Objects.requireNonNull(backup.getParent()), "*.vxb.session")) {
+            for (var entry : entries) {
+                Path older = backupPath(entry);
+                if (older.equals(backup) || older.equals(project)) continue;
+                try (var previous = acquire(older, StandardOpenOption.WRITE)) {
+                    if (previous != null
+                            && previous.matches(project)
+                            && Files.getLastModifiedTime(older).compareTo(offeredTime) <= 0) {
+                        previous.finish(project, true);
+                    }
+                } catch (NoSuchFileException ignored) {
+                    // The owning window may have finished cleanup during discovery.
+                } catch (IOException | IllegalArgumentException failure) {
+                    log.warn("Could not discard backup session {}", entry, failure);
                 }
             }
         }
-        finish(project, true);
     }
 
     private void record(Path project, String state) throws IOException {

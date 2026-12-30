@@ -17,6 +17,31 @@ class CuraSlicerBackendTest {
     Path directory;
 
     @Test
+    void vendorRequiresMatchingMachineAndKeepsItsDialectAndCommands() throws Exception {
+        var catalog = new dev.voxelbrew.printer.DefaultPrinterProfileCatalog(directory).load();
+        var setup = PrintSetup.empty()
+                .withPrinter(dev.voxelbrew.printer.ProfileHardware.resolve(catalog.require("snapmaker-j1")));
+        var model = new ManufacturingModel("document", "revision", setup, PrintProfile.resolve(setup), Map.of());
+        var file = directory.resolve("machine.properties");
+        var backend = (CuraSlicerBackend) new CuraSlicerBackend().configure(Map.of("settings", file.toString()));
+        String profile =
+                "voxelbrew.printer_id=snapmaker-j1\nmachine_gcode_flavor=Marlin\nmachine_start_gcode=T0\nmachine_end_gcode=M107\n";
+        for (String invalid :
+                List.of("", profile.replace("snapmaker-j1", "snapmaker-j1s"), profile.replace("T0", ""))) {
+            Files.writeString(file, invalid);
+            assertThatThrownBy(() -> backend.settings(model))
+                    .isInstanceOf(dev.voxelbrew.api.slicer.SlicerException.Configuration.class);
+        }
+        Files.writeString(file, profile);
+        assertThat(backend.settings(model))
+                .containsEntry("machine_start_gcode", "T0")
+                .containsEntry("machine_end_gcode", "M107")
+                .containsEntry("machine_gcode_flavor", "Marlin")
+                .containsEntry("machine_extruder_count", "2")
+                .doesNotContainKey("voxelbrew.printer_id");
+    }
+
+    @Test
     void curaSettingsRespectDocumentAndRejectUnsupportedInstructions() throws Exception {
         var setup = PrintSetup.empty();
         var model = new ManufacturingModel("document", "revision", setup, PrintProfile.resolve(setup), Map.of());
@@ -34,6 +59,7 @@ class CuraSlicerBackendTest {
                         model,
                         file,
                         Path.of("unused"),
+                        new dev.voxelbrew.slicer.internal.ProcessSlicer.Probe("test", java.util.Set.of()),
                         directory,
                         directory.resolve("out.gcode"),
                         new PrinterProfileGcode("", ""),

@@ -36,6 +36,53 @@ class DocumentVersionTest {
     }
 
     @Test
+    void derivesOnlyExactPreviewsAndPreservesOriginalBytesAcrossSaves() throws Exception {
+        var lines = List.of("; łódź", "", "G1 X1");
+        for (String end : List.of("\n", "\r\n", "\r")) {
+            for (String tail : List.of("", end)) {
+                var artifact = PrintArtifact.of(
+                        "gcode",
+                        (String.join(end, lines) + tail).getBytes(java.nio.charset.StandardCharsets.UTF_8),
+                        Map.of("printer", "example"));
+                var document = CadDocument.empty()
+                        .withGcode(Map.of("exact", lines, "different", List.of("G28"), "onlyLines", lines))
+                        .withPrintArtifacts(Map.of("exact", artifact, "different", artifact, "onlyBytes", artifact));
+                var bytes = DocumentCodec.encode(document);
+                var encoded = message(bytes);
+                assertThat(encoded.getSchemaVersion()).isEqualTo(14);
+                assertThat(encoded.getGcodeMap()).containsOnlyKeys("different", "onlyLines");
+                assertThat(encoded.getPrintArtifactsOrThrow("exact").getDeriveGcode())
+                        .isTrue();
+                assertThat(encoded.getPrintArtifactsOrThrow("onlyBytes").getDeriveGcode())
+                        .isFalse();
+                var loaded = DocumentCodec.decode(bytes);
+                assertThat(loaded).isEqualTo(document);
+                assertThat(DocumentCodec.decode(DocumentCodec.encode(loaded))).isEqualTo(document);
+                assertThat(DocumentCodec.decodeJson(DocumentCodec.encodeJson(document)))
+                        .isEqualTo(document);
+            }
+        }
+    }
+
+    @Test
+    void rejectsConflictingPreviewSourcesAndKeepsNonUtf8Bytes() throws Exception {
+        var input = CadDocument.empty().withGcode(Map.of("plate", List.of("G28")));
+        var exact = PrintArtifact.of("gcode", new byte[] {71, 50, 56}, Map.of());
+        var encoded = message(DocumentCodec.encode(input.withPrintArtifacts(Map.of("plate", exact))));
+        var conflict = encoded.toBuilder()
+                .putGcode("plate", DocumentProto.Gcode.getDefaultInstance())
+                .build();
+        assertThatThrownBy(() -> DocumentCodec.decode(envelope(conflict))).isInstanceOf(DocumentFormatException.class);
+        assertThatThrownBy(() -> DocumentCodec.decode(
+                        envelope(encoded.toBuilder().setSchemaVersion(13).build())))
+                .isInstanceOf(DocumentFormatException.class);
+        var invalid = PrintArtifact.of("gcode", new byte[] {(byte) 0xff}, Map.of());
+        var original = input.withPrintArtifacts(Map.of("plate", invalid));
+        assertThat(message(DocumentCodec.encode(original)).getSchemaVersion()).isEqualTo(11);
+        assertThat(DocumentCodec.decode(DocumentCodec.encode(original))).isEqualTo(original);
+    }
+
+    @Test
     void usesTheCurrentMagicAndRejectsThePreviousSignature() throws Exception {
         var document = CadDocument.empty();
         byte[] bytes = DocumentCodec.encode(document);

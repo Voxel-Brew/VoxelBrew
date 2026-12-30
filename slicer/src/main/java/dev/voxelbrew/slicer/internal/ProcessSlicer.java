@@ -37,6 +37,7 @@ public interface ProcessSlicer {
             ManufacturingModel model,
             Path input,
             Path executable,
+            Probe probe,
             Path workingDirectory,
             Path output,
             PrinterProfileGcode profileGcode,

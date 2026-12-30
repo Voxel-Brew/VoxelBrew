@@ -1,14 +1,26 @@
 #!/usr/bin/env bash
 set -euo pipefail
-if [[ "$#" -eq 0 ]] && command -v prusa-slicer >/dev/null && prusa-slicer --help | sed -n '1p' | grep -q 'PrusaSlicer-2.7.2'; then
-    exit 0
+root="$(cd "$(dirname "$0")/.." && pwd)"
+tools="$root/.tools"
+metadata="$root/slicer/src/main/resources/dev/voxelbrew/slicer/downloads/linux/prusa-slicer.properties"
+url=$(sed -n 's/^url=//p' "$metadata")
+digest=$(sed -n 's/^sha256=//p' "$metadata")
+executable=$(sed -n 's/^executable=//p' "$metadata")
+target="$tools/PrusaSlicer-2.9.8"
+archive="$tools/bundled-slicers/$(basename "$url")"
+if (( $# )); then
+    sudo apt-get update
+    sudo apt-get install -y "$@"
 fi
-# Qualified Ubuntu 24.04 package, upstream 2.7.2. Other distributions need their own qualification.
-. /etc/os-release
-if [[ "$ID" != ubuntu || "$VERSION_ID" != 24.04 ]]; then
-    echo 'Use Ubuntu 24.04 or supply a separately installed PrusaSlicer 2.7.2 via VOXELBREW_SLICER.' >&2
-    exit 1
+mkdir -p "$tools/bundled-slicers" "$target"
+if [[ ! -f "$archive" ]]; then
+    curl -fL --retry 3 "$url" -o "$archive"
 fi
-sudo apt-get update
-sudo apt-get install -y prusa-slicer=2.7.2+dfsg-1build2 "$@"
-prusa-slicer --help | sed -n '1p'
+echo "$digest  $archive" | sha256sum -c -
+if [[ ! -x "$target/$executable" ]]; then
+    chmod u+x "$archive"
+    (cd "$target" && "$archive" --appimage-extract >/dev/null)
+fi
+version=$("$target/$executable" --help | sed -n '1p')
+[[ "$version" == PrusaSlicer-2.9.8* ]]
+echo "$version"

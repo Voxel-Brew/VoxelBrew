@@ -129,7 +129,8 @@ or OrcaSlicer, and click **Install**. The CLI offers the same downloads with
 `slicer install prusa-slicer` and `slicer install orca`. Both frontends share
 installed engines, which work offline. You can also configure an existing
 executable. Select your installation in the **Process** tab. macOS includes
-both engines. Managed OrcaSlicer installations include Bambu printer and nozzle presets.
+both engines. Choose a slicer with a matching [machine preset](docs/machine-presets.md)
+before generating G-code. Install PrusaSlicer 2.9.8 through the same menu to update older managed versions. On Linux x86-64, VoxelBrew uses the checksum-pinned [pkgforge AppImage](https://github.com/pkgforge-dev/PrusaSlicer-AppImage). For H3C, configure Bambu Studio on Windows.
 
 ![Slicer workspace in the light theme](docs/screenshots/slicer-light.png)
 

@@ -24,6 +24,78 @@ class PrinterProfileCatalogTest {
     }
 
     @Test
+    void vendorProfilesNeverInheritGenericStartupWhenMachineFilesAreMissing() throws Exception {
+        var executable = directory.resolve("prusa-slicer");
+        var entries = catalog().load().entries();
+        assertThat(entries).hasSize(62);
+        var included = new HashSet<String>();
+        for (var entry : entries) {
+            var hardware = ProfileHardware.resolve(entry.definition());
+            String id = hardware.printer().id();
+            if (hardware.genericGcode() || id.equals("snapmaker-u1")) continue;
+            var setup = PrintSetup.empty().withPrinter(hardware);
+            var model = new ManufacturingModel("document", "revision", setup, PrintProfile.resolve(setup), Map.of());
+            try {
+                var settings = dev.voxelbrew.exporter.printing.PrusaConfiguration.settings(model, executable, null);
+                assertThat(settings.get("printer_model")).as(id).isNotEqualTo("Generic Marlin");
+                assertThat(settings.get("start_gcode")).as(id).isNotBlank();
+                assertThat(settings.get("end_gcode")).as(id).isNotBlank();
+                assertThat(settings.get("nozzle_diameter").split(",")).as(id).hasSize(hardware.toolCount());
+                if (id.equals("prusa-pro-ht90")) {
+                    assertThat(settings.get("start_filament_gcode")).contains("set_pressure_advance");
+                }
+                included.add(id);
+            } catch (java.io.IOException missing) {
+                assertThat(missing).hasMessageContaining(id);
+            }
+        }
+        assertThat(included)
+                .containsExactlyInAnyOrder(
+                        "prusa-i3-3mm",
+                        "prusa-i3-mk1",
+                        "prusa-mk2",
+                        "prusa-mk3-9s",
+                        "prusa-pro-ht90",
+                        "prusa-xl-plus-1-tool",
+                        "prusa-xl-plus-2-tool",
+                        "prusa-xl-plus-5-tool",
+                        "prusa-core-one-l-plus-indx-4-tool",
+                        "prusa-core-one-l-plus-indx-8-tool",
+                        "prusa-core-one-plus-gen2-indx-4-tool",
+                        "prusa-core-one-plus-gen2-indx-8-tool",
+                        "snapmaker-original",
+                        "snapmaker-2-0-a150");
+    }
+
+    @Test
+    void explicitPrinterIniRequiresMatchingIdentityNozzleAndStartup() throws Exception {
+        var setup = PrintSetup.empty()
+                .withPrinter(ProfileHardware.resolve(catalog().load().require("prusa-core-one")));
+        var model = new ManufacturingModel("document", "revision", setup, PrintProfile.resolve(setup), Map.of());
+        var ini = directory.resolve("machine.ini");
+        String preset = """
+                printer_settings_id = prusa-core-one
+                printer_model = COREONE
+                gcode_flavor = marlin2
+                nozzle_diameter = 0.4
+                start_gcode = M117 test-start
+                end_gcode = M117 test-end
+                """;
+        for (String invalid : List.of(
+                preset.replace("prusa-core-one", "prusa-mini"),
+                preset.replace("0.4", "0.6"),
+                preset.replace("M117 test-start", ""))) {
+            Files.writeString(ini, invalid);
+            assertThatThrownBy(() -> dev.voxelbrew.exporter.printing.PrusaConfiguration.settings(model, directory, ini))
+                    .isInstanceOf(java.io.IOException.class);
+        }
+        Files.writeString(ini, preset);
+        assertThat(dev.voxelbrew.exporter.printing.PrusaConfiguration.settings(model, directory, ini))
+                .containsEntry("start_gcode", "M117 test-start")
+                .containsEntry("end_gcode", "M117 test-end");
+    }
+
+    @Test
     void exportsEditableDefaultsWithMatchingImagesWithoutOverwritingUserFiles() throws Exception {
         assertThat(catalog().exportDefaults(Set.of())).isEqualTo(0);
         try (var files = Files.list(directory)) {

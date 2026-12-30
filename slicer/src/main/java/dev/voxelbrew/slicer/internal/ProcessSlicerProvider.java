@@ -83,17 +83,6 @@ public abstract class ProcessSlicerProvider implements SlicerProvider {
         }
     }
 
-    private record Scratch(Path directory) implements AutoCloseable {
-        @Override
-        public void close() throws IOException {
-            List<Path> paths;
-            try (var walk = Files.walk(directory)) {
-                paths = walk.sorted(Comparator.reverseOrder()).toList();
-            }
-            for (var path : paths) Files.deleteIfExists(path);
-        }
-    }
-
     private static EnumSet<ProcessSlicer.Capability> requiredCapabilities(ManufacturingModel model) {
         var required = EnumSet.noneOf(ProcessSlicer.Capability.class);
         var settings = model.profile().process();
@@ -131,14 +120,14 @@ public abstract class ProcessSlicerProvider implements SlicerProvider {
                     "Executable does not support requested process capabilities: " + required);
         }
         diagnostics.accept("Backend: " + probe.actualVersion());
-        try (var scratch = new Scratch(Files.createTempDirectory("voxelbrew-slice-"))) {
+        try (var scratch = new SlicerScratch("voxelbrew-slice-")) {
             var format = process.inputFormat();
             Path input = scratch.directory().resolve("input." + format.extension());
             Path raw = scratch.directory().resolve("sliced.gcode");
             MeshExporter serializer = switch (format.exporterId()) {
                 case "stl" -> new BinaryStlExporter();
                 case "3mf" -> new ThreeMfExporter();
-                case "prusa-project" -> new PrusaProjectExporter();
+                case "prusa-project" -> PrusaProjectExporter.forSlicing();
                 default -> throw new IllegalStateException("Unsupported slicer input format " + format.exporterId());
             };
             if (!format.exporterId().equals("stl") || model.instances().size() == 1) {
@@ -154,7 +143,7 @@ public abstract class ProcessSlicerProvider implements SlicerProvider {
             }
             cancellation.check();
             var run = process.slice(new ProcessSlicer.Request(
-                    model, input, command, scratch.directory(), raw, gcode, cancellation, diagnostics));
+                    model, input, command, probe, scratch.directory(), raw, gcode, cancellation, diagnostics));
             cancellation.check();
             long limit = run.artifact() == null ? 48L * 1024 * 1024 : 64L * 1024 * 1024;
             try {
@@ -254,7 +243,7 @@ public abstract class ProcessSlicerProvider implements SlicerProvider {
             var gcode = PrinterProfileGcode.resolve(
                     configuration, model.profile().printer().id(), model.setup().workspaceSettings());
             if (window instanceof BundledSlicers.Window bundled) {
-                try (var scratch = new Scratch(Files.createTempDirectory("voxelbrew-bundled-slicer-"))) {
+                try (var scratch = new SlicerScratch("voxelbrew-bundled-slicer-")) {
                     var configured = bundled.configure(process, model, scratch.directory(), cancellation);
                     return Optional.of(run(configured, model, gcode, cancellation, diagnostics));
                 }

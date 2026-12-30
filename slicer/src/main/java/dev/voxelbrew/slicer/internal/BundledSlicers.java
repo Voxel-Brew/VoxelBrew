@@ -5,6 +5,7 @@ import dev.voxelbrew.api.model.printing.ManufacturingModel;
 import dev.voxelbrew.api.slicer.*;
 import dev.voxelbrew.slicer.SlicerInstallation;
 import dev.voxelbrew.slicer.orca.BundledOrcaPresets;
+import dev.voxelbrew.slicer.orca.OrcaSlicerBackend;
 import java.io.*;
 import java.nio.file.*;
 import java.util.*;
@@ -17,8 +18,8 @@ public class BundledSlicers {
     private static final String PLATFORM = platform(System.getProperty("os.name"), System.getProperty("os.arch"));
     private static final String RESOURCES = "/dev/voxelbrew/slicer/bundled/" + PLATFORM + "/";
     private static final List<Bundle> BUNDLES = List.of(
-            new Bundle("35c9a5d1-6c00-44cc-9e4b-2caa6b02ff8b", "prusa-slicer", "PrusaSlicer", "2.7.2"),
-            new Bundle("f5893e13-b7d8-45bc-92c4-73ff47be535f", "orca", "OrcaSlicer", "2.5.0"));
+            new Bundle("35c9a5d1-6c00-44cc-9e4b-2caa6b02ff8b", "prusa-slicer", "PrusaSlicer", "2.9.8"),
+            new Bundle("f5893e13-b7d8-45bc-92c4-73ff47be535f", "orca", "OrcaSlicer", OrcaSlicerBackend.VERSION));
 
     public static final class Window implements SlicerWindow {
         private final Bundle bundle;
@@ -44,11 +45,7 @@ public class BundledSlicers {
                 var options = new LinkedHashMap<String, String>();
                 options.put("executable", installedExecutable.toString());
                 if (bundle.provider().equals("orca")) {
-                    try (var presets = BundledSlicers.class.getResourceAsStream("/dev/voxelbrew/slicer/orca-bbl.zip")) {
-                        if (presets == null) throw new IOException("Orca preset catalog is missing");
-                        unzip(presets, scratch, cancellation);
-                    }
-                    options.putAll(BundledOrcaPresets.prepare(scratch, model.profile(), cancellation));
+                    options.putAll(orcaPresets(scratch, model, cancellation));
                 }
                 return process.configure(options);
             }
@@ -87,7 +84,7 @@ public class BundledSlicers {
             Map<String, String> options = new LinkedHashMap<>();
             options.put("executable", executable.toString());
             if (bundle.provider().equals("orca")) {
-                options.putAll(BundledOrcaPresets.prepare(scratch, model.profile(), cancellation));
+                options.putAll(orcaPresets(scratch, model, cancellation));
             }
             return process.configure(options);
         }
@@ -101,6 +98,19 @@ public class BundledSlicers {
         private String descriptor() {
             return RESOURCES + provider + ".properties";
         }
+    }
+
+    private static Map<String, String> orcaPresets(Path scratch, ManufacturingModel model, Cancellation cancellation)
+            throws IOException, SlicerException {
+        String vendor = BundledOrcaPresets.vendor(model.profile().printer().id());
+        if (!Files.isDirectory(scratch.resolve("voxelbrew-" + vendor))) {
+            try (var presets =
+                    BundledSlicers.class.getResourceAsStream("/dev/voxelbrew/slicer/orca-" + vendor + ".zip")) {
+                if (presets == null) throw new IOException("Orca preset catalog is missing for " + vendor);
+                unzip(presets, scratch, cancellation);
+            }
+        }
+        return BundledOrcaPresets.prepare(scratch, model.profile(), cancellation);
     }
 
     public static boolean reserved(UUID id) {

@@ -32,6 +32,8 @@ public final class ModelSession {
     private java.util.Map<String, String> featureNames;
     private int cursor;
     private long revision;
+    // Snapshots are immutable. Revalidating every G-code line on each UI query stalls JavaFX.
+    private CadDocument cachedDocument;
 
     private java.util.Map<String, List<String>> gcode;
 
@@ -283,7 +285,8 @@ public final class ModelSession {
     }
 
     public synchronized CadDocument document() {
-        return new CadDocument(
+        if (cachedDocument != null) return cachedDocument;
+        cachedDocument = new CadDocument(
                 id,
                 features,
                 cursor,
@@ -295,21 +298,30 @@ public final class ModelSession {
                 gcode,
                 printArtifacts,
                 groups);
+        return cachedDocument;
     }
 
     public synchronized void setGcode(java.util.Map<String, List<String>> jobs) {
         gcode = document().withGcode(jobs).gcode();
         printArtifacts = java.util.Map.of();
+        cachedDocument = null;
     }
 
     public synchronized void setPrintArtifacts(
             java.util.Map<String, dev.voxelbrew.api.model.printing.PrintArtifact> artifacts) {
         printArtifacts = java.util.Map.copyOf(artifacts);
+        cachedDocument = null;
     }
 
     public synchronized void invalidateGcode() {
         gcode = java.util.Map.of();
         printArtifacts = java.util.Map.of();
+        cachedDocument = null;
+    }
+
+    private void advanceRevision() {
+        cachedDocument = null;
+        revision++;
     }
 
     public synchronized long revision() {
@@ -509,7 +521,7 @@ public final class ModelSession {
         groups = groups.stream()
                 .map(candidate -> candidate.equals(group) ? group.withRolled(rolled) : candidate)
                 .toList();
-        revision++;
+        advanceRevision();
     }
 
     private TimelineGroup timelineGroup(String groupId) {
@@ -524,7 +536,7 @@ public final class ModelSession {
         if (validated.equals(groups)) return;
         saveUndo();
         groups = revealCursor(validated);
-        revision++;
+        advanceRevision();
     }
 
     private List<TimelineGroup> revealCursor(List<TimelineGroup> candidates) {
@@ -546,7 +558,7 @@ public final class ModelSession {
         cursor = newCursor;
         groups = revealCursor(groups);
         invalidateGcode();
-        revision++;
+        advanceRevision();
         log.debug("Document {} moved to cursor {} at revision {}", id, cursor, revision);
     }
 
@@ -615,7 +627,7 @@ public final class ModelSession {
         bodyNames = target.bodyNames();
         featureNames = target.featureNames();
         groups = revealCursor(restored);
-        revision++;
+        advanceRevision();
     }
 
     private int restoredCursor(List<Feature> restored) {
@@ -642,6 +654,15 @@ public final class ModelSession {
             }
         }
         throw new ModelException(featureId, "feature does not exist");
+    }
+
+    /** Capture pending UI settings without re-importing the already validated print jobs. */
+    public synchronized void setPrintWorkspace(Map<String, String> settings) {
+        var retained = gcode;
+        var retainedArtifacts = printArtifacts;
+        commit(features, printSetup.withWorkspaceSettings(settings));
+        gcode = retained;
+        printArtifacts = retainedArtifacts;
     }
 
     public synchronized void setPrintSetup(dev.voxelbrew.api.model.printing.PrintSetup setup) {
@@ -720,7 +741,7 @@ public final class ModelSession {
         if (next.equals(featureNames)) return;
         saveUndo();
         featureNames = java.util.Map.copyOf(next);
-        revision++;
+        advanceRevision();
     }
 
     private void commit(
@@ -768,7 +789,7 @@ public final class ModelSession {
         parameters = document.parameters().withUuidGenerator(uuidGenerator);
         bodyStyles = java.util.Map.copyOf(styles);
         bodyNames = java.util.Map.copyOf(names);
-        revision++;
+        advanceRevision();
         log.debug("Committed document {} revision {} with {} features", id, revision, features.size());
     }
 }

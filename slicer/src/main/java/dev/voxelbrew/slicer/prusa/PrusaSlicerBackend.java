@@ -28,16 +28,29 @@ public final class PrusaSlicerBackend implements ProcessSlicer {
 
     private final Map<String, String> configuration;
 
+    private static void validateMachineVersion(Request request, Path custom) throws SlicerException.Configuration {
+        String id = request.model().profile().printer().id();
+        if (custom == null
+                && request.probe().actualVersion().startsWith("PrusaSlicer-2.7.")
+                && (id.startsWith("prusa-xl-plus-")
+                        || id.startsWith("prusa-core-one-") && id.contains("-indx-")
+                        || id.equals("prusa-pro-ht90")
+                        || id.equals("prusa-mk3-9s"))) {
+            throw new SlicerException.Configuration(
+                    "Select PrusaSlicer 2.9.8 for " + id + " to support its machine macros");
+        }
+    }
+
     public static Path defaultExecutable() {
         String configured = System.getProperty("voxelbrew.slicer", System.getenv("VOXELBREW_SLICER"));
         if (configured != null && !configured.isBlank()) return Path.of(configured);
         if (System.getProperty("os.name").startsWith("Windows")) {
-            Path local = Path.of(
-                    ".tools", "PrusaSlicer-2.7.2", "PrusaSlicer-2.7.2+win64-202402291307", "prusa-slicer-console.exe");
+            Path local = Path.of(".tools", "PrusaSlicer-2.9.8", "PrusaSlicer-2.9.8", "prusa-slicer-console.exe");
             if (Files.isRegularFile(local)) return local.toAbsolutePath();
             return Path.of("prusa-slicer-console.exe");
         }
-        return Path.of("prusa-slicer");
+        Path local = Path.of(".tools", "PrusaSlicer-2.9.8", "AppDir", "AppRun");
+        return Files.isExecutable(local) ? local.toAbsolutePath() : Path.of("prusa-slicer");
     }
 
     public PrusaSlicerBackend() {
@@ -121,7 +134,11 @@ public final class PrusaSlicerBackend implements ProcessSlicer {
                     "Unsupported printer/output pairing; this backend requires Marlin 2 or vendor hardware with generic text G-code");
         }
         Path project = request.input(), config = request.workingDirectory().resolve("process.ini");
-        var settings = new TreeMap<>(PrusaConfiguration.settings(request.model()));
+        boolean vendor = PrusaConfiguration.requiresMachinePreset(request.model());
+        String baseProfile = configuration.getOrDefault("profile", "");
+        Path custom = baseProfile.isBlank() ? null : Path.of(baseProfile).toAbsolutePath();
+        validateMachineVersion(request, custom);
+        var settings = new TreeMap<>(PrusaConfiguration.settings(request.model(), request.executable(), custom));
         var movement = request.profileGcode();
         if (!movement.before().isEmpty()) {
             settings.put(
@@ -130,7 +147,7 @@ public final class PrusaSlicerBackend implements ProcessSlicer {
                             + movement.before().replace("\\", "\\\\").replace("\n", "\\n"));
         }
         String end = movement.after();
-        if (end.isEmpty() && !profile.printer().id().equals("snapmaker-u1")) end = DEFAULT_PART_CLEARANCE;
+        if (end.isEmpty() && !vendor && !profile.printer().id().equals("snapmaker-u1")) end = DEFAULT_PART_CLEARANCE;
         if (!end.isEmpty()) {
             settings.put(
                     "end_gcode", end.replace("\\", "\\\\").replace("\n", "\\n") + "\\n" + settings.get("end_gcode"));
@@ -138,10 +155,8 @@ public final class PrusaSlicerBackend implements ProcessSlicer {
         Files.writeString(config, PrusaConfiguration.ini(settings), StandardCharsets.UTF_8);
         var arguments = new ArrayList<String>();
         arguments.add(request.executable().toString());
-        String baseProfile = configuration.getOrDefault("profile", "");
-        if (!baseProfile.isBlank()) {
-            arguments.addAll(
-                    List.of("--load", Path.of(baseProfile).toAbsolutePath().toString()));
+        if (!vendor && custom != null) {
+            arguments.addAll(List.of("--load", custom.toString()));
         }
         arguments.addAll(List.of(
                 "--datadir",
